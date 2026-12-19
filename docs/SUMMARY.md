@@ -5,6 +5,8 @@
 - [Install mods](installing.md)
 <!-- mods:start -->
 - [Mods](mods/README.md)
+  - [JSON](mods/json/README.md)
+    - [Lua API](mods/json/api.md)
   - [Big Numbers](mods/lib_bignum/README.md)
     - [Lua API](mods/lib_bignum/api.md)
   - [Luau Helpers](mods/lib_helpers/README.md)

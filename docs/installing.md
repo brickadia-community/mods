@@ -87,7 +87,7 @@ $ require("@lib_helpers/server/api").testAll()
 Or one mod's, by its id:
 
 ```lua
-$ require("@lib_helpers/server/api").test("lib_helpers")
+$ require("@lib_helpers/server/api").test("json")
 ```
 
 Each mod gives a line, `<mod>: N passed, 0 failed`, and lists any failures under it.

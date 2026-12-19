@@ -528,7 +528,7 @@ end
 -- "<modId>: running" and announce the summary when they end.
 function TestRunner.test(modId: string, options: Options?): string
 	if type(modId) ~= "string" or modId == "" then
-		error('Helpers.test: give a mod id, such as "lib_helpers"', 2)
+		error('Helpers.test: give a mod id, such as "json"', 2)
 	end
 	local opts = options or {}
 	if syncOption(opts) then

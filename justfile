@@ -33,7 +33,7 @@ fmt-check:
 ec-check:
     python tools/editorconfig_check.py
 
-# copy mods into a Saved/Mods folder: just install <Saved/Mods> lib_helpers (add --update, --link or --all)
+# copy mods into a Saved/Mods folder: just install <Saved/Mods> regex json (add --update, --link or --all)
 install mods_dir +args:
     {{python}} tools/install.py "{{mods_dir}}" {{args}}
 

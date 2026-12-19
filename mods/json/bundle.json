@@ -1,0 +1,59 @@
+{
+	"type": "Mod",
+	"id": "23f1f206-c8c7-421a-b36a-1d99d955c545",
+	"modId": "json",
+	"name": "JSON",
+	"version": "0.2.1",
+	"galleryVersion": 1,
+	"tags": [
+		"b6b431c0-96b4-5c2a-9c25-77a063869d0f",
+		"65abde7d-2684-59cd-881d-193b76be2aa0"
+	],
+	"authors": [
+		{
+			"id": "60eab7e7-9aa9-4647-83e4-6ce4ec66ae7d",
+			"name": "cake"
+		}
+	],
+	"createdAt": "0001.01.01-00.00.00",
+	"updatedAt": "0001.01.01-00.00.00",
+	"description": "This is a helper mod for programmers because Luau does not have it built-in\r\n\r\nAdds logic gates and Luau helpers for using JSON\r\n\r\nParse and write JSON text, quote and unquote strings, and query it with jq filters. Convert Array and Map Vars into strings\r\n\r\nIncludes gates for transforming JSON powered by jq: https://jqlang.org/\r\n\r\nDocs, credits, and source: https://mods.brickadia.dev",
+	"color":
+	{
+		"r": 1,
+		"g": 1,
+		"b": 1,
+		"a": 1
+	},
+	"dependencies": [
+		{
+			"id": "00000000-0000-0000-0000-000000000000",
+			"modId": "base",
+			"name": "",
+			"version": ">=0.4.0",
+			"type": "Required",
+			"order": "After",
+			"bAutoDetected": false
+		},
+		{
+			"id": "ba33f687-20d8-4f04-884c-63abba6b1dab",
+			"modId": "lib_helpers",
+			"name": "",
+			"version": ">=0.4.0",
+			"type": "Required",
+			"order": "After",
+			"bAutoDetected": false
+		},
+		{
+			"id": "00000000-0000-0000-0000-000000000000",
+			"modId": "regex",
+			"name": "",
+			"version": ">=0.2.0",
+			"type": "Optional",
+			"order": "After",
+			"bAutoDetected": false
+		}
+	],
+	"gameVersion": "",
+	"aiDisclosure": "Partial"
+}

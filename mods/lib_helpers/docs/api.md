@@ -172,7 +172,7 @@ Makes a runner for one mod's gates. `kit:start()` hooks each gate's Execute hand
 | Option | | |
 |---|---|---|
 | `mod` | string | Your mod id. |
-| `name` | string? | The mod's name for players, in the default messages below (default `mod`), such as `"My Mod"`. |
+| `name` | string? | The mod's name for players, in the default messages below (default `mod`), such as `"JSON"`. |
 | `specs` | list | The gate specs. |
 | `run` | table | Gate id to its call, `function(c)`, where `c` is the gate's component. |
 | `exec` | boolean? | As in the definer. |
@@ -1080,9 +1080,9 @@ Each mod can register in-game tests, and a `$` line in chat runs them. A global 
 `$` line lasts until the next world load:
 
 ```lua
-$ require("@lib_helpers/server/api").test("lib_helpers")
+$ require("@lib_helpers/server/api").test("json")
 $ H = require("@lib_helpers/server/api")
-$ H.test("lib_helpers")
+$ H.test("json")
 $ H.testAll({ "my_mod" })
 ```
 
