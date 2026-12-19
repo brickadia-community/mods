@@ -4,6 +4,7 @@ Luau mods for Brickadia servers, with their source and docs:
 
 | Icon | Mod | Description |
 |---|---|---|
+| <img src="mods/lib_bignum/icon.jpg" width="48" alt=""> | [`lib_bignum`](mods/lib_bignum/) | Numbers of any size as gates and Lua: exact integers and decimals, a fast approximate type, idle game helpers, and display formats like 1.23M |
 | <img src="mods/lib_helpers/icon.jpg" width="48" alt=""> | [`lib_helpers`](mods/lib_helpers/) | General-purpose Luau helpers: a shared time budget, per-owner quotas, safe field text, input coercion, logging, and a logic gate kit |
 
 Docs, the API reference for each mod, and a guide to writing your own:

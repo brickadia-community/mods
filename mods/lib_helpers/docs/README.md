@@ -1,5 +1,8 @@
 # Luau Helpers
 
+Share code: `82r-12p-86a`.
+View [In-Game](steam://run/2199420//?galleryMod=82r-12p-86a) or in the [Gallery](https://brickadia.com/gallery/82r-12p-86a).
+
 General-purpose Luau helpers for any mod, so each mod doesn't keep its own copy.
 
 For every mod:
