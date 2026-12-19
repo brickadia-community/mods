@@ -1042,9 +1042,9 @@ the results of `pcall(require, path)`, called in your own module: `require` reso
 path against the module that calls it, and the dependency must be in your `bundle.json`.
 
 ```lua
-local Other = Helpers.optional(pcall(require, "@other_mod/server/api"))
-if Other then
-    Other.hello()
+local Regex = Helpers.optional(pcall(require, "@regex/server/api"))
+if Regex then
+    print(Regex.new("b+", ""):exec("abbbc")[0]) --> bbb
 end
 ```
 

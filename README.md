@@ -2,10 +2,11 @@
 
 Luau mods for Brickadia servers, with their source and docs:
 
-| Icon | Mod | Description |
-|---|---|---|
-| <img src="mods/lib_bignum/icon.jpg" width="48" alt=""> | [`lib_bignum`](mods/lib_bignum/) | Numbers of any size as gates and Lua: exact integers and decimals, a fast approximate type, idle game helpers, and display formats like 1.23M |
-| <img src="mods/lib_helpers/icon.jpg" width="48" alt=""> | [`lib_helpers`](mods/lib_helpers/) | General-purpose Luau helpers: a shared time budget, per-owner quotas, safe field text, input coercion, logging, and a logic gate kit |
+| Icon | Mod | Description | Share code |
+|---|---|---|---|
+| <img src="mods/lib_bignum/icon.jpg" width="48" alt=""> | [`lib_bignum`](mods/lib_bignum/) | Numbers of any size as gates and Lua: exact integers and decimals, a fast approximate type, idle game helpers, and display formats like 1.23M | `g0g-z7z-m5x`: View [In-Game](steam://run/2199420//?galleryMod=g0g-z7z-m5x) or in the [Gallery](https://brickadia.com/gallery/g0g-z7z-m5x) |
+| <img src="mods/lib_helpers/icon.jpg" width="48" alt=""> | [`lib_helpers`](mods/lib_helpers/) | General-purpose Luau helpers: a shared time budget, per-owner quotas, safe field text, input coercion, logging, and a logic gate kit | `82r-12p-86a`: View [In-Game](steam://run/2199420//?galleryMod=82r-12p-86a) or in the [Gallery](https://brickadia.com/gallery/82r-12p-86a) |
+| <img src="mods/regex/icon.jpg" width="48" alt=""> | [`regex`](mods/regex/) | JavaScript regular expressions as gates and Lua | `d36-h98-m63`: View [In-Game](steam://run/2199420//?galleryMod=d36-h98-m63) or in the [Gallery](https://brickadia.com/gallery/d36-h98-m63) |
 
 Docs, the API reference for each mod, and a guide to writing your own:
 <https://mods.brickadia.dev>
@@ -16,7 +17,8 @@ one by its folder name, and `--all` leaves them out.
 
 ## Install
 
-Install the mods in-game. To run them from source instead, clone the repo:
+Install the mods in-game: use a mod's In-Game link in the table above, or search the in-game
+mod gallery for its share code. To run them from source instead, clone the repo:
 
 ```sh
 git clone https://github.com/brickadia-community/mods.git
