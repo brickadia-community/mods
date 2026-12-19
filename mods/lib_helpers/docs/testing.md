@@ -68,7 +68,7 @@ are plain closures, so a suite can take them out (`local place = rig.place`).
 
 ### `Test.asset(name)`
 
-The brick asset with this id (`"B_1x1_Gate_Variable_Map"`, `"my_mod:my_gate"`) or
+The brick asset with this id (`"B_1x1_Gate_Variable_Map"`, `"sql:query_gate"`) or
 this runtime name. Errors if there is none.
 
 ### `Test.component(brick, typeName?)`

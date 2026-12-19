@@ -864,7 +864,7 @@ such as one `Helpers.ownerOf` gave earlier. The answer is kept for 5 seconds.
 
 PUBLIC (0) isn't restricted unless `options.countPublic` is true. Scripts and players
 allowed to paste without ownership all share that one owner, so a cap per owner, such as
-the memory quotas, counts PUBLIC as one
+sql's caps on SQL Table and SQL Database gates or the memory quotas, counts PUBLIC as one
 restricted owner while limits apply. Without limits nothing is restricted, PUBLIC included.
 
 | Option | | |

@@ -1,0 +1,431 @@
+--!strict
+-- Every sql gate, as plain data. define.luau turns each entry into a component and a
+-- gate brick; server/gates.luau runs each id. Gates with exec = true also get an Exec input,
+-- an Exec Out output and a Failed boolean output, which the ports lists leave out.
+--
+-- Each port is an In.*, Out.*, or Setting.* call from lib_helpers' define/spec module. A
+-- component port takes a Component wire: the Database, Table or Storage output of these
+-- gates. An
+-- array or map port takes an Array Var Ref or Map Var Ref wire, and readOnly = true marks
+-- one the gate only reads. A Setting is a details-panel setting with no wire. An output's
+-- default is what a failed run writes; outputs without one keep their value. A gate with
+-- pages (the SQL Table Storage brick) also gets hidden, read-only text fields, Header and
+-- Page1 up, which hold a table: pages lists how many each of its components holds.
+
+local Spec = require("@lib_helpers/define/spec")
+local In, Out, Setting = Spec.In, Spec.Out, Spec.Setting
+
+export type Port = Spec.Port
+
+export type Gate = {
+	id: string,
+	name: string,
+	category: string,
+	icon: string,
+	exec: boolean,
+	summary: string,
+	tags: string,
+	ports: { Port },
+	pages: { number }?,
+}
+
+local CATEGORY = "Data - Database"
+
+-- before, then Param 1 to Param 8, then after: the ports of the gates that take up to eight
+-- text parameters
+local function withParams(before: { Port }, after: { Port }): { Port }
+	local ports = table.clone(before)
+	table.insert(
+		ports,
+		In.str(
+			"Param1",
+			"",
+			"Fills the first ? (or ?1) in SQL. Numbers in text become "
+				.. "numbers in number columns. Empty is empty text, not NULL."
+		)
+	)
+	for i, nth in { "second", "third", "fourth", "fifth", "sixth", "seventh" } do
+		local n = tostring(i + 1)
+		table.insert(ports, In.str("Param" .. n, "", `Fills the {nth} ? (or ?{n}) in SQL.`))
+	end
+	table.insert(
+		ports,
+		In.str("Param8", "", "Fills the eighth ? (or ?8) in SQL. A ? after the eighth is NULL.")
+	)
+	table.move(after, 1, #after, #ports + 1, ports)
+	return ports
+end
+
+local gates: { Gate } = {
+	{
+		id = "database",
+		name = "SQL Database",
+		category = CATEGORY,
+		icon = "database",
+		summary = "Groups SQL Table gates into one database that SQL Query gates run SQL against.",
+		tags = "database sql tables storage records data",
+		exec = false,
+		ports = {
+			Setting.str("Label", "", "A label for this database. Only shown in the details panel."),
+			Out.component(
+				"Database",
+				"Plugs into the Database input of SQL Table and SQL Query gates."
+			),
+			Out.int(
+				"TableCount",
+				nil,
+				"SQL Table gates wired to this database whose storage is ready. "
+					.. "0 when more than 32 are wired."
+			),
+			Out.str(
+				"Error",
+				nil,
+				"A problem with the wired tables, such as two tables with one "
+					.. "name or more than 32 tables. Empty when there is none."
+			),
+		},
+	},
+	{
+		id = "table",
+		name = "SQL Table",
+		category = CATEGORY,
+		icon = "table",
+		summary = "Keeps one SQL table in a wired Map Var or SQL Table Storage brick, "
+			.. "which saves with the world and copies with the build.",
+		tags = "table sql rows storage map records",
+		exec = false,
+		ports = {
+			In.component(
+				"Database",
+				"The Database output of a SQL Database gate. Empty: "
+					.. "only the row gates can use this table."
+			),
+			In.component(
+				"Storage",
+				"The Storage output of a SQL Table Storage brick, or the Map Var Ref of a Map Var "
+					.. "with Integer keys and String values, which holds the rows. Use an empty "
+					.. "one for a new table."
+			),
+			Setting.str(
+				"TableName",
+				"",
+				"The name CREATE TABLE gives an empty Storage. "
+					.. "A filled Storage keeps the name it was created with, "
+					.. "or the one ALTER TABLE ... RENAME TO gave it."
+			),
+			Setting.bool(
+				"Compress",
+				false,
+				"Whether the table's pages are stored compressed, from its next write on. "
+					.. "Needs the lib_pack mod."
+			),
+			Out.component(
+				"Table",
+				"Plugs into the Table input of SQL Get Row, SQL Set Row, "
+					.. "SQL Delete Row and SQL Count Rows gates."
+			),
+			Out.int("RowCount", nil, "Rows in the table."),
+			Out.bool("Ready", nil, "Whether Storage holds a table that can be read."),
+			Out.str(
+				"Error",
+				nil,
+				"Why Storage can't be read, or how many rows in "
+					.. "it are unreadable. Empty when all is well."
+			),
+		},
+	},
+	{
+		id = "table_storage",
+		name = "SQL Table Storage",
+		category = CATEGORY,
+		icon = "hard-drive",
+		summary = "Holds one SQL table in pages saved with the world, "
+			.. "for the Storage input of a SQL Table gate.",
+		tags = "table storage sql pages rows save data database",
+		exec = false,
+		-- Pages of up to 32,768 bytes, by component: a component's fields may take at most
+		-- 2,048 bytes, 16 for the component and 16 for each text field (32 for a Component
+		-- output), so the brick's own component holds Header and 124 pages beside its Storage
+		-- output, and three more hidden components hold 127 each. 505 pages of about 8 KB hold
+		-- the 4 MiB a table may take, so a write sets one page of about 8 KB however big the
+		-- table is. A different count needs a world load to take effect.
+		pages = { 124, 127, 127, 127 },
+		ports = {
+			Out.component("Storage", "Plugs into the Storage input of a SQL Table gate."),
+		},
+	},
+	{
+		id = "query_simple",
+		name = "SQL Query",
+		category = CATEGORY,
+		icon = "terminal",
+		summary = "Runs one SQL statement on a database with up to eight "
+			.. "text parameters and outputs its first value and counts.",
+		tags = "query sql select insert update delete statement parameters",
+		exec = true,
+		ports = withParams({
+			In.component("Database", "The Database output of a SQL Database gate."),
+			In.str("SQL", "", "One statement, such as SELECT name FROM scores WHERE points > ?."),
+		}, {
+			Out.str("Error", nil, "Why the last run failed. Empty after a run that worked."),
+			Out.int("RowCount", nil, "Rows the statement returned."),
+			Out.int("Changes", nil, "Rows the statement added, changed, or removed."),
+			Out.int(
+				"LastInsertId",
+				nil,
+				"The row id of the newest row added through this database."
+			),
+			Out.str(
+				"Value",
+				nil,
+				"The first column of the first result row, as text. Empty when there is none."
+			),
+		}),
+	},
+	{
+		id = "query",
+		name = "SQL Query (Advanced)",
+		category = CATEGORY,
+		icon = "magnifying-glass",
+		summary = "Runs one SQL statement on a database and "
+			.. "writes the result rows to the wired variables.",
+		tags = "query sql select insert update delete statement",
+		exec = true,
+		ports = {
+			In.component("Database", "The Database output of a SQL Database gate."),
+			In.str("SQL", "", "One statement, such as SELECT name FROM scores WHERE points > ?."),
+			In.array(
+				"Parameters",
+				"An Array Var Ref whose elements fill each ? in order. "
+					.. "Numbers in text become numbers in number columns.",
+				{ readOnly = true }
+			),
+			In.map(
+				"NamedParameters",
+				"A Map Var Ref whose keys fill each :name.",
+				{ readOnly = true }
+			),
+			In.array(
+				"Column1",
+				"An Array Var Ref that gets the first result column. NULL becomes 0, "
+					.. "empty text, false or a zero vector or color. Emptied when no rows return."
+			),
+			In.array("Column2", "An Array Var Ref that gets the second result column."),
+			In.array("Column3", "An Array Var Ref that gets the third result column."),
+			In.array("Column4", "An Array Var Ref that gets the fourth result column."),
+			In.map(
+				"Row",
+				"A Map Var Ref that gets the first result row as column name to value. NULL "
+					.. "columns are left out; mixed types become text. Emptied when no rows return."
+			),
+			Out.str("Error", nil, "Why the last run failed. Empty after a run that worked."),
+			Out.int("RowCount", nil, "Rows the statement returned."),
+			Out.int("Changes", nil, "Rows the statement added, changed, or removed."),
+			Out.int(
+				"LastInsertId",
+				nil,
+				"The row id of the newest row added through this database."
+			),
+			Out.str(
+				"Value",
+				nil,
+				"The first column of the first result row, as text. Empty when there is none."
+			),
+		},
+	},
+	{
+		id = "execute",
+		name = "SQL Execute",
+		category = CATEGORY,
+		icon = "bolt",
+		summary = "Runs one SQL statement that changes a database, such as "
+			.. "INSERT or UPDATE, and outputs how many rows changed.",
+		tags = "execute sql insert update delete create drop alter write statement",
+		exec = true,
+		ports = withParams({
+			In.component("Database", "The Database output of a SQL Database gate."),
+			In.str(
+				"SQL",
+				"",
+				"One statement, such as UPDATE scores SET points = ? WHERE player = ?. "
+					.. "A SELECT runs, but its rows are dropped."
+			),
+		}, {
+			Out.str("Error", nil, "Why the last run failed. Empty after a run that worked."),
+			Out.int("Changes", nil, "Rows the statement added, changed, or removed."),
+			Out.int(
+				"LastInsertId",
+				nil,
+				"The row id of the newest row added through this database."
+			),
+		}),
+	},
+	{
+		id = "query_one",
+		name = "SQL Query One",
+		category = CATEGORY,
+		icon = "crosshairs",
+		summary = "Runs one SQL statement on a database and outputs the "
+			.. "first eight columns of its first result row as text.",
+		tags = "query one first row single lookup sql select value",
+		exec = true,
+		ports = withParams({
+			In.component("Database", "The Database output of a SQL Database gate."),
+			In.str(
+				"SQL",
+				"",
+				"One statement, such as SELECT name, points FROM scores WHERE id = ?."
+			),
+		}, {
+			Out.str("Error", nil, "Why the last run failed. Empty after a run that worked."),
+			Out.bool("Found", nil, "Whether the statement returned a row."),
+			Out.str(
+				"Value1",
+				nil,
+				"The first column of the first result row, as text. "
+					.. "Empty when it is NULL or missing, or when no row returns."
+			),
+			Out.str("Value2", nil, "The second column of the first result row, as text."),
+			Out.str("Value3", nil, "The third column of the first result row, as text."),
+			Out.str("Value4", nil, "The fourth column of the first result row, as text."),
+			Out.str("Value5", nil, "The fifth column of the first result row, as text."),
+			Out.str("Value6", nil, "The sixth column of the first result row, as text."),
+			Out.str("Value7", nil, "The seventh column of the first result row, as text."),
+			Out.str("Value8", nil, "The eighth column of the first result row, as text."),
+		}),
+	},
+	{
+		id = "query_one_advanced",
+		name = "SQL Query One (Advanced)",
+		category = CATEGORY,
+		icon = "bullseye",
+		summary = "Runs one SQL statement with wired parameters and "
+			.. "writes its first result row to the wired Map Var.",
+		tags = "query one first row single lookup sql select map",
+		exec = true,
+		ports = {
+			In.component("Database", "The Database output of a SQL Database gate."),
+			In.str("SQL", "", "One statement, such as SELECT * FROM scores WHERE name = ?."),
+			In.array(
+				"Parameters",
+				"An Array Var Ref whose elements fill each ? in order. "
+					.. "Numbers in text become numbers in number columns.",
+				{ readOnly = true }
+			),
+			In.map(
+				"NamedParameters",
+				"A Map Var Ref whose keys fill each :name.",
+				{ readOnly = true }
+			),
+			In.map(
+				"Row",
+				"A Map Var Ref that gets the first result row as column name to value. NULL "
+					.. "columns are left out; mixed types become text. Emptied when no rows return."
+			),
+			Out.str("Error", nil, "Why the last run failed. Empty after a run that worked."),
+			Out.bool("Found", nil, "Whether the statement returned a row."),
+			Out.str(
+				"Value",
+				nil,
+				"The first column of the first result row, as text. Empty when there is none."
+			),
+		},
+	},
+	{
+		id = "get_row",
+		name = "SQL Get Row",
+		category = CATEGORY,
+		icon = "table-list",
+		summary = "Reads the row with Key from a table and writes it to the wired Map Var.",
+		tags = "get read row lookup key fetch record",
+		exec = true,
+		ports = {
+			In.component("Table", "The Table output of a SQL Table gate."),
+			In.int("Key", 0, "The row id of the row to read."),
+			In.map(
+				"Row",
+				"A Map Var Ref that gets the row as column name to value. "
+					.. "NULL columns are left out; mixed types become text."
+			),
+			Out.bool("Found", nil, "Whether a row with Key exists."),
+			Out.str("Error", nil, "Why the last run failed. Empty after a run that worked."),
+		},
+	},
+	{
+		id = "set_row",
+		name = "SQL Set Row",
+		category = CATEGORY,
+		icon = "pen-to-square",
+		summary = "Writes the columns in the wired Map Var to "
+			.. "the row with Key, adding the row if needed.",
+		tags = "set write save row upsert insert record",
+		exec = true,
+		ports = {
+			In.component("Table", "The Table output of a SQL Table gate."),
+			In.int("Key", 0, "The row id to write. 0 adds a new row with the next free id."),
+			In.map(
+				"Row",
+				"A Map Var Ref of column name to value. Text is converted to each column's type.",
+				{ readOnly = true }
+			),
+			Out.int("SavedKey", nil, "The row id written, which is new when Key is 0."),
+			Out.str("Error", nil, "Why the last run failed. Empty after a run that worked."),
+		},
+	},
+	{
+		id = "delete_row",
+		name = "SQL Delete Row",
+		category = CATEGORY,
+		icon = "trash-can",
+		summary = "Removes the row with Key from a table.",
+		tags = "delete remove row erase key record",
+		exec = true,
+		ports = {
+			In.component("Table", "The Table output of a SQL Table gate."),
+			In.int("Key", 0, "The row id of the row to remove."),
+			Out.bool("Found", nil, "Whether a row was removed."),
+			Out.str("Error", nil, "Why the last run failed. Empty after a run that worked."),
+		},
+	},
+	{
+		id = "count_rows",
+		name = "SQL Count Rows",
+		category = CATEGORY,
+		icon = "hashtag",
+		summary = "Counts the rows of a table, or only those that match a SQL condition.",
+		tags = "count rows total size length filter where",
+		exec = true,
+		ports = {
+			In.component("Table", "The Table output of a SQL Table gate."),
+			In.str("Where", "", "A SQL condition such as points > 10. Empty counts every row."),
+			Out.int("Count", nil, "Rows counted."),
+			Out.str("Error", nil, "Why the last run failed. Empty after a run that worked."),
+		},
+	},
+	{
+		id = "quote_name",
+		name = "SQL Quote Name",
+		category = CATEGORY,
+		icon = "quote-left",
+		summary = "Puts Identifier in double quotes for SQL, doubling "
+			.. "each double quote inside, so any text works as a name.",
+		tags = "quote name identifier escape table column sql",
+		exec = false,
+		ports = {
+			In.str(
+				"Identifier",
+				"",
+				"A table, column or index name. Values belong in Parameters instead."
+			),
+			Out.str(
+				"Quoted",
+				"",
+				"Identifier ready to join into SQL text. "
+					.. "Empty when the result would pass 32,768 bytes."
+			),
+			Out.str("Error", nil, "Why Identifier can't be quoted. Empty when it can."),
+		},
+	},
+}
+
+return gates

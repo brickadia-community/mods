@@ -1,0 +1,95 @@
+{
+	"type": "Mod",
+	"id": "94a9fc76-252b-4515-95f9-c6bbfa31a4f4",
+	"modId": "sql",
+	"name": "SQL Database",
+	"version": "0.2.0",
+	"galleryVersion": 1,
+	"tags": [
+		"b6b431c0-96b4-5c2a-9c25-77a063869d0f",
+		"65abde7d-2684-59cd-881d-193b76be2aa0"
+	],
+	"authors": [
+		{
+			"id": "60eab7e7-9aa9-4647-83e4-6ce4ec66ae7d",
+			"name": "cake"
+		}
+	],
+	"createdAt": "0001.01.01-00.00.00",
+	"updatedAt": "0001.01.01-00.00.00",
+	"description": "Adds logic gates and a Luau library for simple SQL databases. You could use this to store large amounts of compressed game or player data in your world\r\n\r\nWire together a SQL Database gate, a SQL Table gate, and a SQL Table storage gate and then start running SQL!\r\n\r\nTable data is stored in-world by Map Var or SQL Table Storage bricks so it will persist between world loads.\r\n\r\nHas optinal support for JSON, Regex, Compression, Date Times, and UUIDs if you have those mods enabled/installed\r\n\r\nDocs, credits, and source: https://mods.brickadia.dev",
+	"color":
+	{
+		"r": 1,
+		"g": 1,
+		"b": 1,
+		"a": 1
+	},
+	"dependencies": [
+		{
+			"id": "00000000-0000-0000-0000-000000000000",
+			"modId": "base",
+			"name": "",
+			"version": ">=0.4.0",
+			"type": "Required",
+			"order": "After",
+			"bAutoDetected": false
+		},
+		{
+			"id": "ba33f687-20d8-4f04-884c-63abba6b1dab",
+			"modId": "lib_helpers",
+			"name": "",
+			"version": ">=0.4.0",
+			"type": "Required",
+			"order": "After",
+			"bAutoDetected": false
+		},
+		{
+			"id": "00000000-0000-0000-0000-000000000000",
+			"modId": "regex",
+			"name": "",
+			"version": ">=0.2.0",
+			"type": "Optional",
+			"order": "After",
+			"bAutoDetected": false
+		},
+		{
+			"id": "00000000-0000-0000-0000-000000000000",
+			"modId": "json",
+			"name": "",
+			"version": ">=0.2.0",
+			"type": "Optional",
+			"order": "After",
+			"bAutoDetected": false
+		},
+		{
+			"id": "00000000-0000-0000-0000-000000000000",
+			"modId": "lib_pack",
+			"name": "",
+			"version": ">=0.2.0",
+			"type": "Optional",
+			"order": "After",
+			"bAutoDetected": false
+		},
+		{
+			"id": "00000000-0000-0000-0000-000000000000",
+			"modId": "lib_datetime",
+			"name": "",
+			"version": ">=0.2.0",
+			"type": "Optional",
+			"order": "After",
+			"bAutoDetected": false
+		},
+		{
+			"id": "00000000-0000-0000-0000-000000000000",
+			"modId": "lib_id",
+			"name": "",
+			"version": ">=0.2.0",
+			"type": "Optional",
+			"order": "After",
+			"bAutoDetected": false
+		}
+	],
+	"gameVersion": "",
+	"aiDisclosure": "Partial"
+}

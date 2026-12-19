@@ -1,0 +1,163 @@
+"""Helpers the corpus generators share: values as the corpus's tags, SQL literals, and Luau
+literals; running statements on SQLite; and writing a corpus.
+
+A generator imports it with its own folder on the path, as `python -I` leaves it off:
+
+    sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+    import corpus
+"""
+import json
+import os
+import sqlite3
+
+# A Luau string's escape for a byte outside printable ASCII. The JSON generators pad it to
+# three digits.
+ESCAPE = "\\%d"
+ESCAPE3 = "\\%03d"
+
+
+def tag(v):
+    """A SQLite value as the corpus's text: n for NULL, then i, r, or s and the value."""
+    if v is None:
+        return "n"
+    if isinstance(v, bool):
+        return "i" + str(int(v))
+    if isinstance(v, int):
+        return "i" + str(v)
+    if isinstance(v, float):
+        return "r" + repr(float("%.17g" % v))
+    if isinstance(v, str):
+        return "s" + v
+    raise TypeError(type(v))
+
+
+def json_tag(v):
+    """The JSON generators' tag: a real as %.17g text, so 1.0 is r1."""
+    if v is None:
+        return "n"
+    if isinstance(v, bool) or isinstance(v, int):
+        return "i" + str(int(v))
+    if isinstance(v, float):
+        return "r" + ("%.17g" % v)
+    return "s" + v
+
+
+def q(s):
+    """s as an SQL string literal."""
+    return "'" + s.replace("'", "''") + "'"
+
+
+def lit(v):
+    """A Python value as an SQL literal."""
+    if v is None:
+        return "NULL"
+    if isinstance(v, str):
+        return q(v)
+    return repr(v) if isinstance(v, float) else str(v)
+
+
+def lua_str(s, escape=ESCAPE):
+    """s (text or bytes) as a Luau string."""
+    out = ['"']
+    for ch in s if isinstance(s, bytes) else s.encode("utf-8"):
+        c = chr(ch)
+        if c == '"' or c == "\\":
+            out.append("\\" + c)
+        elif 32 <= ch < 127:
+            out.append(c)
+        else:
+            out.append(escape % ch)
+    out.append('"')
+    return "".join(out)
+
+
+def lua_val(v, escape=ESCAPE):
+    if v is None:
+        return "NULL"
+    if isinstance(v, bool):
+        return "true" if v else "false"
+    if isinstance(v, int):
+        # the smallest integer has no literal: its negation overflows
+        return "(-9223372036854775807i - 1i)" if v == -2**63 else f"{v}i"
+    if isinstance(v, float):
+        return repr(v)
+    return lua_str(v, escape)
+
+
+def lua_params(p, escape=ESCAPE):
+    """A statement's parameters (a list, a dict of names, or None) as a Luau value."""
+    if p is None:
+        return "nil"
+    if isinstance(p, dict):
+        return "{ " + ", ".join(f"[{lua_str(k, escape)}] = {lua_val(v, escape)}" for k, v in p.items()) + " }"
+    return "{ " + ", ".join(lua_val(v, escape) for v in p) + " }"
+
+
+def result(con, sql, params=None, ordered=False, columns=True, tag=tag):
+    """Runs one statement on con and returns its corpus entry: SQLite's columns and rows when
+    it returns any and columns is true, its changes and last row id, or its error."""
+    before = con.total_changes
+    r = {"sql": sql, "params": params, "ordered": ordered}
+    try:
+        cur = con.execute(sql, params if params is not None else ())
+        rows = cur.fetchall()
+        r["ok"] = True
+        if cur.description and columns:
+            r["columns"] = [d[0] for d in cur.description]
+            r["rows"] = [[tag(v) for v in row] for row in rows]
+        r["changes"] = con.total_changes - before
+        r["lastInsertId"] = con.execute("SELECT last_insert_rowid()").fetchone()[0]
+    except sqlite3.Error as e:
+        r["ok"] = False
+        r["error"] = str(e)
+    return r
+
+
+def run(stmts, selects_only=False, tag=tag):
+    """Runs (sql, params, ordered) statements on a new in-memory database and returns their
+    entries. With selects_only, only a statement that starts with SELECT keeps its rows."""
+    con = sqlite3.connect(":memory:", isolation_level=None)
+    return [
+        result(con, sql, params, ordered, not selects_only or sql.lstrip().upper().startswith("SELECT"), tag)
+        for sql, params, ordered in stmts
+    ]
+
+
+def chunks(items, n):
+    for i in range(0, len(items), n):
+        yield items[i:i + n]
+
+
+def check_state(s):
+    """Reads back the rows of schema s's tables t and u."""
+    s.add(f"SELECT * FROM {s.t} ORDER BY id", ordered=True)
+    s.add(f"SELECT * FROM {s.u} ORDER BY id", ordered=True)
+
+
+class Statements:
+    def __init__(self):
+        self.stmts = []
+
+    def add(self, sql, params=None, ordered=True):
+        self.stmts.append((sql, params, ordered))
+
+
+def write_luau(out, i, script, tables, stmts, extra="", escape=ESCAPE):
+    """Writes schema i's corpus_<i>.luau: its tables and its statements, each a tuple that
+    starts with the sql and its params. extra is more fields, each a line of text, between
+    the tables and the statements."""
+    with open(os.path.join(out, f"corpus_{i}.luau"), "w", encoding="utf-8", newline="\n") as f:
+        f.write(f"-- generated by tests/oracle/{script}\n")
+        f.write("return {\n\ttables = { " + ", ".join(lua_str(n, escape) for n in tables) + " },\n")
+        f.write(extra + "\tstmts = {\n")
+        for s in stmts:
+            f.write(f"\t\t{{ {lua_str(s[0], escape)}, {lua_params(s[1], escape)} }},\n")
+        f.write("\t},\n}\n")
+
+
+def write_json(out, schemas):
+    """Writes corpus.json, SQLite's answers for every schema, and returns how many of them are
+    errors."""
+    with open(os.path.join(out, "corpus.json"), "w", encoding="utf-8", newline="\n") as f:
+        json.dump(schemas, f, ensure_ascii=False, indent=0)
+    return sum(1 for s in schemas for r in s["results"] if not r["ok"])

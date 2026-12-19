@@ -161,7 +161,7 @@ print(e.kind, e.message) --> TypeError	JSON text holds an array, not a string
 ### `Json.tree(text, options?)`
 
 Reads JSON text into a lossless tree, for code that needs a number's exact text or every
-duplicate key. Takes `decode`'s `maxBytes` and
+duplicate key (sql's JSON functions use it). Takes `decode`'s `maxBytes` and
 `maxDepth`. Nodes:
 
 - `{ t = "null" }`, `{ t = "true" }`, `{ t = "false" }`

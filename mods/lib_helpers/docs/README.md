@@ -220,7 +220,7 @@ text input. Their memory is capped too:
 PUBLIC isn't restricted. Its bricks come from scripts and from players allowed to paste
 without ownership, and they all share one owner, so while the limits are on its gates share
 one memory quota, and a mod may count all PUBLIC bricks as one restricted owner for caps of
-its own.
+its own, as sql's caps on SQL Table and SQL Database gates do.
 
 To see where the time goes, run this in the server console (Luau):
 

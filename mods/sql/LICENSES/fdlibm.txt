@@ -1,0 +1,10 @@
+server/db_functions.luau's asinh, acosh, and atanh use the formulas of fdlibm's s_asinh.c,
+e_acosh.c, and e_atanh.c, rewritten in Luau. fdlibm is at https://www.netlib.org/fdlibm/ and
+each of those files carries this notice:
+
+Copyright (C) 1993 by Sun Microsystems, Inc. All rights reserved.
+
+Developed at SunPro, a Sun Microsystems, Inc. business.
+Permission to use, copy, modify, and distribute this
+software is freely granted, provided that this notice
+is preserved.

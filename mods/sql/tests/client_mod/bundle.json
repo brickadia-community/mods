@@ -1,0 +1,17 @@
+{
+	"type": "Mod",
+	"modId": "sql_test",
+	"name": "SQL Database Test",
+	"version": "0.1.0",
+	"description": "Test mod for sql: runs SQL on the tables of a wired Database gate through sql's Lua API.",
+	"dependencies": [
+		{
+			"modId": "base",
+			"version": ">=0.4.0"
+		},
+		{
+			"modId": "sql",
+			"version": ">=0.1.0"
+		}
+	]
+}

@@ -22,6 +22,8 @@
     - [Lua API](mods/lib_pack/api.md)
   - [Regex](mods/regex/README.md)
     - [Lua API](mods/regex/api.md)
+  - [SQL Database](mods/sql/README.md)
+    - [Lua API](mods/sql/api.md)
 <!-- mods:end -->
 - [Write mods](modding/README.md)
   - [Set up Luau](modding/luau-setup.md)

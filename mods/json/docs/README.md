@@ -11,6 +11,9 @@ JSON adds seven gates in the **Text - JSON** category and a Lua API for server L
   `reduce`, `def` and 130 builtins, with jq 1.8's results and error messages;
 - quote and unquote for single JSON strings.
 
+With JSON installed, the [SQL Database](../../sql/docs/README.md) mod's SQL also gets
+SQLite's JSON functions: `json_extract`, `->`, `->>` and others.
+
 The engine is written in Luau.
 
 The [Lua API](api.md) page lists every function, for scripts and other mods.
