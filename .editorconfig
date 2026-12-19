@@ -33,5 +33,5 @@ indent_style = space
 indent_size = 4
 
 # generated data tables, one record per line as their generators write them
-[{mods/lib_crypto/server/tests/vectors.luau,mods/regex/server/tests/gen.luau,mods/regex/server/tests/hand.luau,mods/regex/server/re_tables.luau}]
+[{mods/lib_crypto/server/tests/vectors.luau,mods/regex/server/tests/gen.luau,mods/regex/server/tests/hand.luau,mods/regex/server/re_tables.luau,mods/lib_id/server/tests/names.luau}]
 max_line_length = off

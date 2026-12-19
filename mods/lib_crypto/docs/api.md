@@ -127,7 +127,8 @@ for signatures, and not to check that data hasn't been changed on purpose. Use S
 all of that.
 
 They are here for compatibility, where a format or another system names them: name-based
-UUIDs (version 3 is MD5, version 5 is SHA-1), HMAC-SHA1 for TOTP codes in authenticator apps (RFC 6238), and old checksums. HMAC is
+UUIDs (version 3 is MD5, version 5 is SHA-1, as [lib_id](../../lib_id/docs/README.md) makes
+them), HMAC-SHA1 for TOTP codes in authenticator apps (RFC 6238), and old checksums. HMAC is
 still sound with SHA-1, because its security doesn't rest on collisions, so
 `Crypto.hmac("sha1", ...)` is fine for TOTP.
 
