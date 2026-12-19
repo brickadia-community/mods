@@ -1,0 +1,31 @@
+# Summary
+
+[Brickadia Community Mods](README.md)
+
+- [Install mods](installing.md)
+<!-- mods:start -->
+- [Mods](mods/README.md)
+  - [Luau Helpers](mods/lib_helpers/README.md)
+    - [Lua API](mods/lib_helpers/api.md)
+    - [Test helpers](mods/lib_helpers/testing.md)
+<!-- mods:end -->
+- [Write mods](modding/README.md)
+  - [Set up Luau](modding/luau-setup.md)
+  - [Create a mod](modding/create-a-mod.md)
+  - [The define and server stages](modding/stages.md)
+  - [Mod layout](modding/layout.md)
+  - [Use other mods](modding/dependencies.md)
+  - [Share code between mods](modding/sharing-code.md)
+  - [Console commands](modding/commands.md)
+  - [The game's API docs](modding/api-docs.md)
+  - [Worlds and mods](modding/worlds.md)
+  - [Add a terrain biome](modding/biomes.md)
+  - [Things to know](modding/gotchas.md)
+  - [Test mods](modding/testing.md)
+- [Tutorials](tutorials/README.md)
+  - [Intro to Brickadia Luau](tutorials/intro-luau.md)
+  - [Make a gate](tutorials/gate.md)
+  - [Make a weapon](tutorials/teleport-gun.md)
+- [Tools](tools.md)
+  - [Unpack a mod](unpack.md)
+- [Contributing](contributing.md)

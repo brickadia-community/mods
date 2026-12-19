@@ -1,0 +1,13 @@
+{
+	"type": "Mod",
+	"modId": "example_teleport_gun",
+	"name": "Example Teleport Gun",
+	"version": "0.1.0",
+	"description": "A pistol that teleports whoever fires it to where the shot lands: the example mod for the custom weapon tutorial.\n\nDocs, credits, and source: https://mods.brickadia.dev",
+	"dependencies": [
+		{
+			"modId": "base",
+			"version": ">=0.4.0"
+		}
+	]
+}

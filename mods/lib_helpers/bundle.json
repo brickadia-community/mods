@@ -1,0 +1,40 @@
+{
+	"type": "Mod",
+	"id": "ba33f687-20d8-4f04-884c-63abba6b1dab",
+	"modId": "lib_helpers",
+	"name": "Luau Helpers",
+	"version": "0.4.2",
+	"galleryVersion": 1,
+	"tags": [
+		"65abde7d-2684-59cd-881d-193b76be2aa0"
+	],
+	"authors": [
+		{
+			"id": "60eab7e7-9aa9-4647-83e4-6ce4ec66ae7d",
+			"name": "cake"
+		}
+	],
+	"createdAt": "0001.01.01-00.00.00",
+	"updatedAt": "0001.01.01-00.00.00",
+	"description": "General-purpose Luau helpers for mods. This does nothing on its own but is required for other mods to work\r\n\r\nDocs and source: https://mods.brickadia.dev",
+	"color":
+	{
+		"r": 1,
+		"g": 1,
+		"b": 1,
+		"a": 1
+	},
+	"dependencies": [
+		{
+			"id": "00000000-0000-0000-0000-000000000000",
+			"modId": "base",
+			"name": "",
+			"version": ">=0.4.0",
+			"type": "Required",
+			"order": "After",
+			"bAutoDetected": false
+		}
+	],
+	"gameVersion": "",
+	"aiDisclosure": "Partial"
+}

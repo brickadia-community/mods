@@ -1,0 +1,20 @@
+[book]
+title = "Brickadia Community Mods"
+description = "Luau mods for Brickadia servers, and how to write your own"
+authors = ["Brickadia community"]
+src = "docs"
+language = "en"
+
+[output.html]
+default-theme = "navy"
+preferred-dark-theme = "navy"
+git-repository-url = "https://github.com/brickadia-community/mods"
+edit-url-template = "https://github.com/brickadia-community/mods/edit/main/{path}"
+site-url = "/"
+no-section-label = true
+additional-css = ["theme/mods.css"]
+additional-js = ["theme/shell-hljs.js", "theme/links.js"]
+
+[output.html.fold]
+enable = true
+level = 1

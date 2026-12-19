@@ -1,0 +1,8 @@
+# StyLua (https://github.com/JohnnyMorganz/StyLua) settings for every .luau file in the repo.
+syntax = "Luau"
+indent_type = "Tabs"
+indent_width = 4
+column_width = 100
+line_endings = "Unix"
+quote_style = "AutoPreferDouble"
+call_parentheses = "Always"

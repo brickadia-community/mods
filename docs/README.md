@@ -1,0 +1,32 @@
+# Brickadia Community Mods
+
+Luau mods and modding guides for Brickadia.
+
+- To use the mods, [Install mods](installing.md) gets them into your server or client, and
+  [Mods](mods/README.md) lists every mod with its reference pages and examples.
+- To write your own, [Write mods](modding/README.md) covers Luau setup, a mod's files,
+  the console commands that create, pack, and unpack mods, where the game keeps its own API
+  docs, and the behavior worth knowing before you start. The [Tutorials](tutorials/README.md)
+  start with Luau from chat, then build a chat commands mod, a gate, and a weapon step by step.
+- [Unpack a mod](unpack.md) opens a packed `.brz` mod in your browser, lists its files and
+  downloads it as a `.zip`. [Tools](tools.md) has scripts to install mods into the game and to
+  unpack a mod from a terminal.
+- To add a mod to this repo, see [Contributing](contributing.md).
+
+The source is at [github.com/brickadia-community/mods](https://github.com/brickadia-community/mods),
+under the MIT License.
+
+## About the source
+
+The source code in this repo is written mostly by AI, and much of it is a translation of
+existing code written by people, based on published standards. Every change is reviewed by a
+human. Code and data from other projects are credited at the end of each mod's page, and their
+licenses are included with the mod's source.
+
+## Other mod collections
+
+Repos full of mods by other people. To add yours, open a pull request that adds a line here.
+
+| Collection | What's in it |
+|---|---|
+| *(none listed)* | |

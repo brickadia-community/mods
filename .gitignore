@@ -1,0 +1,7 @@
+# Built by tools/gather_docs.py and mdbook
+/docs/mods/
+/book/
+*.brz
+__pycache__/
+node_modules/
+/.cache/

@@ -1,0 +1,9 @@
+{
+  "name": "community-mods-tools",
+  "private": true,
+  "description": "Node tools for the community mods repo",
+  "type": "module",
+  "dependencies": {
+    "brs-js": "^4.0.5"
+  }
+}
