@@ -1,0 +1,2 @@
+--!strict
+-- lib_crypto defines no content: other mods require its Lua API in the server stage.

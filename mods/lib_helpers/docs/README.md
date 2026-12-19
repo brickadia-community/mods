@@ -21,7 +21,7 @@ For every mod:
   `utf8.len` lets through;
 - text helpers: cutting at a character boundary, quoted snippets for messages, a
   linear-time trim, and percent-encoding with a character class of your choice;
-- hex and base64 (standard and URL-safe, strict or loose);
+- hex and base64 (standard and URL-safe, strict or loose), the codecs lib_crypto uses;
 - caches capped by count and by bytes, plain or LRU with constant-time eviction;
 - component maps that drop the entries of deleted components by themselves, and `alive`
   and `typeName` reads that never raise;

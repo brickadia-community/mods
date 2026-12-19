@@ -557,7 +557,8 @@ print(Helpers.percentDecode("100%", true)) --> nil
 ## Hex and base64
 
 Hex and base64 text as RFC 4648 defines them. Each takes a string or a buffer. Encoders
-return strings; decoders return strings, or `nil` for malformed text.
+return strings; decoders return strings, or `nil` for malformed text. lib_crypto's
+`Crypto.hex` and `Crypto.base64` are these same functions.
 
 ### `Helpers.hex(data): string` and `Helpers.unhex(text): string?`
 
@@ -1087,7 +1088,7 @@ Each mod can register in-game tests, and a `$` line in chat runs them. A global 
 $ require("@lib_helpers/server/api").test("json")
 $ H = require("@lib_helpers/server/api")
 $ H.test("json")
-$ H.testAll({ "my_mod" })
+$ H.testAll({ "lib_crypto" })
 ```
 
 [Test mods](https://mods.brickadia.dev/modding/testing.html#3-in-game-tests) shows how a mod

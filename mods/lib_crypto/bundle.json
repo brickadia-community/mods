@@ -1,0 +1,49 @@
+{
+	"type": "Mod",
+	"id": "f3004d11-cac9-4061-bc6a-62ebc9541e09",
+	"modId": "lib_crypto",
+	"name": "Crypto Library",
+	"version": "0.3.0",
+	"galleryVersion": 1,
+	"tags": [
+		"65abde7d-2684-59cd-881d-193b76be2aa0"
+	],
+	"authors": [
+		{
+			"id": "60eab7e7-9aa9-4647-83e4-6ce4ec66ae7d",
+			"name": "cake"
+		}
+	],
+	"createdAt": "0001.01.01-00.00.00",
+	"updatedAt": "0001.01.01-00.00.00",
+	"description": "This is a library for adding more Luau scripting features. While it DOES NOT ADD A CRYPTO MINER to your computer, it is required for some mods to function (and theoretically could let people make crypto miners... sorry... with great power they say)\r\n\r\nHashes, MACs, key derivation, and authenticated encryption for server scripts and other mods.\r\n\r\nDocs, credits, and source: https://mods.brickadia.dev",
+	"color":
+	{
+		"r": 1,
+		"g": 1,
+		"b": 1,
+		"a": 1
+	},
+	"dependencies": [
+		{
+			"id": "00000000-0000-0000-0000-000000000000",
+			"modId": "base",
+			"name": "",
+			"version": ">=0.4.0",
+			"type": "Required",
+			"order": "After",
+			"bAutoDetected": false
+		},
+		{
+			"id": "ba33f687-20d8-4f04-884c-63abba6b1dab",
+			"modId": "lib_helpers",
+			"name": "",
+			"version": ">=0.4.0",
+			"type": "Required",
+			"order": "After",
+			"bAutoDetected": false
+		}
+	],
+	"gameVersion": "",
+	"aiDisclosure": "Partial"
+}
