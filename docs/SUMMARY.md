@@ -11,6 +11,8 @@
     - [Lua API](mods/lib_bignum/api.md)
   - [Crypto Library](mods/lib_crypto/README.md)
     - [Lua API](mods/lib_crypto/api.md)
+  - [Date Time Library](mods/lib_datetime/README.md)
+    - [Lua API](mods/lib_datetime/api.md)
   - [Luau Helpers](mods/lib_helpers/README.md)
     - [Lua API](mods/lib_helpers/api.md)
     - [Test helpers](mods/lib_helpers/testing.md)

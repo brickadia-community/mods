@@ -1,0 +1,50 @@
+{
+	"type": "Mod",
+	"id": "b057d676-6868-4c49-8f05-1538bd97ed67",
+	"modId": "lib_datetime",
+	"name": "Date Time Library",
+	"version": "0.2.1",
+	"galleryVersion": 1,
+	"tags": [
+		"b6b431c0-96b4-5c2a-9c25-77a063869d0f",
+		"65abde7d-2684-59cd-881d-193b76be2aa0"
+	],
+	"authors": [
+		{
+			"id": "60eab7e7-9aa9-4647-83e4-6ce4ec66ae7d",
+			"name": "cake"
+		}
+	],
+	"createdAt": "0001.01.01-00.00.00",
+	"updatedAt": "0001.01.01-00.00.00",
+	"description": "Adds logic gates and a Luau library for dates, time zones and cron schedules.\r\n\r\nYou can use this to schedule events on specific seconds, minutes, hours, days of week, years, etc.\r\n\r\nAdds date parts, ISO 8601 parsing, calendar math, every IANA time zone with daylight saving time, and cron triggers.\r\n\r\nDocs, credits, and source: https://mods.brickadia.dev",
+	"color":
+	{
+		"r": 1,
+		"g": 1,
+		"b": 1,
+		"a": 1
+	},
+	"dependencies": [
+		{
+			"id": "00000000-0000-0000-0000-000000000000",
+			"modId": "base",
+			"name": "",
+			"version": ">=0.4.0",
+			"type": "Required",
+			"order": "After",
+			"bAutoDetected": false
+		},
+		{
+			"id": "ba33f687-20d8-4f04-884c-63abba6b1dab",
+			"modId": "lib_helpers",
+			"name": "",
+			"version": ">=0.4.0",
+			"type": "Required",
+			"order": "After",
+			"bAutoDetected": false
+		}
+	],
+	"gameVersion": "",
+	"aiDisclosure": "Partial"
+}
