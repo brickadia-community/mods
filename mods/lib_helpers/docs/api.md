@@ -92,6 +92,7 @@ A gate is a table:
 | `exec` | boolean? | Whether it is an exec gate. Without it, the definer's `exec` option decides. Gates that aren't exec gates are `pure`. |
 | `failed` | boolean? | `false` leaves the Failed output off an exec gate. |
 | `category` | string? | Category name; without it, the definer's `category` option. |
+| `componentList` | boolean? | Whether the gate's component is in the component list, so players can add it to other bricks. Without it, the definer's `componentList` option decides. |
 
 Each port is a call from `define/spec`, which names its direction and kind:
 
@@ -149,13 +150,16 @@ local Gates = require("@lib_helpers/define/gates")
 #### `Gates.define(modId, specs, options?)`
 
 Defines one component and one gate brick per spec. Exec gates get an `Exec` input first and
-`Exec Out` and `Failed` outputs last; the component icon is `Component_Gate`.
+`Exec Out` and `Failed` outputs last; the component icon is `Component_Gate`. The components
+are made for their gate bricks, so they stay out of the component list unless a spec or the
+`componentList` option says otherwise.
 
 | Option | | |
 |---|---|---|
 | `category` | string? | Category of gates whose spec has none. |
 | `exec` | boolean? | Whether gates without an `exec` key are exec gates. |
 | `leading` | list? | Field tables (already localized) put right after `Exec` on every exec gate, such as a shared input. |
+| `componentList` | boolean? | Whether gates without a `componentList` key show their component in the component list (default `false`). |
 
 Localization keys are in your mod's namespace: the gate id, `<id>_summary`, `<id>_tags`,
 `<id>_<port in lowercase>` and that key with `_tip`, `gate_exec`, `gate_exec_out`,

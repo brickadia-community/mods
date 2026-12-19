@@ -1,10 +1,11 @@
 --!strict
 -- The gate definer: turns a mod's gate specs (see spec.luau) into one component and one
--- gate brick per gate. Exec gates get an Exec input first and Exec Out and Failed outputs
--- last. Ports marked omni are ones a gate doesn't always need; the brick still has a
--- physical port for each. Localization keys use the mod's namespace: the gate id,
--- id .. "_summary", id .. "_tags", id .. "_" .. port name in lowercase, and that key ..
--- "_tip".
+-- gate brick per gate. The components stay out of the component list unless the spec or
+-- the componentList option asks for it, as they're made for their gate bricks. Exec gates
+-- get an Exec input first and Exec Out and Failed outputs last. Ports marked omni are ones
+-- a gate doesn't always need; the brick still has a physical port for each. Localization
+-- keys use the mod's namespace: the gate id, id .. "_summary", id .. "_tags", id .. "_" ..
+-- port name in lowercase, and that key .. "_tip".
 
 local Spec = require("./spec")
 
@@ -17,6 +18,9 @@ export type Options = {
 	exec: boolean?,
 	-- field tables put right after Exec on every gate, already localized
 	leading: { { [string]: any } }?,
+	-- whether gates whose spec has no componentList flag show their component in the
+	-- component list, so players can add it to other bricks
+	componentList: boolean?,
 }
 
 function Gates.define(mod: string, specs: { any }, options: Options?)
@@ -92,6 +96,9 @@ function Gates.define(mod: string, specs: { any }, options: Options?)
 			end
 		end
 		local categoryName = g.category or opts.category
+		local listed = if g.componentList ~= nil
+			then g.componentList
+			else opts.componentList == true
 		Content.Component.Define(mod .. ":" .. id, {
 			displayName = text(id, g.name),
 			summary = text(id .. "_summary", g.summary),
@@ -99,6 +106,7 @@ function Gates.define(mod: string, specs: { any }, options: Options?)
 			searchTags = text(id .. "_tags", g.tags),
 			icon = "Component_Gate",
 			pure = if exec then nil else true,
+			playerSpawnable = listed,
 			fields = fields,
 		})
 		Content.BrickAsset.Define(mod .. ":" .. id .. "_gate", {

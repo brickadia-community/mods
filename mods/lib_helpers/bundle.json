@@ -3,8 +3,8 @@
 	"id": "ba33f687-20d8-4f04-884c-63abba6b1dab",
 	"modId": "lib_helpers",
 	"name": "Luau Helpers",
-	"version": "0.4.2",
-	"galleryVersion": 1,
+	"version": "0.4.3",
+	"galleryVersion": 2,
 	"tags": [
 		"65abde7d-2684-59cd-881d-193b76be2aa0"
 	],
