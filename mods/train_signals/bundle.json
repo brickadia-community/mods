@@ -1,19 +1,51 @@
 {
 	"type": "Mod",
+	"id": "29171231-8bb4-49e3-9ccf-a549017ca6a2",
 	"modId": "train_signals",
 	"name": "Train Signals",
 	"version": "0.2.0",
-	"description": "Block based train signaling and routing inspired by Factorio. Includes Rail Signal, Chain Signal, and Station gates, and logic gate driven train controllers.\n\nDocs, credits, and source: https://mods.brickadia.dev",
+	"galleryVersion": 1,
+	"tags": [
+		"b6b431c0-96b4-5c2a-9c25-77a063869d0f",
+		"93cf8293-a876-4128-9059-772c8eb986a4",
+		"af13450c-cf63-5ec3-b4f2-ad70f4d7e72c"
+	],
+	"authors": [
+		{
+			"id": "60eab7e7-9aa9-4647-83e4-6ce4ec66ae7d",
+			"name": "cake"
+		}
+	],
+	"createdAt": "0001.01.01-00.00.00",
+	"updatedAt": "0001.01.01-00.00.00",
+	"description": "Block based train signaling and routing inspired by Factorio. Includes Rail Signal, Chain Signal, and Station gates, and logic gate driven train controllers.\r\n\r\nUse the Rail Tool pistols to quickly add signals and troubleshoot rail blocks.\r\n\r\nI'm still working on improving this mod and it is still early/slightly unstable. Feedback is welcome.\r\n\r\nRun /trains for an in-game guide\r\n\r\nDocs, credits, and source: https://mods.brickadia.dev",
+	"color":
+	{
+		"r": 1,
+		"g": 1,
+		"b": 1,
+		"a": 1
+	},
 	"dependencies": [
 		{
+			"id": "00000000-0000-0000-0000-000000000000",
 			"modId": "base",
-			"version": ">=0.4.0"
+			"name": "",
+			"version": ">=0.4.0",
+			"type": "Required",
+			"order": "After",
+			"bAutoDetected": false
 		},
 		{
+			"id": "ba33f687-20d8-4f04-884c-63abba6b1dab",
 			"modId": "lib_helpers",
+			"name": "",
 			"version": ">=0.4.4",
 			"type": "Required",
-			"order": "After"
+			"order": "After",
+			"bAutoDetected": false
 		}
-	]
+	],
+	"gameVersion": "",
+	"aiDisclosure": "Partial"
 }

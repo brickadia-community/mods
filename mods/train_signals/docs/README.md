@@ -1,5 +1,8 @@
 # Train Signals
 
+Share code: `213-t41-h6a`.
+View [In-Game](steam://run/2199420//?galleryMod=213-t41-h6a) or in the [Gallery](https://brickadia.com/gallery/213-t41-h6a).
+
 Train Signals (`train_signals`) keeps trains on the game's rails from running into each
 other, with signals and stations in the style of Factorio. It needs
 [lib_helpers](../../lib_helpers/docs/README.md), which the game loads with it.
