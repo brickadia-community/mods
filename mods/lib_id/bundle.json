@@ -3,11 +3,12 @@
 	"id": "653784f7-f453-4077-8f6d-edcab9145e5a",
 	"modId": "lib_id",
 	"name": "ID Library",
-	"version": "0.2.0",
-	"galleryVersion": 1,
+	"version": "0.2.1",
+	"galleryVersion": 2,
 	"tags": [
 		"b6b431c0-96b4-5c2a-9c25-77a063869d0f",
-		"65abde7d-2684-59cd-881d-193b76be2aa0"
+		"65abde7d-2684-59cd-881d-193b76be2aa0",
+		"af13450c-cf63-5ec3-b4f2-ad70f4d7e72c"
 	],
 	"authors": [
 		{
@@ -17,7 +18,7 @@
 	],
 	"createdAt": "0001.01.01-00.00.00",
 	"updatedAt": "0001.01.01-00.00.00",
-	"description": "Adds logic gates and a Luau library for generating, parsing, and comparing IDs. \r\n\r\nSuports UUIDs (versions 3, 4, 5, and 7, Nil and Max) and ULIDs (optionally sortable IDs)\r\n\r\nDocs, credits, and source: https://mods.brickadia.dev",
+	"description": "Unique ID generation, parsing, and comparison\r\n\r\nAdds logic gates and a Luau library supports for UUIDs (versions 3, 4, 5, and 7, Nil and Max) and ULIDs (optionally sortable IDs)\r\n\r\nDocs, credits, and source: https://mods.brickadia.dev",
 	"color":
 	{
 		"r": 1,

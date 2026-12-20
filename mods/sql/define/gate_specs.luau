@@ -31,6 +31,10 @@ export type Gate = {
 
 local CATEGORY = "Data - Database"
 
+-- marks a port a gate doesn't always need: the gate brick has physical ports for the others,
+-- and optional ones are wired from the gate's own wire menu
+local OPTIONAL = { optional = true }
+
 -- before, then Param 1 to Param 8, then after: the ports of the gates that take up to eight
 -- text parameters
 local function withParams(before: { Port }, after: { Port }): { Port }
@@ -46,11 +50,19 @@ local function withParams(before: { Port }, after: { Port }): { Port }
 	)
 	for i, nth in { "second", "third", "fourth", "fifth", "sixth", "seventh" } do
 		local n = tostring(i + 1)
-		table.insert(ports, In.str("Param" .. n, "", `Fills the {nth} ? (or ?{n}) in SQL.`))
+		table.insert(
+			ports,
+			In.str("Param" .. n, "", `Fills the {nth} ? (or ?{n}) in SQL.`, OPTIONAL)
+		)
 	end
 	table.insert(
 		ports,
-		In.str("Param8", "", "Fills the eighth ? (or ?8) in SQL. A ? after the eighth is NULL.")
+		In.str(
+			"Param8",
+			"",
+			"Fills the eighth ? (or ?8) in SQL. A ? after the eighth is NULL.",
+			OPTIONAL
+		)
 	)
 	table.move(after, 1, #after, #ports + 1, ports)
 	return ports
@@ -75,7 +87,8 @@ local gates: { Gate } = {
 				"TableCount",
 				nil,
 				"SQL Table gates wired to this database whose storage is ready. "
-					.. "0 when more than 32 are wired."
+					.. "0 when more than 32 are wired.",
+				OPTIONAL
 			),
 			Out.str(
 				"Error",
@@ -124,8 +137,8 @@ local gates: { Gate } = {
 				"Plugs into the Table input of SQL Get Row, SQL Set Row, "
 					.. "SQL Delete Row and SQL Count Rows gates."
 			),
-			Out.int("RowCount", nil, "Rows in the table."),
-			Out.bool("Ready", nil, "Whether Storage holds a table that can be read."),
+			Out.int("RowCount", nil, "Rows in the table.", OPTIONAL),
+			Out.bool("Ready", nil, "Whether Storage holds a table that can be read.", OPTIONAL),
 			Out.str(
 				"Error",
 				nil,
@@ -143,13 +156,13 @@ local gates: { Gate } = {
 			.. "for the Storage input of a SQL Table gate.",
 		tags = "table storage sql pages rows save data database",
 		exec = false,
-		-- Pages of up to 32,768 bytes, by component: a component's fields may take at most
-		-- 2,048 bytes, 16 for the component and 16 for each text field (32 for a Component
-		-- output), so the brick's own component holds Header and 124 pages beside its Storage
-		-- output, and three more hidden components hold 127 each. 505 pages of about 8 KB hold
-		-- the 4 MiB a table may take, so a write sets one page of about 8 KB however big the
-		-- table is. A different count needs a world load to take effect.
-		pages = { 124, 127, 127, 127 },
+		-- Pages of up to 32,768 bytes, by component. A world whose save has a component with
+		-- more than 100 saved fields doesn't load, so each component keeps 64: the brick's
+		-- own holds Header and 63 pages beside its Storage output, and seven more hidden
+		-- components hold 64 each. 511 pages of about 8 KB hold the 4 MiB a table may take,
+		-- so a write sets one page of about 8 KB however big the table is. A different count
+		-- needs a world load to take effect.
+		pages = { 63, 64, 64, 64, 64, 64, 64, 64 },
 		ports = {
 			Out.component("Storage", "Plugs into the Storage input of a SQL Table gate."),
 		},
@@ -168,12 +181,13 @@ local gates: { Gate } = {
 			In.str("SQL", "", "One statement, such as SELECT name FROM scores WHERE points > ?."),
 		}, {
 			Out.str("Error", nil, "Why the last run failed. Empty after a run that worked."),
-			Out.int("RowCount", nil, "Rows the statement returned."),
-			Out.int("Changes", nil, "Rows the statement added, changed, or removed."),
+			Out.int("RowCount", nil, "Rows the statement returned.", OPTIONAL),
+			Out.int("Changes", nil, "Rows the statement added, changed, or removed.", OPTIONAL),
 			Out.int(
 				"LastInsertId",
 				nil,
-				"The row id of the newest row added through this database."
+				"The row id of the newest row added through this database.",
+				OPTIONAL
 			),
 			Out.str(
 				"Value",
@@ -203,33 +217,37 @@ local gates: { Gate } = {
 			In.map(
 				"NamedParameters",
 				"A Map Var Ref whose keys fill each :name.",
-				{ readOnly = true }
+				{ readOnly = true, optional = true }
 			),
 			In.array(
 				"Column1",
 				"An Array Var Ref that gets the first result column. NULL becomes 0, "
 					.. "empty text, false or a zero vector or color. Emptied when no rows return."
 			),
-			In.array("Column2", "An Array Var Ref that gets the second result column."),
-			In.array("Column3", "An Array Var Ref that gets the third result column."),
-			In.array("Column4", "An Array Var Ref that gets the fourth result column."),
+			In.array("Column2", "An Array Var Ref that gets the second result column.", OPTIONAL),
+			In.array("Column3", "An Array Var Ref that gets the third result column.", OPTIONAL),
+			In.array("Column4", "An Array Var Ref that gets the fourth result column.", OPTIONAL),
 			In.map(
 				"Row",
 				"A Map Var Ref that gets the first result row as column name to value. NULL "
-					.. "columns are left out; mixed types become text. Emptied when no rows return."
+					.. "columns are left out; mixed types become text. Emptied when no rows "
+					.. "return.",
+				OPTIONAL
 			),
 			Out.str("Error", nil, "Why the last run failed. Empty after a run that worked."),
 			Out.int("RowCount", nil, "Rows the statement returned."),
-			Out.int("Changes", nil, "Rows the statement added, changed, or removed."),
+			Out.int("Changes", nil, "Rows the statement added, changed, or removed.", OPTIONAL),
 			Out.int(
 				"LastInsertId",
 				nil,
-				"The row id of the newest row added through this database."
+				"The row id of the newest row added through this database.",
+				OPTIONAL
 			),
 			Out.str(
 				"Value",
 				nil,
-				"The first column of the first result row, as text. Empty when there is none."
+				"The first column of the first result row, as text. Empty when there is none.",
+				OPTIONAL
 			),
 		},
 	},
@@ -256,7 +274,8 @@ local gates: { Gate } = {
 			Out.int(
 				"LastInsertId",
 				nil,
-				"The row id of the newest row added through this database."
+				"The row id of the newest row added through this database.",
+				OPTIONAL
 			),
 		}),
 	},
@@ -285,13 +304,18 @@ local gates: { Gate } = {
 				"The first column of the first result row, as text. "
 					.. "Empty when it is NULL or missing, or when no row returns."
 			),
-			Out.str("Value2", nil, "The second column of the first result row, as text."),
-			Out.str("Value3", nil, "The third column of the first result row, as text."),
-			Out.str("Value4", nil, "The fourth column of the first result row, as text."),
-			Out.str("Value5", nil, "The fifth column of the first result row, as text."),
-			Out.str("Value6", nil, "The sixth column of the first result row, as text."),
-			Out.str("Value7", nil, "The seventh column of the first result row, as text."),
-			Out.str("Value8", nil, "The eighth column of the first result row, as text."),
+			Out.str("Value2", nil, "The second column of the first result row, as text.", OPTIONAL),
+			Out.str("Value3", nil, "The third column of the first result row, as text.", OPTIONAL),
+			Out.str("Value4", nil, "The fourth column of the first result row, as text.", OPTIONAL),
+			Out.str("Value5", nil, "The fifth column of the first result row, as text.", OPTIONAL),
+			Out.str("Value6", nil, "The sixth column of the first result row, as text.", OPTIONAL),
+			Out.str(
+				"Value7",
+				nil,
+				"The seventh column of the first result row, as text.",
+				OPTIONAL
+			),
+			Out.str("Value8", nil, "The eighth column of the first result row, as text.", OPTIONAL),
 		}),
 	},
 	{
@@ -315,7 +339,7 @@ local gates: { Gate } = {
 			In.map(
 				"NamedParameters",
 				"A Map Var Ref whose keys fill each :name.",
-				{ readOnly = true }
+				{ readOnly = true, optional = true }
 			),
 			In.map(
 				"Row",
@@ -327,7 +351,8 @@ local gates: { Gate } = {
 			Out.str(
 				"Value",
 				nil,
-				"The first column of the first result row, as text. Empty when there is none."
+				"The first column of the first result row, as text. Empty when there is none.",
+				OPTIONAL
 			),
 		},
 	},
@@ -368,7 +393,7 @@ local gates: { Gate } = {
 				"A Map Var Ref of column name to value. Text is converted to each column's type.",
 				{ readOnly = true }
 			),
-			Out.int("SavedKey", nil, "The row id written, which is new when Key is 0."),
+			Out.int("SavedKey", nil, "The row id written, which is new when Key is 0.", OPTIONAL),
 			Out.str("Error", nil, "Why the last run failed. Empty after a run that worked."),
 		},
 	},
@@ -397,7 +422,12 @@ local gates: { Gate } = {
 		exec = true,
 		ports = {
 			In.component("Table", "The Table output of a SQL Table gate."),
-			In.str("Where", "", "A SQL condition such as points > 10. Empty counts every row."),
+			In.str(
+				"Where",
+				"",
+				"A SQL condition such as points > 10. Empty counts every row.",
+				OPTIONAL
+			),
 			Out.int("Count", nil, "Rows counted."),
 			Out.str("Error", nil, "Why the last run failed. Empty after a run that worked."),
 		},

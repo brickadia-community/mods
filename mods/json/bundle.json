@@ -3,11 +3,12 @@
 	"id": "23f1f206-c8c7-421a-b36a-1d99d955c545",
 	"modId": "json",
 	"name": "JSON",
-	"version": "0.2.1",
-	"galleryVersion": 1,
+	"version": "0.2.2",
+	"galleryVersion": 2,
 	"tags": [
 		"b6b431c0-96b4-5c2a-9c25-77a063869d0f",
-		"65abde7d-2684-59cd-881d-193b76be2aa0"
+		"65abde7d-2684-59cd-881d-193b76be2aa0",
+		"af13450c-cf63-5ec3-b4f2-ad70f4d7e72c"
 	],
 	"authors": [
 		{
@@ -17,7 +18,7 @@
 	],
 	"createdAt": "0001.01.01-00.00.00",
 	"updatedAt": "0001.01.01-00.00.00",
-	"description": "This is a helper mod for programmers because Luau does not have it built-in\r\n\r\nAdds logic gates and Luau helpers for using JSON\r\n\r\nParse and write JSON text, quote and unquote strings, and query it with jq filters. Convert Array and Map Vars into strings\r\n\r\nIncludes gates for transforming JSON powered by jq: https://jqlang.org/\r\n\r\nDocs, credits, and source: https://mods.brickadia.dev",
+	"description": "Parse and write JSON text, quote and unquote strings, and query it with jq filters. Convert Array and Map Vars into strings\r\n\r\nAdds logic gates and Luau helpers for using JSON\r\n\r\nThis is also a helper mod for programmers because Luau does not have it built-in\r\n\r\nIncludes gates for transforming JSON powered by jq: https://jqlang.org/\r\n\r\nDocs, credits, and source: https://mods.brickadia.dev",
 	"color":
 	{
 		"r": 1,

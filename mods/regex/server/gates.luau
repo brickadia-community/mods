@@ -5,17 +5,17 @@
 -- outputs' defaults and the reason to Error; exec gates set Failed and fire Exec Out
 -- either way.
 --
--- Regex time is shared: once settings.tickSeconds of it is spent in a tick, later
+-- Regex time is shared: once the Regex Limits rule's time per tick is spent, later
 -- gates wait for the next tick (pure gates keep their old outputs until then).
 --
--- The regex and settings modules are looked up on each call, so a content reload
--- that changes only them takes effect at once.
+-- The regex and rule modules are looked up on each call, so a content reload that
+-- changes only them takes effect at once.
 
 local Specs = require("../define/gate_specs")
 local Regex = require("./regex")
 
 local function settings()
-	return require("./settings")
+	return require("./rule")()
 end
 
 local Gates = {}

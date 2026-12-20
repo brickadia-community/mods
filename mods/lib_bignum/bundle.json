@@ -3,12 +3,13 @@
 	"id": "e6f11cca-70fa-4d46-a96d-b7490455f9fa",
 	"modId": "lib_bignum",
 	"name": "Big Numbers",
-	"version": "0.2.0",
-	"galleryVersion": 1,
+	"version": "0.2.1",
+	"galleryVersion": 2,
 	"tags": [
 		"b6b431c0-96b4-5c2a-9c25-77a063869d0f",
 		"65abde7d-2684-59cd-881d-193b76be2aa0",
-		"60470782-fb12-5834-82b5-20d078c673f6"
+		"60470782-fb12-5834-82b5-20d078c673f6",
+		"af13450c-cf63-5ec3-b4f2-ad70f4d7e72c"
 	],
 	"authors": [
 		{
@@ -18,7 +19,7 @@
 	],
 	"createdAt": "0001.01.01-00.00.00",
 	"updatedAt": "0001.01.01-00.00.00",
-	"description": "Logic gates and Luau helpers for REALLY BIG NUMBERS (whole or decimal). Perfect for idle or incremental games\r\n\r\nDocs, credits, and source: https://mods.brickadia.dev",
+	"description": "Perfect for idle or incremental games when you need numbers with thousands of digits\r\n\r\nAdds logic gates and Luau helpers for REALLY BIG NUMBERS (whole or decimal). \r\n\r\nDocs, credits, and source: https://mods.brickadia.dev",
 	"color":
 	{
 		"r": 1,

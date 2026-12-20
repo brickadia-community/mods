@@ -3,8 +3,8 @@
 -- inputs, calls the Lua API and returns its outputs; a failure writes the outputs'
 -- defaults and the reason to Error, sets Failed and fires Exec Out either way.
 --
--- Gate time is shared: once settings.tickSeconds of it is spent in a tick, later gates
--- wait for the next tick. The settings module is looked up on each call, so a content
+-- Gate time is shared: once the Date Time Limits rule's time per tick is spent, later
+-- gates wait for the next tick. The rule module is looked up on each call, so a content
 -- reload that changes only it takes effect at once. For owners lib_helpers calls
 -- restricted, each cron input text is at most RESTRICTED_TEXT bytes.
 
@@ -15,7 +15,7 @@ local Gates = {}
 local MAX_WAITING = 10000
 
 local function settings()
-	return require("./settings")
+	return require("./rule")()
 end
 
 -- from start: lib_helpers' API and its coercions

@@ -288,6 +288,17 @@ until then, and exec gates pulse Exec Out once they have run. One call is never 
 short to fit the tick, so a single budget-breaking pattern can take about 6 ms of a tick,
 plus up to 3 ms to compile a new 4,096-character pattern.
 
+### Change the limits
+
+Hosts change some of these limits for the whole server with the **Regex Limits** game
+rule. In Edit Game, add it to the game mode and set its fields. Without the rule, the
+defaults apply. A change takes effect within half a second.
+
+| Field | Default | What it does |
+|---|---|---|
+| Pattern Steps | 90,000 | Steps one regex call may take before it fails with "Pattern too complex for this input". |
+| Gate Time Per Tick | 4 ms | Time of each tick all Regex gates together may use. |
+
 ## Tests
 
 Run the in-game tests from chat with `$ require("@lib_helpers/server/api").test("regex")` (see

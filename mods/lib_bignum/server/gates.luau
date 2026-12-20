@@ -5,15 +5,16 @@
 -- outputs' defaults and the reason to Error; exec gates set Failed and fire Exec Out either
 -- way.
 --
--- Pure gate time is shared: once TICK_SECONDS of it is spent in a tick, later gates wait
+-- Pure gate time is shared: once tickSeconds() of it is spent in a tick, later gates wait
 -- for the next tick (and keep their old outputs until then).
 --
 -- Long work (a 300-digit powmod takes 0.2 s, a 10,000-digit divide 27 ms) runs in slices:
 -- each gate call runs in a coroutine, and the Big loops yield once the tick's share of
--- WORK_SECONDS is used up (see slice.luau). The rest goes on in later ticks as a deferred
+-- workSeconds() is used up (see slice.luau). The rest goes on in later ticks as a deferred
 -- run (lib_helpers' kit:later), oldest first, and the outputs come when it ends. A new
 -- input while a run works replaces that run. The Var gates' changes draw on the same
--- WORK_SECONDS. The slices also draw on lib_helpers' time pool for all mods.
+-- workSeconds(). The slices also draw on lib_helpers' time pool for all mods. Both times
+-- come from the Big Number Limits rule (see rule.luau).
 --
 -- Each run uses LIMITS, or RESTRICTED_LIMITS when lib_helpers calls the gate's owner
 -- restricted.
@@ -30,10 +31,16 @@ local Gates = {}
 
 local LIMITS = Limits.LIMITS
 local RESTRICTED_LIMITS = Limits.RESTRICTED_LIMITS
-local TICK_SECONDS = 0.008
+local Rule = require("./rule")
+-- time the pure gates may take in one tick, together
+local function tickSeconds(): number
+	return Rule().tickSeconds
+end
 local MAX_COUNT = 2 ^ 53
 -- time all sliced gate work and Var changes may take in one tick, together
-local WORK_SECONDS = 0.004
+local function workSeconds(): number
+	return Rule().workSeconds
+end
 -- most deferred runs at once; more fail
 local MAX_RUNNING = 1000
 -- run by var.luau, not by the gate runner
@@ -159,7 +166,7 @@ Gates.RUN = RUN
 
 -- Slices -----------------------------------------------------------------------------
 
--- this tick's WORK_SECONDS, less what was used, and the tick it is for
+-- this tick's workSeconds(), less what was used, and the tick it is for
 local pool = { frame = -1, left = 0 }
 -- runs that go on in later ticks, oldest first, from queue[head]
 local queue = {}
@@ -172,12 +179,12 @@ end
 local function timeLeft(): number
 	local f = frameNow()
 	if pool.frame ~= f then
-		pool.frame, pool.left = f, WORK_SECONDS
+		pool.frame, pool.left = f, workSeconds()
 	end
 	return math.max(pool.left, 0)
 end
 
--- The seconds slices may use now: what is left of this tick's WORK_SECONDS and of the
+-- The seconds slices may use now: what is left of this tick's workSeconds() and of the
 -- share.
 local function available(): number
 	local seconds = timeLeft()
@@ -187,7 +194,7 @@ local function available(): number
 	return seconds
 end
 
--- Counts seconds of work against WORK_SECONDS, and with charge against the share, for
+-- Counts seconds of work against workSeconds(), and with charge against the share, for
 -- owner. Work inside a gate runner call is already charged by the runner.
 local function spend(seconds: number, owner: number?, charge: boolean)
 	timeLeft()
@@ -325,7 +332,7 @@ function Gates.start(helpers)
 		end
 	end
 	workShare = if Helpers.share
-		then Helpers.share("lib_bignum:work", { seconds = WORK_SECONDS })
+		then Helpers.share("lib_bignum:work", { seconds = workSeconds })
 		else nil
 	-- started here, not from a gate call: a pure gate's Execute handler can't start tasks
 	if ticker then
@@ -337,7 +344,7 @@ function Gates.start(helpers)
 		mod = "lib_bignum",
 		specs = specs,
 		run = calls,
-		tickSeconds = TICK_SECONDS,
+		tickSeconds = tickSeconds,
 		maxWaiting = Limits.MAX_WAITING,
 		name = "Big Numbers",
 	})

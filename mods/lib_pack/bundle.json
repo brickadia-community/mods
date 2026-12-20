@@ -3,11 +3,12 @@
 	"id": "47e513fd-1d13-4bd2-bfc8-8581be03756d",
 	"modId": "lib_pack",
 	"name": "Pack Library",
-	"version": "0.2.0",
-	"galleryVersion": 1,
+	"version": "0.2.1",
+	"galleryVersion": 2,
 	"tags": [
 		"b6b431c0-96b4-5c2a-9c25-77a063869d0f",
-		"65abde7d-2684-59cd-881d-193b76be2aa0"
+		"65abde7d-2684-59cd-881d-193b76be2aa0",
+		"af13450c-cf63-5ec3-b4f2-ad70f4d7e72c"
 	],
 	"authors": [
 		{
@@ -17,7 +18,7 @@
 	],
 	"createdAt": "0001.01.01-00.00.00",
 	"updatedAt": "0001.01.01-00.00.00",
-	"description": "Adds logic gates and a Luau library for compression and compact data encodings.\r\n\r\nYou could use this to store large amounts of compressed game or player data in your world\r\n\r\nLogic gates can compress text or even pack Array Vars and Map Vars into one string.\r\n\r\nDEFLATE with zlib and gzip framing, MessagePack, CBOR, and Z85.\r\n\r\nDocs, credits, and source: https://mods.brickadia.dev",
+	"description": "Store large amounts of compressed game or player data in your world\r\n\r\nAdds logic gates and a Luau library for compression and compact data encodings.\r\n\r\nLogic gates can compress text or even pack Array Vars and Map Vars into one string.\r\n\r\nDEFLATE with zlib and gzip framing, MessagePack, CBOR, and Z85.\r\n\r\nDocs, credits, and source: https://mods.brickadia.dev",
 	"color":
 	{
 		"r": 1,

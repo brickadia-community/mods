@@ -7,7 +7,7 @@
 --
 -- An exec gate's call reads its inputs and wired variables and queues a deferred run
 -- (kit:later): statements write Map Vars, which the game refuses inside an Execute handler.
--- The queue runs oldest first on the deferred step and then every tick, in BUDGET_MS of
+-- The queue runs oldest first on the deferred step and then every tick, in budgetMs() of
 -- database time per tick that all the gates and the table polls share; time a run goes
 -- past it is taken from the next ticks. A statement gets what is left of the tick; one that
 -- stops at that limit having had less than the whole budget, or at the time limit, waits
@@ -16,14 +16,19 @@
 --
 -- The budget is also a share of lib_helpers' time pool for all mods: runs and polls stop
 -- for the tick when the pool has nothing left, except that a statement that runs once more
--- on a fresh tick still gets the whole BUDGET_MS.
+-- on a fresh tick still gets the whole budgetMs(). The SQL Limits rule sets it (see
+-- rule.luau).
 
 local Database = require("./api")
 local Specs = require("../define/gate_specs")
 
 local Gates = {}
 
-local BUDGET_MS = 4 -- database time per tick for all gates and polls together
+local Limits = require("./rule")
+-- database time per tick for all gates and polls together, in milliseconds
+local function budgetMs(): number
+	return Limits().tickMs
+end
 local MIN_STATEMENT_MS = 0.25 -- the least time limit a statement gets
 local MAX_WAITING = 10000 -- most runs waiting at once; more fail
 local POLL_SECONDS = 0.2 -- how often a changing table is read
@@ -628,7 +633,7 @@ end
 
 -- A tick starts: it may use the budget less what the last tick went past it.
 local function rollover()
-	used = math.max(used - BUDGET_MS, 0)
+	used = math.max(used - budgetMs(), 0)
 end
 
 local ON_STORAGE = "%s is wired to the storage of a table, which a gate never writes to; "
@@ -698,7 +703,7 @@ local function runJob(job, limit: number): boolean
 				again
 				or (
 					string.find(err, "^query too large")
-					and (limit < BUDGET_MS or string.find(err, "ran longer than", 1, true))
+					and (limit < budgetMs() or string.find(err, "ran longer than", 1, true))
 				)
 			)
 		then
@@ -744,7 +749,7 @@ local function drain()
 			head += 1
 			continue
 		end
-		local left = BUDGET_MS - used
+		local left = budgetMs() - used
 		local shared = sharedMs()
 		if not job.retried then
 			left = math.min(left, shared)
@@ -1093,7 +1098,7 @@ end
 -- Milliseconds a poll may decode: what the tick has left, and never less than
 -- MIN_STATEMENT_MS, so each poll gets on with a table that is being read.
 local function pollLimit(): number
-	return math.max(math.min(BUDGET_MS - used, sharedMs()), MIN_STATEMENT_MS)
+	return math.max(math.min(budgetMs() - used, sharedMs()), MIN_STATEMENT_MS)
 end
 
 local function pollTable(c, p, limit: number)
@@ -1246,7 +1251,7 @@ local function attachTable(c)
 	tables[c] = nil
 	if place("table", c, p) then
 		tables[c] = p
-		if used < BUDGET_MS and sharedMs() > 0 then
+		if used < budgetMs() and sharedMs() > 0 then
 			pollOne(c, p, pollLimit())
 		else
 			pcall(function()
@@ -1287,7 +1292,7 @@ local function polls()
 	end
 	local polled = false
 	while
-		pollAt <= #pollList and ((used < BUDGET_MS and sharedMs() > 0) or (starved and not polled))
+		pollAt <= #pollList and ((used < budgetMs() and sharedMs() > 0) or (starved and not polled))
 	do
 		local c = pollList[pollAt]
 		pollAt += 1
@@ -1344,7 +1349,7 @@ local function loads()
 		loading[i] = nil
 	end
 	for _, e in loading do
-		if used >= BUDGET_MS or sharedMs() <= 0 then
+		if used >= budgetMs() or sharedMs() <= 0 then
 			break
 		end
 		local t0 = os.clock()
@@ -1460,7 +1465,13 @@ function Gates.start(helpers)
 	Database.setGateCounts(cached)
 	log = Helpers.logger()
 	ticker = Helpers.ticker(tick)
-	share = if Helpers.share then Helpers.share("sql:work", { seconds = BUDGET_MS / 1000 }) else nil
+	share = if Helpers.share
+		then Helpers.share("sql:work", {
+			seconds = function()
+				return budgetMs() / 1000
+			end,
+		})
+		else nil
 	local run, specs = {}, {}
 	for _, g in Specs do
 		if g.exec then

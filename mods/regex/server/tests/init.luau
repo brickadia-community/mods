@@ -10,4 +10,5 @@ return function(T)
 		Corpus.check(T, require("@self/gen"))
 	end)
 	require("@self/api")(T)
+	require("@self/rule")(T)
 end

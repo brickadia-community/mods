@@ -2,14 +2,60 @@
 -- The gate definer: turns a mod's gate specs (see spec.luau) into one component and one
 -- gate brick per gate. The components stay out of the component list unless the spec or
 -- the componentList option asks for it, as they're made for their gate bricks. Exec gates
--- get an Exec input first and Exec Out and Failed outputs last. Ports marked omni are ones
--- a gate doesn't always need; the brick still has a physical port for each. Localization
--- keys use the mod's namespace: the gate id, id .. "_summary", id .. "_tags", id .. "_" ..
+-- get an Exec input first and Exec Out and Failed outputs last. Ports marked optional are
+-- ones a gate doesn't always need: the gate brick has physical ports for the others only,
+-- and optional ports are wired from the gate's own wire menu. Localization keys use the
+-- mod's namespace: the gate id, id .. "_summary", id .. "_tags", id .. "_" ..
 -- port name in lowercase, and that key .. "_tip".
 
 local Spec = require("./spec")
 
 local Gates = {}
+
+-- What Gates.brick builds a gate brick from.
+export type Brick = {
+	-- the brick's components, the gate's own first
+	components: { string },
+	-- the fields of the gate's component, as Content.Component.Define takes them
+	fields: { { [string]: any } },
+	-- the names of the fields with no physical port
+	optional: { [string]: boolean },
+	-- a base:brick_icons id
+	icon: string,
+	-- the gate component's display name, category, and search tags, already localized
+	displayName: any,
+	category: any?,
+	searchTags: any?,
+}
+
+-- The catalog tab of the game's own gate bricks
+local GATE_TAB = "Wires - Circuits"
+
+-- Defines the gate brick id. A gate with optional ports gets the game's gate template for
+-- its other ports, so only those have a physical port; any other gate brick, and one whose
+-- physical ports no template fits, is built by the game from all its ports.
+function Gates.brick(id: string, brick: Brick)
+	local template, ports = Spec.template(brick.fields, brick.optional)
+	if not template then
+		Content.BrickAsset.Define(id, {
+			gate = true,
+			components = brick.components,
+			icon = brick.icon,
+		})
+		return
+	end
+	-- templates are unplaceable and out of the catalog, which derived bricks inherit
+	Content.BrickAsset.Derive(template, id, {
+		unplaceable = false,
+		displayName = brick.displayName,
+		category = brick.category,
+		tab = GATE_TAB,
+		searchTags = brick.searchTags,
+		components = brick.components,
+		icon = brick.icon,
+		wirePorts = ports,
+	})
+end
 
 export type Options = {
 	-- the category of gates whose spec has none
@@ -40,7 +86,7 @@ function Gates.define(mod: string, specs: { any }, options: Options?)
 		local id: string = g.id
 		local exec = Spec.isExec(g, opts.exec)
 		local fields: { any } = {}
-		local omni: { [string]: boolean } = {}
+		local optional: { [string]: boolean } = {}
 		if exec then
 			table.insert(fields, {
 				name = "Exec",
@@ -72,8 +118,8 @@ function Gates.define(mod: string, specs: { any }, options: Options?)
 			for k, v in p.extra or {} do
 				f[k] = v
 			end
-			if p.omni then
-				omni[p.name] = true
+			if p.optional then
+				optional[p.name] = true
 			end
 			table.insert(fields, f)
 		end
@@ -99,22 +145,27 @@ function Gates.define(mod: string, specs: { any }, options: Options?)
 		local listed = if g.componentList ~= nil
 			then g.componentList
 			else opts.componentList == true
+		local displayName = text(id, g.name)
+		local categoryText = if categoryName then category(categoryName) else nil
+		local searchTags = text(id .. "_tags", g.tags)
 		Content.Component.Define(mod .. ":" .. id, {
-			displayName = text(id, g.name),
+			displayName = displayName,
 			summary = text(id .. "_summary", g.summary),
-			category = if categoryName then category(categoryName) else nil,
-			searchTags = text(id .. "_tags", g.tags),
+			category = categoryText,
+			searchTags = searchTags,
 			icon = "Component_Gate",
 			pure = if exec then nil else true,
 			playerSpawnable = listed,
 			fields = fields,
 		})
-		Content.BrickAsset.Define(mod .. ":" .. id .. "_gate", {
-			gate = true,
+		Gates.brick(mod .. ":" .. id .. "_gate", {
 			components = { mod .. ":" .. id },
+			fields = fields,
+			optional = optional,
 			icon = "base:brick_icons/" .. g.icon,
-			-- no wirePorts: the game builds the brick from all its ports, so a gate brick
-			-- given fewer keeps every port's place on its body but connects only some
+			displayName = displayName,
+			category = categoryText,
+			searchTags = searchTags,
 		})
 	end
 end

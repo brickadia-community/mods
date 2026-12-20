@@ -321,6 +321,17 @@ the change.
 | Time to read and write one Map Var | 2 ms per tick, on average | A Map Var is read and written whole. One that takes longer, such as one with tens of thousands of keys, is written every few ticks. The changes in between build on its last values, so another writer's change to the same key in that time can be lost, and Exec Out fires once a change is written. |
 | Digits for restricted owners | 2,000 (100 for a powmod modulus and exponent) | Owners lib_helpers calls restricted (see [its limits](../../lib_helpers/docs/README.md#limits)). |
 
+### Change the limits
+
+Hosts change some of these limits for the whole server with the **Big Number Limits** game
+rule. In Edit Game, add it to the game mode and set its fields. Without the rule, the
+defaults apply. A change takes effect within half a second.
+
+| Field | Default | What it does |
+|---|---|---|
+| Gate Time Per Tick | 8 ms | Time of each tick all pure Big Numbers gates together may use. |
+| Long Work Time Per Tick | 4 ms | Time of each tick for the pure gates' long work and the Var gates' changes together. |
+
 ## Use it from your mod
 
 Add lib_bignum to your `bundle.json` dependencies, so the game loads it before your mod:

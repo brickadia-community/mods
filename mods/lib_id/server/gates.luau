@@ -3,16 +3,16 @@
 -- the Lua API and returns its outputs; a failed run leaves the reason in Error. Exec gates
 -- set Failed and fire Exec Out after every run.
 --
--- ID time is shared: once TICK_SECONDS of it is spent in a tick, later gates wait for the
--- next tick (pure gates keep their old outputs until then). A Name UUID of a 4,096-byte
--- name takes about 0.3 ms, a Generate UUID a few microseconds.
+-- ID time is shared: once the ID Limits rule's time per tick (see rule.luau) is spent,
+-- later gates wait for the next tick (pure gates keep their old outputs until then). A
+-- Name UUID of a 4,096-byte name takes about 0.3 ms, a Generate UUID a few microseconds.
 
 local Id = require("./id")
 local Specs = require("../define/gate_specs")
 
 local Gates = {}
 
-local TICK_SECONDS = 0.002
+local Rule = require("./rule")
 
 -- from start: lib_helpers' coercions and the gate runner
 local int, str, kit
@@ -89,7 +89,9 @@ function Gates.start(helpers)
 		mod = "lib_id",
 		specs = Specs,
 		run = RUN,
-		tickSeconds = TICK_SECONDS,
+		tickSeconds = function()
+			return Rule().tickSeconds
+		end,
 		name = "ID",
 	})
 	kit:start()

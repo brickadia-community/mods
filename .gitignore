@@ -2,6 +2,8 @@
 /docs/mods/
 /book/
 *.brz
+# prefabs a mod ships are source, not packed mods
+!mods/*/assets/**/*.brz
 __pycache__/
 node_modules/
 /.cache/

@@ -29,4 +29,4 @@ Repos full of mods by other people. To add yours, open a pull request that adds 
 
 | Collection | What's in it |
 |---|---|
-| *(none listed)* | |
+|[Meshiest/brickadia-mods](https://github.com/Meshiest/brickadia-mods)|Gates and game rules|

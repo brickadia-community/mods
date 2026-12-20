@@ -248,6 +248,17 @@ base64 MessagePack written by other tools, compressed or not.
 - Integers from MessagePack or CBOR that don't fit a signed 64-bit integer (from 2^63 to
   2^64 - 1) come back as the nearest number (a double), which can be off by up to 2,048.
 
+### Change the limits
+
+Hosts change some of these limits for the whole server with the **Pack Limits** game
+rule. In Edit Game, add it to the game mode and set its fields. Without the rule, the
+defaults apply. A change takes effect within half a second.
+
+| Field | Default | What it does |
+|---|---|---|
+| Gate Time Per Tick | 3 ms | Time of each tick all Pack gates together may use. A run that needs more goes on in the next ticks. |
+| Most Unpacked Bytes | 262,144 | The most bytes Unpack Array and Unpack Map decompress. |
+
 ## Tests
 
 Run the in-game tests from chat with `$ require("@lib_helpers/server/api").test("lib_pack")` (see

@@ -167,7 +167,7 @@ if want("14") then
 end
 
 -- 22b. A SQL Table Storage brick: its fields hold the table, read back anew, compressed or not,
--- up to 4 MiB in its 505 pages
+-- up to 4 MiB in its 511 pages
 if want("22b") then
 	local sb = place("sql:table_storage_gate", 120, 3000)
 	local sc = compOf(sb, "sql:table_storage")
@@ -214,7 +214,7 @@ if want("22b") then
 		)
 		check("22b and plain again", string.sub(sc.Header, 1, 4) == "db1 ", "")
 	end
-	-- rows of 30 KB, one a page: past the brick's own 124 pages into its hidden ones, up to
+	-- rows of 30 KB, one a page: past the brick's own 63 pages into its hidden ones, up to
 	-- the 4 MiB a table may take
 	assert(db:try("DELETE FROM s"))
 	local big = string.rep("w", 30000)
@@ -234,13 +234,21 @@ if want("22b") then
 			and string.find(tostring(err), "table too large", 1, true) ~= nil,
 		added .. " " .. tostring(err)
 	)
-	local part = Content.Component.Get("sql:table_storage_2")
-	local pc = part and part:Get(sb)
-	check(
-		"22b the pages past 124 are in the brick's second part",
-		pc ~= nil and #pc.Page125 > 0,
-		tostring(pc and #pc.Page125)
-	)
+	-- the brick's own component holds pages 1 to 63, so the rest are in its hidden parts
+	local hidden = 0
+	for p = 2, 8 do
+		local part = Content.Component.Get("sql:table_storage_" .. p)
+		local pc = part and part:Get(sb)
+		for n = 64, 511 do
+			local ok, v = pcall(function()
+				return pc["Page" .. n]
+			end)
+			if ok and type(v) == "string" and #v > 0 then
+				hidden += 1
+			end
+		end
+	end
+	check("22b the pages past 63 are in the brick's hidden parts", hidden >= 70, tostring(hidden))
 	sb:Delete()
 	Database.forget(sc)
 end

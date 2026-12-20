@@ -5,4 +5,5 @@ return function(T)
 	require("@self/cases")(T)
 	require("@self/oracle").suite(T)
 	require("@self/sim").suite(T)
+	require("@self/rule")(T)
 end

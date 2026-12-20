@@ -3,11 +3,12 @@
 	"id": "b057d676-6868-4c49-8f05-1538bd97ed67",
 	"modId": "lib_datetime",
 	"name": "Date Time Library",
-	"version": "0.2.1",
-	"galleryVersion": 1,
+	"version": "0.2.2",
+	"galleryVersion": 2,
 	"tags": [
 		"b6b431c0-96b4-5c2a-9c25-77a063869d0f",
-		"65abde7d-2684-59cd-881d-193b76be2aa0"
+		"65abde7d-2684-59cd-881d-193b76be2aa0",
+		"af13450c-cf63-5ec3-b4f2-ad70f4d7e72c"
 	],
 	"authors": [
 		{
@@ -17,7 +18,7 @@
 	],
 	"createdAt": "0001.01.01-00.00.00",
 	"updatedAt": "0001.01.01-00.00.00",
-	"description": "Adds logic gates and a Luau library for dates, time zones and cron schedules.\r\n\r\nYou can use this to schedule events on specific seconds, minutes, hours, days of week, years, etc.\r\n\r\nAdds date parts, ISO 8601 parsing, calendar math, every IANA time zone with daylight saving time, and cron triggers.\r\n\r\nDocs, credits, and source: https://mods.brickadia.dev",
+	"description": "Work with dates, or schedule events on specific seconds, minutes, hours, days of week, years!\r\n\r\nAdds logic gates and a Luau library for dates, time zones and cron schedules.\r\n\r\nAdds date parts, ISO 8601 parsing, calendar math, every IANA time zone with daylight saving time, and cron triggers.\r\n\r\nDocs, credits, and source: https://mods.brickadia.dev",
 	"color":
 	{
 		"r": 1,

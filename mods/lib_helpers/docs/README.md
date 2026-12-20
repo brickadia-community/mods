@@ -53,7 +53,8 @@ logic gates, stand-ins for gate fields and Vars, checks (deep equality, value te
 and fail counter, and a seeded random generator), and Jest-style `describe`, `it`, and
 `expect`. [`Helpers.test`](api.md#tests) runs a mod's tests from chat, with a `$` line.
 
-The mod has no gates of its own.
+regex, lib_id, lib_canvas, json, lib_pack, lib_datetime, lib_bignum, sql, and lib_crypto
+are built on it. The mod has no gates of its own.
 
 ## Use it from your mod
 
@@ -203,13 +204,16 @@ text give Count 0, the reason in Error, Failed true, and Exec Out still fires on
 
 ## Limits
 
-The gates of all mods built on lib_helpers together use at most 6 ms of each tick.
+The gates of all mods built on lib_helpers together use at most 6 ms of each tick by default.
 
-Lower limits for restricted owners are built in but switched off, so every owner gets the
-higher limits. When they are on, an owner is **restricted** unless the owner is PUBLIC or is
+Lower limits for restricted owners are built in but off by default, so every owner gets the
+higher limits; hosts turn them on with the [Luau Helpers Limits](#change-the-limits) rule.
+When they are on, an owner is **restricted** unless the owner is PUBLIC or is
 online with the Bypass Applicator Limits permission; an owner who is offline is restricted.
 Mods use it for limits the game's own `restrictedMax` can't express, such as the length of a
-text input. Their memory is capped too:
+text input: lib_bignum takes numbers of at most 2,000 digits (100 with a Modulus), JSON Query
+at most 20,000 steps, the cron gates at most 256 bytes per input, and a Canvas Display in
+Bricks mode at most 64 by 64 from restricted owners. Their memory is capped too:
 
 | Whose gates | Memory, across all mods |
 |---|---|
@@ -221,6 +225,22 @@ PUBLIC isn't restricted. Its bricks come from scripts and from players allowed t
 without ownership, and they all share one owner, so while the limits are on its gates share
 one memory quota, and a mod may count all PUBLIC bricks as one restricted owner for caps of
 its own, as sql's caps on SQL Table and SQL Database gates do.
+
+## Change the limits
+
+Hosts set these limits for the whole server with the **Luau Helpers Limits** game rule. In
+Edit Game, add it to the game mode and change its fields. Without the rule, the defaults
+apply. A change takes effect within half a second.
+
+| Field | Default | What it does |
+|---|---|---|
+| Gate Time Per Tick | 6 ms | Time of each tick the gates of all mods built on lib_helpers may use together. Each mod also has a limit of its own. |
+| Limit Restricted Owners | off | Turns on the lower limits and the memory limits for restricted owners. |
+| Memory Per Owner | 32 MB | Memory the gates of one restricted owner may hold, across all mods. |
+| Memory For PUBLIC | 32 MB | Memory the gates of PUBLIC bricks may hold together, across all mods. |
+| Memory For Everyone | 512 MB | Memory the gates of all restricted owners and PUBLIC may hold together. |
+
+The memory limits apply only while Limit Restricted Owners is on.
 
 To see where the time goes, run this in the server console (Luau):
 

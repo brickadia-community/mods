@@ -16,6 +16,7 @@ In the examples, `kit` is a gate runner that `Helpers.gates` made.
 | **[Gates](#gates)** | |
 | [Gate specs](#gate-specs) | The plain-data table both stages read for each gate. |
 | [`Gates.define`](#gatesdefinemodid-specs-options) | Defines a component and a gate brick per spec (define stage). |
+| [`Gates.brick`](#gatesbrickbrickid-brick) | Defines one gate brick, with body ports only for the ports a gate always uses (define stage). |
 | [`Helpers.gates`](#helpersgatesoptions-kit) | Makes the runner that calls your Lua for each gate. |
 | [`kit:later`](#kitlaterc-onstop-run) | A run that finishes later, from a task. |
 | **[Fields](#fields)** | |
@@ -131,8 +132,10 @@ ports = {
 - `readOnly = true` in options marks an array or map input whose variable the gate only
   reads: a failed run leaves it as it was, where it empties the variables of other array
   and map ports.
-- `omni = true` in options marks a port a gate doesn't always need, such as limits and
-  tuning. The gate brick still has a physical port for it.
+- `optional = true` in options marks a port a gate doesn't always need, such as limits,
+  names, and tuning. When a gate has optional ports, its brick gets a port on its body only
+  for the others, and players wire the optional ones from the gate's own wire menu. Put
+  the port players use most first: the ports on the body follow the order of the list.
 - Any other options are field settings copied onto the field, such as `{ min = 0, max = 3 }`.
 
 An output named `Error` gets the reason for a failure as text, in a form a text field
@@ -158,7 +161,7 @@ are made for their gate bricks, so they stay out of the component list unless a 
 |---|---|---|
 | `category` | string? | Category of gates whose spec has none. |
 | `exec` | boolean? | Whether gates without an `exec` key are exec gates. |
-| `leading` | list? | Field tables (already localized) put right after `Exec` on every exec gate, such as a shared input. |
+| `leading` | list? | Field tables (already localized) put right after `Exec` on every exec gate, such as a shared `Canvas` input. |
 | `componentList` | boolean? | Whether gates without a `componentList` key show their component in the component list (default `false`). |
 
 Localization keys are in your mod's namespace: the gate id, `<id>_summary`, `<id>_tags`,
@@ -166,6 +169,26 @@ Localization keys are in your mod's namespace: the gate id, `<id>_summary`, `<id
 `gate_failed`, `gate_failed_tip`, and `category_<name in lowercase, non-letters as _>`.
 
 Call it from `define.luau` or `updates.luau`.
+
+#### `Gates.brick(brickId, brick)`
+
+Defines one gate brick, for a mod that defines its gate components itself.
+`Gates.define` makes its gate bricks with it.
+
+| Field | | |
+|---|---|---|
+| `components` | list | The brick's components, the gate's own first. |
+| `fields` | list | The fields of the gate's component, as `Content.Component.Define` takes them. |
+| `optional` | table | The names of the fields with no port on the brick's body, as keys set to `true`. |
+| `icon` | string | The icon on the brick, such as `"base:brick_icons/bolt"`. |
+| `displayName`, `category`, `searchTags` | | The gate component's own, already localized. |
+
+With no optional ports, the game builds the brick with a port for every field with a wire.
+With optional ports, the brick is the game's gate brick for the other ports (exec ports
+first, then the rest in field order, inputs on one side and outputs on the other), and the
+optional ports are wired from the gate's menu. The game has gate bricks for up to 4 exec
+and 8 other ports a side, but not for every count: a gate whose other ports have no gate
+brick keeps a port on its body for every field.
 
 ### Gate runner
 
@@ -914,19 +937,21 @@ that option for the rule it was for. Whether the per-owner limits apply (`enforc
 
 ### `Helpers.setting(name): any`
 
-The value of one of [lib_helpers' limits](README.md#limits), in the units the code works in:
+The value of one of [lib_helpers' limits](README.md#limits), in the units the code works in.
+The first five follow the [Luau Helpers Limits](README.md#change-the-limits) rule while a
+host has added it; the table gives their defaults.
 
-| Setting | Value |
-|---|---|
-| `serverSeconds` | `0.006` |
-| `enforceLimits` | `false` |
-| `bypassPermission` | `BR.Permission.BuildLimitBypass.Applicator` |
-| `ownerBytes` | 33,554,432 (32 MB) |
-| `publicBytes` | 33,554,432 (32 MB) |
-| `serverBytes` | 536,870,912 (512 MB) |
-| `ownerWaiting` | `512` |
-| `ownerPureWaiting` | `10000` |
-| `ownerRunning` | `16` |
+| Setting | Value | Rule field |
+|---|---|---|
+| `serverSeconds` | `0.006` | Gate Time Per Tick |
+| `enforceLimits` | `false` | Limit Restricted Owners |
+| `ownerBytes` | 33,554,432 (32 MB) | Memory Per Owner |
+| `publicBytes` | 33,554,432 (32 MB) | Memory For PUBLIC |
+| `serverBytes` | 536,870,912 (512 MB) | Memory For Everyone |
+| `bypassPermission` | `BR.Permission.BuildLimitBypass.Applicator` | |
+| `ownerWaiting` | `512` | |
+| `ownerPureWaiting` | `10000` | |
+| `ownerRunning` | `16` | |
 
 Any other name gives `nil`. A mod can use it to follow a setting with a cap of its own, such
 as the runner's `maxOwnerRunning` as a function.

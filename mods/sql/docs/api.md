@@ -502,8 +502,8 @@ Three are built in:
 - `Sql.pageStorage(object, pages, more?)`: over the text fields `Header` and `Page1` to
   `Page<pages>` of an object, and the next pages in each of `more`, a list of
   `{ object, pages }` whose fields are numbered on from there. A write sets only the pages it
-  changed. `Sql.storageFor` makes one over a SQL Table Storage brick's four components and
-  their 505 pages.
+  changed. `Sql.storageFor` makes one over a SQL Table Storage brick's eight components and
+  their 511 pages.
 - `Sql.memoryStorage()`: over a Lua table.
 
 A storage holds at most 50,000 rows, 4 MiB of text (the header and every page together) and

@@ -103,12 +103,16 @@ return function(T)
 	check("readOnly only on var inputs", not pcall(Spec.In.str, "X", "", nil, { readOnly = true }))
 	check("Setting", Spec.Setting.str("Label", "").setting)
 	check("port passes records", Spec.port(mp) == mp)
-	-- omni ports: left off the gate brick's physical ports
-	local omniPort = Spec.In.int("Limit", 1, "tip", { omni = true, min = 0 })
+	-- optional ports: left off the gate brick's physical ports
+	local optionalPort = Spec.In.int("Limit", 1, "tip", { optional = true, min = 0 })
 	check(
-		"omni option",
-		omniPort.omni and not mp.omni and omniPort.extra.min == 0 and omniPort.extra.omni == nil
+		"optional option",
+		optionalPort.optional
+			and not mp.optional
+			and optionalPort.extra.min == 0
+			and optionalPort.extra.optional == nil
 	)
+	check("omni, the old name of optional", Spec.In.int("Limit", 1, nil, { omni = true }).optional)
 	local wireFields = {
 		{ name = "Name", wire = "input" },
 		{ name = "Exec", type = "exec", wire = "input" },
@@ -118,7 +122,7 @@ return function(T)
 		{ name = "Error", wire = "output" },
 		{ name = "ExecOut", type = "exec", wire = "output" },
 	}
-	local physical = Spec.wirePorts(wireFields, { Limit = true, Error = true })
+	local template, physical = Spec.template(wireFields, { Limit = true, Error = true })
 	local function at(i: number, name: string, x: number, sign: number)
 		local w = physical and physical[i]
 		return w ~= nil
@@ -131,15 +135,45 @@ return function(T)
 			and w.normal.z == 0
 	end
 	check(
-		"wirePorts leaves omni ports off and lays out the rest like the game's gates",
-		physical ~= nil
+		"template leaves optional ports off and puts the rest where the template has them",
+		template == "base:bricks/gate_templates/ie1_ip1_oe1_op1"
+			and physical ~= nil
 			and #physical == 4
-			and at(1, "Exec", 1, -1)
-			and at(2, "Name", -1, -1)
-			and at(3, "ExecOut", 1, 1)
-			and at(4, "Count", -1, 1)
+			and at(1, "Exec", 3, -1)
+			and at(2, "Name", 0, -1)
+			and at(3, "ExecOut", 3, 1)
+			and at(4, "Count", 0, 1)
 	)
-	check("wirePorts with no omni ports", Spec.wirePorts(wireFields, {}) == nil)
+	check("no template with no optional ports", Spec.template(wireFields, {}) == nil)
+	-- the game has no ie0_ip2_oe0_op0 template, and none past 8 data ports a side
+	check("no template the game lacks", Spec.template({
+		{ name = "A", wire = "input" },
+		{ name = "B", wire = "input" },
+		{ name = "C", wire = "output" },
+	}, { C = true }) == nil)
+	local wide = {}
+	for i = 1, 10 do
+		table.insert(wide, { name = "In" .. i, wire = "input" })
+	end
+	table.insert(wide, { name = "Out", wire = "output" })
+	check("no template past 8 data ports", Spec.template(wide, { Out = true }) == nil)
+	-- 4 or more ports on a side with an exec port: steps of 2 from half - 2
+	local _, mixed = Spec.template({
+		{ name = "Exec", type = "exec", wire = "input" },
+		{ name = "A", wire = "input" },
+		{ name = "B", wire = "input" },
+		{ name = "C", wire = "input" },
+		{ name = "D", wire = "input" },
+		{ name = "ExecOut", type = "exec", wire = "output" },
+	}, { D = true })
+	check(
+		"template with 4 inputs",
+		mixed ~= nil
+			and mixed[1].position.x == 3
+			and mixed[2].position.x == 1
+			and mixed[4].position.x == -3
+			and mixed[5].position.x == 3
+	)
 	-- the test module
 	check(
 		"test eq",
@@ -811,6 +845,66 @@ return function(T)
 			)
 		else
 			check("rule: the test rule is defined and not added", ruleType ~= nil)
+		end
+	end
+	do
+		-- the Luau Helpers Limits rule: its defaults until it is added, its changed values
+		-- in the units the code works in while it is, and the defaults once it is removed
+		local function settings()
+			Config.refresh()
+			return {
+				serverSeconds = Helpers.setting("serverSeconds"),
+				enforceLimits = Helpers.setting("enforceLimits"),
+				ownerBytes = Helpers.setting("ownerBytes"),
+				publicBytes = Helpers.setting("publicBytes"),
+				serverBytes = Helpers.setting("serverBytes"),
+				ownerWaiting = Helpers.setting("ownerWaiting"),
+			}
+		end
+		local DEFAULTS = {
+			serverSeconds = 0.006,
+			enforceLimits = false,
+			ownerBytes = 32 * 1024 * 1024,
+			publicBytes = 32 * 1024 * 1024,
+			serverBytes = 512 * 1024 * 1024,
+			ownerWaiting = 512,
+		}
+		local ruleType = Content.GameRule.Get("lib_helpers:limits")
+		if ruleType and not GameMode.FindRule(ruleType) then
+			local before = settings()
+			local rule = GameMode.AddRule(ruleType)
+			local ok, during = pcall(function()
+				local added = settings()
+				rule.gateMs = 2.5
+				rule.enforceLimits = true
+				rule.ownerMegabytes = 8
+				rule.publicMegabytes = 4
+				rule.serverMegabytes = 64
+				return { added = added, changed = settings() }
+			end)
+			if rule then
+				GameMode.RemoveRule(rule)
+			end
+			local after = settings()
+			check(
+				"limits rule: the defaults, the changed values, and the defaults once removed",
+				rule ~= nil
+					and ok
+					and same(before, DEFAULTS)
+					and same(during.added, DEFAULTS)
+					and same(during.changed, {
+						serverSeconds = 0.0025,
+						enforceLimits = true,
+						ownerBytes = 8 * 1024 * 1024,
+						publicBytes = 4 * 1024 * 1024,
+						serverBytes = 64 * 1024 * 1024,
+						ownerWaiting = 512,
+					})
+					and same(after, DEFAULTS),
+				Test.show({ ok = ok, during = during, after = after })
+			)
+		else
+			check("limits rule: defined and not added", ruleType ~= nil)
 		end
 	end
 	do

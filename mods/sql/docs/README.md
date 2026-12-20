@@ -208,7 +208,7 @@ A table lives in one storage brick, wired into its SQL Table gate's **Storage**:
   its details panel, the base Map Var gates can read and change them, and they load back
   without this mod. Every write copies the whole Map Var, and a statement reads the whole
   Map Var to look for outside changes, so a write costs more the bigger the table is.
-- A **SQL Table Storage** brick. It keeps the table in 505 hidden pages of about 8 KB that
+- A **SQL Table Storage** brick. It keeps the table in 511 hidden pages of about 8 KB that
   save with the world, and a write sets only the pages it changed, so a write costs about
   the same in a table of 10 KB or 4 MB. Its pages can't be seen or edited in the details
   panel, and only sql (and mods that use sql's [Lua API](api.md)) reads them.
@@ -256,16 +256,20 @@ the [Pack Library](../../lib_pack/docs/README.md) (`lib_pack`):
 
 ### Page count
 
-The SQL Table Storage brick has a fixed set of 505 pages: 124 in the brick's own component
-and 127 in each of three hidden ones that come with it. That is as many text fields as the
-game lets four components have, and enough for the 4 MiB a table may hold in pages of about
-8 KB. The page count is part of the brick's definition, so a version of this mod that
-changes it takes effect only after the world is loaded again (`br.World.Load`), not with a
-content reload.
+The SQL Table Storage brick has a fixed set of 511 pages: 63 in the brick's own component
+and 64 in each of seven hidden ones that come with it. A world doesn't load when one of its
+components has more than 100 saved fields, so each component keeps well under that.
+Together they hold the 4 MiB a table may hold in pages of about 8 KB. The page count is part
+of the brick's definition, so a version of this mod that changes it takes effect only after
+the world is loaded again (`br.World.Load`), not with a content reload.
 
 ## Gates
 
-Category **Data - Database**. Exec gates also have these ports:
+Category **Data - Database**. Each gate has ports on its body only for the ones most builds
+wire. A port whose kind ends in "menu" isn't on the body: to wire one, wire to the gate
+itself and pick the port from the gate's wire menu.
+
+Exec gates also have these ports:
 
 | Port | Kind | Description |
 |---|---|---|
@@ -305,7 +309,7 @@ Groups SQL Table gates into one database that SQL Query gates run SQL against.
 |---|---|---|
 | Label | setting (text) | A label for this database. Only shown in the details panel. |
 | Database | output (Component) | Plugs into the Database input of SQL Table and SQL Query gates. |
-| Table Count | output (integer) | SQL Table gates wired to this database whose storage is ready. 0 when more than 32 are wired. |
+| Table Count | output (integer), menu | SQL Table gates wired to this database whose storage is ready. 0 when more than 32 are wired. |
 | Error | output (text) | A problem with the wired tables, such as two tables with one name or more than 32 tables. Empty when there is none. |
 
 ### SQL Table
@@ -320,8 +324,8 @@ and copies with the build.
 | Table Name | setting (text) | The name CREATE TABLE gives an empty Storage. A filled Storage keeps the name it was created with, or the one `ALTER TABLE ... RENAME TO` gave it. |
 | Compress | setting (boolean) | Whether the table's pages are stored compressed, from its next write on. Needs the lib_pack mod. |
 | Table | output (Component) | Plugs into the Table input of SQL Get Row, SQL Set Row, SQL Delete Row and SQL Count Rows gates. |
-| Row Count | output (integer) | Rows in the table. |
-| Ready | output (boolean) | Whether Storage holds a table that can be read. |
+| Row Count | output (integer), menu | Rows in the table. |
+| Ready | output (boolean), menu | Whether Storage holds a table that can be read. |
 | Error | output (text) | Why Storage can't be read, or how many rows in it are unreadable. Empty when all is well. |
 
 ### SQL Table Storage
@@ -332,8 +336,8 @@ Holds one SQL table in pages saved with the world, for the Storage input of a SQ
 |---|---|---|
 | Storage | output (Component) | Plugs into the Storage input of a SQL Table gate. |
 
-Its 505 pages are hidden text fields that only sql writes, in the brick's own component and
-three more that come with it. Copying the brick copies the table; an empty brick takes
+Its 511 pages are hidden text fields that only sql writes, in the brick's own component and
+seven more that come with it. Copying the brick copies the table; an empty brick takes
 `CREATE TABLE`. See [Storage](#storage).
 
 ### SQL Query (exec)
@@ -345,11 +349,12 @@ value and counts.
 |---|---|---|
 | Database | input (Component) | The Database output of a SQL Database gate. |
 | SQL | input (text) | One statement, such as `SELECT name FROM scores WHERE points > ?`. |
-| Param 1–8 | input (text) | Fill the first eight `?` (or `?1` to `?8`) in order. Numbers in text become numbers in number columns. Empty is empty text, not NULL. A `?` after the eighth is NULL. |
+| Param 1 | input (text) | Fills the first `?` (or `?1`). Numbers in text become numbers in number columns. Empty is empty text, not NULL. |
+| Param 2–8 | input (text), menu | Fill the next seven `?` (or `?2` to `?8`) in order. A `?` after the eighth is NULL. |
 | Error | output (text) | Why the last run failed. Empty after a run that worked. |
-| Row Count | output (integer) | Rows the statement returned. |
-| Changes | output (integer) | Rows the statement added, changed, or removed. |
-| Last Insert Id | output (integer) | The row id of the newest row added through this database. |
+| Row Count | output (integer), menu | Rows the statement returned. |
+| Changes | output (integer), menu | Rows the statement added, changed, or removed. |
+| Last Insert Id | output (integer), menu | The row id of the newest row added through this database. |
 | Value | output (text) | The first column of the first result row, as text. Empty when there is none. |
 
 The Param inputs are text, so a statement that needs NULL says `NULL` in its SQL. Named
@@ -364,14 +369,15 @@ Runs one SQL statement on a database and writes the result rows to the wired var
 | Database | input (Component) | The Database output of a SQL Database gate. |
 | SQL | input (text) | One statement, such as `SELECT name FROM scores WHERE points > ?`. |
 | Parameters | input (Component) | An Array Var Ref whose elements fill each `?` in order. Numbers in text become numbers in number columns. |
-| Named Parameters | input (Component) | A Map Var Ref whose keys fill each `:name`. |
-| Column 1–4 | input (Component) | Array Var Refs that get the first four result columns. NULL becomes 0, empty text, false or a zero vector or color. Emptied when no rows return. |
-| Row | input (Component) | A Map Var Ref that gets the first result row as column name to value. NULL columns are left out; mixed types become text. Emptied when no rows return. |
+| Named Parameters | input (Component), menu | A Map Var Ref whose keys fill each `:name`. |
+| Column 1 | input (Component) | An Array Var Ref that gets the first result column. NULL becomes 0, empty text, false or a zero vector or color. Emptied when no rows return. |
+| Column 2–4 | input (Component), menu | Array Var Refs that get the second to fourth result columns, in the same way. |
+| Row | input (Component), menu | A Map Var Ref that gets the first result row as column name to value. NULL columns are left out; mixed types become text. Emptied when no rows return. |
 | Error | output (text) | Why the last run failed. Empty after a run that worked. |
 | Row Count | output (integer) | Rows the statement returned. |
-| Changes | output (integer) | Rows the statement added, changed, or removed. |
-| Last Insert Id | output (integer) | The row id of the newest row added through this database. |
-| Value | output (text) | The first column of the first result row, as text. Empty when there is none. |
+| Changes | output (integer), menu | Rows the statement added, changed, or removed. |
+| Last Insert Id | output (integer), menu | The row id of the newest row added through this database. |
+| Value | output (text), menu | The first column of the first result row, as text. Empty when there is none. |
 
 Array Vars and Map Vars hold one type of value each. A result column whose values have more
 than one type is written as text.
@@ -385,10 +391,11 @@ many rows changed.
 |---|---|---|
 | Database | input (Component) | The Database output of a SQL Database gate. |
 | SQL | input (text) | One statement, such as `UPDATE scores SET points = ? WHERE player = ?`. A `SELECT` runs, but its rows are dropped. |
-| Param 1–8 | input (text) | The same as SQL Query's. |
+| Param 1 | input (text) | The same as SQL Query's. |
+| Param 2–8 | input (text), menu | The same as SQL Query's. |
 | Error | output (text) | Why the last run failed. Empty after a run that worked. |
 | Changes | output (integer) | Rows the statement added, changed, or removed. |
-| Last Insert Id | output (integer) | The row id of the newest row added through this database. |
+| Last Insert Id | output (integer), menu | The row id of the newest row added through this database. |
 
 For the statements that change tables: `CREATE TABLE`, `INSERT`, `UPDATE`, `DELETE`,
 `DROP TABLE`, `ALTER TABLE`, `CREATE INDEX`, and the rest. It has no result outputs: a
@@ -406,10 +413,12 @@ result row as text.
 |---|---|---|
 | Database | input (Component) | The Database output of a SQL Database gate. |
 | SQL | input (text) | One statement, such as `SELECT name, points FROM scores WHERE id = ?`. |
-| Param 1–8 | input (text) | The same as SQL Query's. |
+| Param 1 | input (text) | The same as SQL Query's. |
+| Param 2–8 | input (text), menu | The same as SQL Query's. |
 | Error | output (text) | Why the last run failed. Empty after a run that worked. |
 | Found | output (boolean) | Whether the statement returned a row. |
-| Value 1–8 | output (text) | The first result row's first eight columns, as text. Empty when a column is NULL or missing, or when no row returns. |
+| Value 1 | output (text) | The first result row's first column, as text. Empty when it is NULL or missing, or when no row returns. |
+| Value 2–8 | output (text), menu | The first result row's second to eighth columns, in the same way. |
 
 The statement runs whole, so add `LIMIT 1` to a query that could match many rows. It then
 stays under the result-row limit and, without `ORDER BY`, stops at the first match.
@@ -424,11 +433,11 @@ Map Var.
 | Database | input (Component) | The Database output of a SQL Database gate. |
 | SQL | input (text) | One statement, such as `SELECT * FROM scores WHERE name = ?`. |
 | Parameters | input (Component) | An Array Var Ref whose elements fill each `?` in order. Numbers in text become numbers in number columns. |
-| Named Parameters | input (Component) | A Map Var Ref whose keys fill each `:name`. |
+| Named Parameters | input (Component), menu | A Map Var Ref whose keys fill each `:name`. |
 | Row | input (Component) | A Map Var Ref that gets the first result row as column name to value. NULL columns are left out; mixed types become text. Emptied when no rows return. |
 | Error | output (text) | Why the last run failed. Empty after a run that worked. |
 | Found | output (boolean) | Whether the statement returned a row. |
-| Value | output (text) | The first column of the first result row, as text. Empty when there is none. |
+| Value | output (text), menu | The first column of the first result row, as text. Empty when there is none. |
 
 ### SQL Get Row (exec)
 
@@ -451,7 +460,7 @@ Writes the columns in the wired Map Var to the row with Key, adding the row if n
 | Table | input (Component) | The Table output of a SQL Table gate. |
 | Key | input (integer) | The row id to write. 0 adds a new row with the next free id. |
 | Row | input (Component) | A Map Var Ref of column name to value. Text is converted to each column's type. |
-| Saved Key | output (integer) | The row id written, which is new when Key is 0. |
+| Saved Key | output (integer), menu | The row id written, which is new when Key is 0. |
 | Error | output (text) | Why the last run failed. Empty after a run that worked. |
 
 ### SQL Delete Row (exec)
@@ -472,7 +481,7 @@ Counts the rows of a table, or only those that match a SQL condition.
 | Port | Kind | Description |
 |---|---|---|
 | Table | input (Component) | The Table output of a SQL Table gate. |
-| Where | input (text) | A SQL condition such as `points > 10`. Empty counts every row. A condition followed by `GROUP BY`, `HAVING`, `LIMIT`, or another `SELECT` fails, as the count would then not be the number of rows that match. |
+| Where | input (text), menu | A SQL condition such as `points > 10`. Empty counts every row. A condition followed by `GROUP BY`, `HAVING`, `LIMIT`, or another `SELECT` fails, as the count would then not be the number of rows that match. |
 | Count | output (integer) | Rows counted. |
 | Error | output (text) | Why the last run failed. Empty after a run that worked. |
 
@@ -561,7 +570,7 @@ and [compressed pages](#compressed-pages).
 | Rows per table | 50,000 | "table too large" |
 | Row id of an `AUTOINCREMENT` table, the highest it has given out included | 9,007,199,254,740,991 | "database or disk is full" |
 | One table's Map Var | 4 MiB of text in at most 4,097 entries: the header and up to 4,096 pages of about 8 KB | "table too large": a statement that would pass it fails, and a Map Var past it reads as not a table until it is smaller |
-| One table's SQL Table Storage brick | 4 MiB of text, as for a Map Var: the header and up to 505 pages of about 8 KB | "table too large" |
+| One table's SQL Table Storage brick | 4 MiB of text, as for a Map Var: the header and up to 511 pages of about 8 KB | "table too large" |
 | One compressed table | 4 MiB of text once decompressed, and 32,700 bytes per page | "table too large"; a page that decompresses to more is counted as unreadable and kept as it is |
 | Text in a table kept in a Map Var or a SQL Table Storage brick | valid UTF-8, as a text field holds | "can't write table scores: a row would hold text that isn't UTF-8, which its storage can't keep; store such text as hex()" |
 | SQL Table gates of one owner kept up to date | 256, 64 for a restricted owner and for PUBLIC while `enforceLimits` is on | the gate's outputs aren't updated, and its Error says why |
@@ -585,6 +594,16 @@ outer columns, and for up to 1,024 sets of values and 1 MiB of results per subqu
 A `WITH` table is worked out once per statement, however many times the query reads it, or
 once for each row of the query around it when it reads that query's columns. A recursive
 one counts its rows and their text as a result does.
+
+### Change the limits
+
+Hosts change some of these limits for the whole server with the **SQL Limits** game
+rule. In Edit Game, add it to the game mode and set its fields. Without the rule, the
+defaults apply. A change takes effect within half a second.
+
+| Field | Default | What it does |
+|---|---|---|
+| Gate Time Per Tick | 4 ms | Database time of each tick all SQL gates and table checks together may use. |
 
 ## More
 

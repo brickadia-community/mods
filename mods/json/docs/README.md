@@ -328,6 +328,17 @@ for the next tick, in the order they asked. Pure gates keep their old outputs un
 and exec gates pulse Exec Out once they have run. One run is never cut short to fit the
 tick.
 
+### Change the limits
+
+Hosts change some of these limits for the whole server with the **JSON Limits** game
+rule. In Edit Game, add it to the game mode and set its fields. Without the rule, the
+defaults apply. A change takes effect within half a second.
+
+| Field | Default | What it does |
+|---|---|---|
+| Query Steps | 50,000 | Steps one JSON Query run may take, compiling a new filter included, before it fails with `query too complex`. Restricted owners get at most 20,000. |
+| Gate Time Per Tick | 4 ms | Time of each tick all JSON gates together may use. |
+
 ## Speed
 
 With a 27 KB array of 260 objects:

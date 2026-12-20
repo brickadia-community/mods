@@ -1,7 +1,7 @@
 --!strict
 -- The Time gates: the pulse-driven ones from gate_specs.luau through lib_helpers' gate
 -- definer, and the two Cron Trigger gates, which have no Exec input, defined here in the
--- same style.
+-- same style. Then the Date Time Limits rule, from limits_rule.luau.
 
 local Gates = require("@lib_helpers/define/gates")
 local Spec = require("@lib_helpers/define/spec")
@@ -68,3 +68,6 @@ for _, g in require("./trigger_specs") do
 		icon = "base:brick_icons/" .. g.icon,
 	})
 end
+
+-- the Date Time Limits rule, which hosts add in Edit Game
+require("@lib_helpers/define/rules").define("lib_datetime", "limits", require("./limits_rule"))

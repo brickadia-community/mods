@@ -5,6 +5,7 @@ local function text(key: string, source: string)
 end
 
 local GateSpecs = require("./gate_specs")
+local Gates = require("@lib_helpers/define/gates")
 local Spec = require("@lib_helpers/define/spec")
 
 local KINDS = {
@@ -64,8 +65,12 @@ for _, g in GateSpecs do
 			displayName = text("gate_exec", "Exec"),
 		})
 	end
+	local optional: { [string]: boolean } = {}
 	for _, p in Spec.ports(g) do
 		table.insert(fields, port(g.id, p))
+		if p.optional then
+			optional[p.name] = true
+		end
 	end
 	if g.exec then
 		table.insert(fields, {
@@ -122,19 +127,28 @@ for _, g in GateSpecs do
 			end
 		end
 	end
+	local displayName = text(g.id, g.name)
+	local searchTags = text(g.id .. "_tags", g.tags)
 	Content.Component.Define("sql:" .. g.id, {
-		displayName = text(g.id, g.name),
+		displayName = displayName,
 		summary = text(g.id .. "_summary", g.summary),
 		category = category(g.category),
-		searchTags = text(g.id .. "_tags", g.tags),
+		searchTags = searchTags,
 		icon = "Component_Gate",
 		-- made for its gate brick, so not in the component list
 		playerSpawnable = false,
 		fields = fields,
 	})
-	Content.BrickAsset.Define("sql:" .. g.id .. "_gate", {
-		gate = true,
+	Gates.brick("sql:" .. g.id .. "_gate", {
 		components = components,
+		fields = fields,
+		optional = optional,
 		icon = "base:brick_icons/" .. g.icon,
+		displayName = displayName,
+		category = category(g.category),
+		searchTags = searchTags,
 	})
 end
+
+-- the SQL Limits rule, which hosts add in Edit Game
+require("@lib_helpers/define/rules").define("sql", "limits", require("./limits_rule"))

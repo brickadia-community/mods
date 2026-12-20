@@ -1,6 +1,6 @@
 --!nonstrict
 -- Runs the Pack gates with lib_helpers' gate runner. A pulse to Exec runs the gate when the
--- tick has Pack time left (settings.tickSeconds, shared with the other mods' pool), else
+-- tick has Pack time left (the Pack Limits rule's, shared with the other mods' pool), else
 -- it waits in the runner's queue for a later tick without reading anything. A run reads
 -- the inputs and does the work in a coroutine, in slices from that time: work that fits in
 -- what is left of the tick finishes inside the run, and a task runs the rest a slice per
@@ -32,7 +32,7 @@ local function pack()
 end
 
 local function settings()
-	return require("./settings")
+	return require("./rule")()
 end
 
 local Gates = {}

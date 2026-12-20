@@ -38,8 +38,9 @@ export type Port = {
 	readOnly: boolean,
 	-- a details-panel setting with no wire
 	setting: boolean,
-	-- a port with no physical port on the gate brick, wired through its omniport
-	omni: boolean,
+	-- a port the gate doesn't always need: no physical port on the gate brick, wired from
+	-- the gate's own wire menu
+	optional: boolean,
 	default: any,
 	tooltip: string?,
 	extra: { [string]: any }?,
@@ -47,8 +48,9 @@ export type Port = {
 
 -- Settings a port call takes after its tooltip: label (the text on the port, when it isn't the
 -- name with spaces between its words), readOnly (an array or map input whose variable the
--- gate only reads), omni (no physical port on the gate brick: the port is wired through the
--- brick's omniport), and any field settings, such as min or uiMax.
+-- gate only reads), optional (a port the gate doesn't always need, with no physical port on
+-- the gate brick: it is wired from the gate's own wire menu), and any field settings, such
+-- as min or uiMax.
 export type Options = { [string]: any }
 
 -- The label of a port that doesn't set one: its name with a space between words, so
@@ -69,14 +71,15 @@ local function build(
 	options: Options?
 ): Port
 	assert(Spec.KINDS[kind], "unknown port kind " .. kind)
-	local display, readOnly, omni, extra = nil, false, false, nil
+	local display, readOnly, optional, extra = nil, false, false, nil
 	for k, v in options or {} do
 		if k == "label" then
 			display = v
 		elseif k == "readOnly" then
 			readOnly = v == true
-		elseif k == "omni" then
-			omni = v == true
+		elseif k == "optional" or k == "omni" then
+			-- omni is this option's old name
+			optional = v == true
 		else
 			extra = extra or {}
 			extra[k] = v
@@ -93,7 +96,7 @@ local function build(
 		output = output,
 		readOnly = readOnly,
 		setting = setting,
-		omni = omni,
+		optional = optional,
 		default = default,
 		tooltip = tooltip,
 		extra = extra,
@@ -171,7 +174,7 @@ function Spec.port(p: any): Port
 		output = output,
 		readOnly = readOnly,
 		setting = false,
-		omni = false,
+		optional = false,
 		default = p[4],
 		tooltip = p[5],
 		extra = p[6],
@@ -186,30 +189,62 @@ function Spec.ports(g: any): { Port }
 	return list
 end
 
--- Where the game's gate bricks put their ports, in brick units: inputs along the -Y side and
--- outputs along the +Y side, PORT_SPACING apart along X, at PORT_SIDE_Y and PORT_Z.
-local PORT_SPACING = 2
-local PORT_SIDE_Y = 3.55
-local PORT_Z = 1.2
-
--- One side's ports, exec ports first, centered along X with the first at +X.
-local function placeSide(list: { any }, names: { string }, sign: number)
-	local x = #names - 1
-	for _, name in names do
-		table.insert(list, {
-			name = name,
-			position = { x = x, y = sign * PORT_SIDE_Y, z = PORT_Z },
-			normal = { x = 0, y = sign, z = 0 },
-		})
-		x -= PORT_SPACING
-	end
+-- The game's gate templates: one gate brick for each count of exec and data ports on each
+-- side, up to 4 exec and 8 data ports a side, except these counts (inputs exec, inputs data,
+-- outputs exec, outputs data), which have none.
+local NO_TEMPLATE: { [string]: boolean } = {}
+for counts in
+	string.gmatch(
+		"0,0,0,0 0,1,4,3 0,2,0,0 0,3,2,1 0,4,0,0 0,4,2,2 0,5,0,0 0,5,3,6 0,6,0,0 0,6,3,5 "
+			.. "0,7,0,0 0,8,0,0 1,1,0,0 1,2,0,0 1,3,0,0 1,4,0,0 1,4,2,3 1,4,4,5 1,5,0,0 1,5,4,4 "
+			.. "1,6,0,0 1,6,2,5 1,6,4,3 1,7,0,0 1,7,4,4 1,8,0,0 2,1,0,0 2,2,0,0 2,3,0,0 2,3,2,1 "
+			.. "2,4,0,0 2,5,0,0 2,5,3,4 2,6,0,0 2,6,3,3 2,7,0,0 2,8,0,0 3,0,0,0 3,1,0,0 3,2,0,0 "
+			.. "3,3,0,0 3,4,0,0 3,4,4,3 3,5,0,0 3,6,0,0 3,6,2,3 3,6,4,5 3,7,0,0 3,8,0,0 4,0,0,0 "
+			.. "4,1,0,0 4,2,0,0 4,3,0,0 4,4,0,0 4,5,0,0 4,6,0,0 4,7,0,0 4,8,0,0",
+		"%S+"
+	)
+do
+	NO_TEMPLATE[counts] = true
 end
 
--- The physical ports of a gate brick, for its BrickAsset's wirePorts: every field of fields
--- with a wire, except those named in omni, laid out as the game lays out its own gates.
--- Ports named in omni stay wireable through the brick's omniport. Nil when omni names none
--- of the fields, so the game lays out a port for every field itself.
-function Spec.wirePorts(fields: { { [string]: any } }, omni: { [string]: boolean }): { any }?
+-- Where a gate template puts one side's ports along X, first port first: exec is the side's
+-- exec port count, n its port count, most the most ports either side has, half the brick's
+-- half width, and input whether it is the input side.
+local function templateSide(
+	exec: number,
+	n: number,
+	most: number,
+	half: number,
+	input: boolean
+): { number }
+	local xs = {}
+	for i = 0, n - 1 do
+		local x
+		if exec > 0 then
+			x = if most >= 4 then half - 2 - 2 * i else 3 - 3 * i
+		elseif n >= 4 then
+			x = n - 1 - 2 * i
+		elseif n == 1 then
+			x = 0
+		else
+			local edge = if input then 3 else 2
+			x = edge - 2 * edge * i / (n - 1)
+		end
+		table.insert(xs, x)
+	end
+	return xs
+end
+
+-- The gate template for a gate brick whose fields are fields, with a physical port for
+-- each field with a wire except those named in optional, and those physical ports for its
+-- BrickAsset's wirePorts, at the template's own places: inputs along the -Y side and
+-- outputs along the +Y side, each side's exec ports first, then its data ports, in field
+-- order. Ports named in optional are wired from the gate's own wire menu. Nil when optional
+-- names none of the fields, or when the game has no template for the physical ports.
+function Spec.template(
+	fields: { { [string]: any } },
+	optional: { [string]: boolean }
+): (string?, { any }?)
 	local sides: { [string]: { exec: { string }, data: { string } } } = {
 		input = { exec = {}, data = {} },
 		output = { exec = {}, data = {} },
@@ -218,7 +253,7 @@ function Spec.wirePorts(fields: { { [string]: any } }, omni: { [string]: boolean
 	for _, f in fields do
 		local side = sides[f.wire]
 		if side then
-			if omni[f.name] then
+			if optional[f.name] then
 				left += 1
 			else
 				table.insert(if f.type == "exec" then side.exec else side.data, f.name)
@@ -226,16 +261,31 @@ function Spec.wirePorts(fields: { { [string]: any } }, omni: { [string]: boolean
 		end
 	end
 	if left == 0 then
-		return nil
+		return nil, nil
 	end
-	local list = {}
+	local ins, outs = sides.input, sides.output
+	local ie, ip, oe, op = #ins.exec, #ins.data, #outs.exec, #outs.data
+	if ie > 4 or oe > 4 or ip > 8 or op > 8 or NO_TEMPLATE[`{ie},{ip},{oe},{op}`] then
+		return nil, nil
+	end
+	local most = math.max(ie + ip, oe + op)
+	local half = math.max(5, most + 1)
+	local ports = {}
 	for _, wire in { "input", "output" } do
 		local side = sides[wire]
 		local names = table.clone(side.exec)
 		table.move(side.data, 1, #side.data, #names + 1, names)
-		placeSide(list, names, if wire == "input" then -1 else 1)
+		local input = wire == "input"
+		local sign = if input then -1 else 1
+		for i, x in templateSide(#side.exec, #names, most, half, input) do
+			table.insert(ports, {
+				name = names[i],
+				position = { x = x, y = sign * 3.55, z = 1.2 },
+				normal = { x = 0, y = sign, z = 0 },
+			})
+		end
 	end
-	return list
+	return `base:bricks/gate_templates/ie{ie}_ip{ip}_oe{oe}_op{op}`, ports
 end
 
 -- Whether a gate is an exec gate: its own exec flag, else the mod's default.

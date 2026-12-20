@@ -1,7 +1,8 @@
 --!nonstrict
 -- sql's in-game tests. Helpers.test("sql") runs them; server.luau registers them. They use
 -- in-memory databases and stand-ins for components: the checks that need Map Var bricks,
--- placed gates or a world stay in tests/.
+-- placed gates or a world stay in tests/, except a SQL Table Storage brick's table across a
+-- save and load (storage.luau).
 return function(T)
 	T.describe("regress", function()
 		require("@self/regress")(T.check, nil, nil, T.describe)
@@ -38,4 +39,6 @@ return function(T)
 			tostring(many[2])
 		)
 	end)
+	require("@self/rule")(T)
+	require("@self/storage")(T)
 end

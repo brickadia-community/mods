@@ -3,17 +3,17 @@
 -- ordered by that time; a task that runs every tick fires Exec Out on every trigger whose
 -- time has come, once, and then works out its next time from the one it just fired, so a
 -- busy tick fires the missed times on the ticks after it, one per tick. At most
--- settings.firesPerTick triggers fire in one tick; the others fire on the ticks after it,
--- earliest first. A trigger that is settings.catchUpSeconds behind starts again from the
--- current time instead. A tick in which no trigger is due and no input changed looks at
--- the top of the heap only.
+-- settings().firesPerTick triggers fire in one tick; the others fire on the ticks after it,
+-- earliest first. A trigger that is settings().catchUpSeconds behind starts again from the
+-- current time instead. The settings come from the Date Time Limits rule (see rule.luau).
+-- A tick in which no trigger is due and no input changed looks at the top of the heap only.
 --
 -- Triggers are found through their components' Attached events, which the game also
 -- replays for existing components when scripts load or reload; a Detached event takes the
 -- trigger out of the heap. Inputs are read again after an Execute event (a wired input
 -- changed) or a Changed event (a script or the gate's settings wrote one); a change of
 -- schedule or zone starts the count from the current time. Working out next times goes
--- first and reading inputs second, within settings.triggerSeconds per tick and what
+-- first and reading inputs second, within settings().triggerSeconds per tick and what
 -- lib_helpers' shared time pool has left; triggers past it wait for the next tick, oldest
 -- first. While inputs wait, next times get at most PLAN_SHARE of the tick's time before
 -- the inputs get theirs, so triggers that fire every second can't keep input changes from
@@ -32,7 +32,7 @@ local Time = require("./time")
 local Cron = require("./cron")
 
 local function settings()
-	return require("./settings")
+	return require("./rule")()
 end
 
 local KINDS = {}

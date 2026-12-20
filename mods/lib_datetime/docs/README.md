@@ -375,6 +375,19 @@ gates and `Cron.every`.
 | Trigger fires per tick | 1,000 | The rest fire on the ticks after. |
 | Trigger catch-up | 1 hour behind | Missed fire times are skipped. |
 
+### Change the limits
+
+Hosts change some of these limits for the whole server with the **Date Time Limits** game
+rule. In Edit Game, add it to the game mode and set its fields. Without the rule, the
+defaults apply. A change takes effect within half a second.
+
+| Field | Default | What it does |
+|---|---|---|
+| Gate Time Per Tick | 2 ms | Time of each tick all pulsed Time gates together may use. |
+| Trigger Time Per Tick | 2 ms | Time of each tick all Cron Triggers together may spend reading their inputs and working out their next times. |
+| Trigger Fires Per Tick | 1,000 | Cron Triggers that may fire in one tick; the rest fire on the ticks after. |
+| Skip Missed Fires After | 3,600 seconds | How far behind a trigger may fall, as on a paused or stalled server, before it skips the fire times it missed. |
+
 ## Time zone data
 
 The zone table, `server/zones.luau`, is compiled from IANA tzdata 2026f: 598 zone names

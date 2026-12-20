@@ -87,6 +87,16 @@ seed, version 7 UUIDs and ULIDs show when they were made, and each monotonic ULI
 previous one plus 1. **Never use an ID from this library as a password, invite code or
 bearer token.**
 
+## Change the limits
+
+Hosts change the ID gates' time per tick for the whole server with the **ID Limits** game
+rule. In Edit Game, add it to the game mode and set its fields. Without the rule, the
+defaults apply. A change takes effect within half a second.
+
+| Field | Default | What it does |
+|---|---|---|
+| Gate Time Per Tick | 2 ms | Time of each tick all ID gates together may use. |
+
 ## Use it from your mod
 
 Add lib_id to your `bundle.json` dependencies, so the game loads it before your mod:

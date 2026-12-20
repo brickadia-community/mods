@@ -159,7 +159,9 @@ def main() -> int:
         name = meta.get("name") or d.name
         link = f"[{name}]({d.name}/README.md)" if lines else name
         # The in-game description points at this book, so drop that line here.
-        desc = re.sub(r"\s*Docs, credits, and source: \S+\s*$", "", meta.get("description") or "")
+        desc = re.sub(
+            r"\s*Docs(, credits,)? and source: \S+\s*$", "", meta.get("description") or ""
+        )
         desc = " ".join(desc.split()).replace("|", "\\|")
         index.append(f"| {link} | `{meta.get('modId', d.name)}` | {meta.get('version', '?')} | {desc} |")
         if lines:

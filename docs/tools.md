@@ -8,7 +8,7 @@ folder. The Python ones need Python 3.9 or later; `brz.mjs` needs Node.js 20 or 
 Links or copies mods from a clone into the game's `Saved/Mods`:
 
 ```sh
-python3 tools/install.py <path to Saved/Mods> --link lib_helpers
+python3 tools/install.py <path to Saved/Mods> --link lib_canvas regex
 python3 tools/install.py <path to Saved/Mods> --update --all
 ```
 
