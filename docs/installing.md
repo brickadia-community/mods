@@ -29,7 +29,7 @@ Where `Saved` is:
 
 ```sh
 cd mods
-python3 tools/install.py <path to Saved/Mods> --link lib_helpers
+python3 tools/install.py <path to Saved/Mods> --link lib_canvas regex
 python3 tools/install.py <path to Saved/Mods> --link --all
 ```
 
@@ -47,8 +47,8 @@ python3 tools/install.py <path to Saved/Mods> --link --all
   the new one is complete.
 - A mod that needs another mod lists it under "Needs" on its page. Install both.
 
-By hand, link the folder (`mklink /J Saved\Mods\lib_helpers mods\mods\lib_helpers` on Windows,
-`ln -s "$PWD/mods/mods/lib_helpers" Saved/Mods/lib_helpers` elsewhere) or copy it. The clone is
+By hand, link the folder (`mklink /J Saved\Mods\lib_canvas mods\mods\lib_canvas` on Windows,
+`ln -s "$PWD/mods/mods/lib_canvas" Saved/Mods/lib_canvas` elsewhere) or copy it. The clone is
 named `mods`, and the mods sit in its own `mods/` folder.
 
 ### Update mods from source
@@ -63,7 +63,7 @@ git pull
 Copied mods need copying again:
 
 ```sh
-python3 tools/install.py <path to Saved/Mods> --update lib_helpers
+python3 tools/install.py <path to Saved/Mods> --update lib_canvas regex
 ```
 
 A running server picks up changed scripts with `br.Content.Reload`. A changed definition, such

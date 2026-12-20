@@ -9,6 +9,9 @@
     - [Lua API](mods/json/api.md)
   - [Big Numbers](mods/lib_bignum/README.md)
     - [Lua API](mods/lib_bignum/api.md)
+  - [Pixel Canvas Library](mods/lib_canvas/README.md)
+    - [Lua API](mods/lib_canvas/api.md)
+    - [Drawing](mods/lib_canvas/drawing.md)
   - [Crypto Library](mods/lib_crypto/README.md)
     - [Lua API](mods/lib_crypto/api.md)
   - [Date Time Library](mods/lib_datetime/README.md)
@@ -24,6 +27,8 @@
     - [Lua API](mods/regex/api.md)
   - [SQL Database](mods/sql/README.md)
     - [Lua API](mods/sql/api.md)
+  - [Train Signals](mods/train_signals/README.md)
+    - [Lua API](mods/train_signals/api.md)
 <!-- mods:end -->
 - [Write mods](modding/README.md)
   - [Set up Luau](modding/luau-setup.md)

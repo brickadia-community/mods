@@ -1,0 +1,19 @@
+{
+	"type": "Mod",
+	"modId": "train_signals",
+	"name": "Train Signals",
+	"version": "0.2.0",
+	"description": "Block based train signaling and routing inspired by Factorio. Includes Rail Signal, Chain Signal, and Station gates, and logic gate driven train controllers.\n\nDocs, credits, and source: https://mods.brickadia.dev",
+	"dependencies": [
+		{
+			"modId": "base",
+			"version": ">=0.4.0"
+		},
+		{
+			"modId": "lib_helpers",
+			"version": ">=0.4.4",
+			"type": "Required",
+			"order": "After"
+		}
+	]
+}

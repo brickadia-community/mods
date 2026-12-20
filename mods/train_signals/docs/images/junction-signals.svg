@@ -1,0 +1,66 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 800 350" width="800" height="350" role="img" aria-labelledby="title desc" font-family="Segoe UI, Helvetica, Arial, sans-serif">
+  <title id="title">Signals at a Junction</title>
+  <desc id="desc">A line splits into two at a junction. A Chain Signal stands before the junction, and a Rail Signal on each track after it, where the two tracks are 6 studs apart. Every signal stands on the right of its track, as trains see it. Each block of track has its own color.</desc>
+  <rect x="1" y="1" width="798" height="348" rx="12" fill="#f5f6f8" stroke="#c4c9d0" stroke-width="2"/>
+
+  <!-- blocks: each colored stretch of track is one block -->
+  <g fill="none" stroke-width="10" stroke-linecap="round">
+    <path d="M40 230 H250" stroke="#3a78c9"/>
+    <path d="M250 230 H530" stroke="#e0a526"/>
+    <path d="M330 230 C400 230 410 120 480 120 H530" stroke="#e0a526"/>
+    <path d="M530 230 H760" stroke="#3f9e57"/>
+    <path d="M530 120 H760" stroke="#a058c8"/>
+  </g>
+
+  <!-- rail mounts -->
+  <g fill="#1d232b" stroke="#f5f6f8" stroke-width="2">
+    <rect x="243" y="223" width="14" height="14" rx="2"/>
+    <rect x="323" y="223" width="14" height="14" rx="2"/>
+    <rect x="523" y="223" width="14" height="14" rx="2"/>
+    <rect x="523" y="113" width="14" height="14" rx="2"/>
+  </g>
+
+  <!-- signals, on the right of each track as trains see it: a Chain Signal has one light,
+       a Rail Signal three (red, yellow, and green, here green) -->
+  <g stroke="#1d232b" stroke-width="2">
+    <line x1="250" y1="238" x2="250" y2="250"/>
+    <rect x="240" y="250" width="20" height="26" rx="5" fill="#1d232b"/>
+    <circle cx="250" cy="263" r="7" fill="#4cc46a"/>
+
+    <line x1="530" y1="238" x2="530" y2="248"/>
+    <rect x="520" y="248" width="20" height="56" rx="5" fill="#1d232b"/>
+    <circle cx="530" cy="259" r="6" fill="#6b3434"/>
+    <circle cx="530" cy="276" r="6" fill="#6b5a2e"/>
+    <circle cx="530" cy="293" r="6" fill="#4cc46a"/>
+
+    <line x1="530" y1="128" x2="530" y2="136"/>
+    <rect x="520" y="136" width="20" height="56" rx="5" fill="#1d232b"/>
+    <circle cx="530" cy="147" r="6" fill="#6b3434"/>
+    <circle cx="530" cy="164" r="6" fill="#6b5a2e"/>
+    <circle cx="530" cy="181" r="6" fill="#4cc46a"/>
+  </g>
+
+  <!-- the gap between the two tracks at the exit signals -->
+  <g stroke="#1d232b" stroke-width="1.5" fill="none">
+    <line x1="580" y1="128" x2="580" y2="222"/>
+    <path d="M574 134 L580 126 L586 134"/>
+    <path d="M574 216 L580 224 L586 216"/>
+  </g>
+
+  <!-- direction of travel -->
+  <g stroke="#1d232b" stroke-width="2" fill="none">
+    <line x1="60" y1="196" x2="130" y2="196"/>
+    <path d="M122 189 L131 196 L122 203"/>
+  </g>
+
+  <g fill="#1d232b" font-size="15">
+    <text x="60" y="186">Train Direction</text>
+    <text x="250" y="298" text-anchor="middle" font-weight="600">Chain Signal</text>
+    <text x="530" y="326" text-anchor="middle" font-weight="600">Rail Signal</text>
+    <text x="330" y="262" text-anchor="middle">Junction</text>
+    <text x="592" y="180">6 Stud Gap</text>
+    <text x="40" y="34" font-size="17" font-weight="600">Chain Signal In, Rail Signal Out</text>
+    <text x="40" y="56">Each color is one block. A train waits at the Chain Signal</text>
+    <text x="40" y="76">until it can drive all the way through the junction.</text>
+  </g>
+</svg>
