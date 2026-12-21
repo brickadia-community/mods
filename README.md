@@ -13,7 +13,7 @@ Luau mods for Brickadia servers, with their source and docs:
 | <img src="mods/lib_pack/icon.jpg" width="48" alt=""> | [`lib_pack`](mods/lib_pack/) | Compression and compact encodings: DEFLATE, zlib, gzip, MessagePack, CBOR, and Z85, with gates that pack text, Array Vars and Map Vars | `b3n-c5t-m5x`: View [In-Game](steam://run/2199420//?galleryMod=b3n-c5t-m5x) or in the [Gallery](https://brickadia.com/gallery/b3n-c5t-m5x) |
 | <img src="mods/regex/icon.jpg" width="48" alt=""> | [`regex`](mods/regex/) | JavaScript regular expressions as gates and Lua | `d36-h98-m63`: View [In-Game](steam://run/2199420//?galleryMod=d36-h98-m63) or in the [Gallery](https://brickadia.com/gallery/d36-h98-m63) |
 | <img src="mods/sql/icon.jpg" width="48" alt=""> | [`sql`](mods/sql/) | A small SQL database whose rows live in Map Var bricks | `p87-u7k-c2f`: View [In-Game](steam://run/2199420//?galleryMod=p87-u7k-c2f) or in the [Gallery](https://brickadia.com/gallery/p87-u7k-c2f) |
-| <img src="mods/train_signals/icon.jpg" width="48" alt=""> | [`train_signals`](mods/train_signals/) | Block based train signaling and routing inspired by Factorio. Includes Rail Signal, Chain Signal, and Station gates, and logic gate driven train controllers | |
+| <img src="mods/train_signals/icon.jpg" width="48" alt=""> | [`train_signals`](mods/train_signals/) | Block based train signaling and routing inspired by Factorio. Includes Rail Signal, Chain Signal, and Station gates, and logic gate driven train controllers | `213-t41-h6a`: View [In-Game](steam://run/2199420//?galleryMod=213-t41-h6a) or in the [Gallery](https://brickadia.com/gallery/213-t41-h6a) |
 
 Docs, the API reference for each mod, and a guide to writing your own:
 <https://mods.brickadia.dev>
