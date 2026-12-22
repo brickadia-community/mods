@@ -154,35 +154,10 @@ function M.make(P)
 
 	-- The number that all of s from i to j is, as sqlite3AtoF reads one: spaces around it, a
 	-- sign, digits with at most one point, at least one digit, and an exponent with digits;
-	-- nil for anything else.
+	-- nil for anything else. Takes time linear in the text's length.
 	local function atof(s: string, i: number?, j: number?): number?
-		local t = sub(s, i or 1, j or #s)
-		local a = 1
-		while isspace(byte(t, a)) do
-			a += 1
-		end
-		local b = #t
-		while b >= a and isspace(byte(t, b)) do
-			b -= 1
-		end
-		t = sub(t, a, b)
-		local sign, int, frac, ex = string.match(t, "^([+-]?)(%d*)%.?(%d*)([eE]?[+-]?%d*)$")
-		if not sign or (int == "" and frac == "") then
-			return nil
-		end
-		if ex ~= "" and not string.find(ex, "%d") then
-			return nil
-		end
-		-- a point with no digits after it reads as the digits before it
-		local text = int .. (if frac ~= "" then "." .. frac else "") .. ex
-		if int == "" then
-			text = "0" .. text
-		end
-		local v = tonumber(text)
-		if v == nil then
-			return nil
-		end
-		return if sign == "-" then -v else v
+		local v = V.wholeNumber(sub(s, i or 1, j or #s))
+		return if v == nil then nil else asReal(v)
 	end
 
 	------------------------------------------------------------------------------

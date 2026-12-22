@@ -74,7 +74,7 @@ A train from `Trains.trains()` has these fields; nil means the train has none:
 
 | Field | |
 |---|---|
-| `id` | The train's id, as events and `Trains.holderOf` give it. |
+| `id` | The train's id, as events and `Trains.holderOf` give it. A train keeps it when cars are added or removed; when two trains are coupled, one of the two ids stays. |
 | `name` | Its Train Controller's Name. |
 | `managed` | Whether the mod drives it: every rail follower is attached, and one is on known track. A lifted train holds nothing and has no route. |
 | `speed` | Its speed, in studs per second. |

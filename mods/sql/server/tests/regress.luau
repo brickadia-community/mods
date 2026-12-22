@@ -2846,4 +2846,43 @@ return function(
 			)
 		end
 	end)
+
+	-- 29. A comparison finds the same rows with an index as without
+	section("29", function()
+		local db = Database.memory()
+		assert(db:try("CREATE TABLE a (t TEXT, r REAL, b BOOLEAN)"))
+		assert(db:try("CREATE TABLE n (i INTEGER, r REAL)"))
+		assert(
+			db:try("INSERT INTO a VALUES ('05', 1.0, TRUE), ('5', 0.0, FALSE), ('5.0', 5.0, TRUE)")
+		)
+		assert(db:try("INSERT INTO n VALUES (5, 5.0)"))
+		local queries = {
+			{ "SELECT count(*) FROM n JOIN a ON a.t = n.i", 3 },
+			{ "SELECT count(*) FROM n JOIN a ON n.r = a.t", 3 },
+			{ "SELECT count(*) FROM a WHERE t = (SELECT i FROM n)", 3 },
+			{ "SELECT count(*) FROM a WHERE t = CAST('5' AS INTEGER)", 3 },
+			{ "SELECT count(*) FROM a WHERE t = 5", 1 },
+			{ "SELECT count(*) FROM a WHERE t = '5'", 1 },
+			{ "SELECT count(*) FROM a WHERE r = TRUE", 1 },
+			{ "SELECT count(*) FROM a WHERE r = '1.0'", 1 },
+			{ "SELECT count(*) FROM a WHERE b = '1.0'", 2 },
+			{ "SELECT count(*) FROM a WHERE r IN (TRUE, FALSE)", 2 },
+		}
+		local function run(when: string)
+			for _, q in queries do
+				local ok, r = db:try(q[1])
+				local got = if ok then r.data[1][1] else nil
+				check(
+					"29 " .. when .. ": " .. q[1],
+					got ~= nil and integer.tonumber(got) == q[2],
+					tostring(if ok then got else r)
+				)
+			end
+		end
+		run("without an index")
+		for _, col in { "t", "r", "b" } do
+			assert(db:try(`CREATE INDEX a_{col} ON a ({col})`))
+		end
+		run("with an index")
+	end)
 end

@@ -87,6 +87,31 @@ local QUERIES = {
 	{ "def double: . * 2; map(double)", "[1,2]", "[2,4]" },
 	{ 'try error("no") catch ., (.a // "default")', "{}", '"no" "default"' },
 	{ ".a.b |= . + 1, (.c += 5)", '{"a":{"b":1}}', '{"a":{"b":2}} {"a":{"b":1},"c":5}' },
+	{
+		'map(contains({team: "red"})), (.[0] | inside({team: "red", n: 1}))',
+		'[{"team":"red"},{"team":null},{"team":["red"]},{}]',
+		"[true,false,false,false] true",
+	},
+	{ 'contains({a: {b: 1}}), contains({a: "x"})', '{"a":{"b":1}}', "true false" },
+	{ "[.[] |= . + 1, .]", "[1,2]", "[[2,3],[1,2]]" },
+	{
+		"(.a.b, .a, .a[0].b) |= "
+			.. '(if type == "object" then [., .] elif . == null then 1 else . + 1 end)',
+		"null",
+		'{"a":[{"b":2},{"b":1}]}',
+	},
+	{
+		'(.[0].x, .[0:1], .[0].x) |= (if type == "array" then . + . else . + 1 end)',
+		'[{"x":1}]',
+		'[{"x":3},{"x":2}]',
+	},
+	{
+		". as $o | (.a.b, .a.c) = $o | .a.b.a.d = 1",
+		'{"a":{}}',
+		'{"a":{"b":{"a":{"d":1}},"c":{"a":{}}}}',
+	},
+	{ "(.[0], .[2], .[4]) |= 7", "null", "[7,null,7,null,7]" },
+	{ "(.[] | select(. > 1)) |= empty", "[1,2,3]", "[1]" },
 	{ "1 / 0", "null", "!number (1) and number (0) cannot be divided because the divisor is zero" },
 	{ "[.[] | tostring]", "[1.5,100,-0]", '["1.5","100","-0"]' },
 	{ "[limit(3; repeat(1))]", "null", "[1,1,1]" },
@@ -139,6 +164,34 @@ return function(T)
 		end
 	end)
 
+	if pcall(require, "@regex/server/api") then
+		describe("regex", function()
+			local function kindOf(filter: string, maxSteps: number): string
+				local ok, e = pcall(Json.query, filter, nil, { maxSteps = maxSteps })
+				return if ok then "ok" else (if Json.isError(e) then e.kind else tostring(e))
+			end
+			it("finds matches", function()
+				local r = Json.query('[.[] | select(test("^a.*z$"))]', { "abcz", "b", "az" })
+				expect(Json.encode(r[1])).toBe('["abcz","az"]')
+			end)
+			it("ordinary filters fit a gate's steps", function()
+				local filter = '[range(500) | "Player" + tostring | select(test("^Player\\\\d+$"))]'
+				expect(kindOf(filter, 50000)).toBe("ok")
+			end)
+			it("all searches of a query share a budget", function()
+				local filter = '[range(5000) | "aaaaaaaaaaaa!" | test("(a+)+$")]'
+				expect(kindOf(filter, 50000)).toBe("Budget")
+			end)
+			it("compiling patterns counts", function()
+				local filter = '[range(5000) | tostring as $n | "a" | test("a" + $n)]'
+				expect(kindOf(filter, 50000)).toBe("Budget")
+			end)
+			it("a query after one that failed has a budget of its own", function()
+				expect(kindOf('"ab" | test("b$")', 50000)).toBe("ok")
+			end)
+		end)
+	end
+
 	describe("api", function()
 		it("quote", function()
 			expect(Json.quote('a"\n')).toBe('"a\\"\\n"')
@@ -162,6 +215,17 @@ return function(T)
 		end)
 		it("null", function()
 			expect(Json.decode("null") == Json.null).toBe(true)
+		end)
+		it("updates of every element fit a gate's steps", function()
+			local rows = {}
+			for i = 1, 2000 do
+				rows[i] = { score = i }
+			end
+			for _, filter in { ".[].score += 1", ".[].score |= . + 1" } do
+				local ok, r = pcall(Json.query, filter, rows, { maxSteps = 50000 })
+				expect(ok and #r[1] == 2000 and r[1][2000].score == 2001).toBe(true)
+			end
+			expect(rows[2000].score).toBe(2000)
 		end)
 		it("options must be a table", function()
 			local okE, e = pcall(Json.encode, {}, 2)

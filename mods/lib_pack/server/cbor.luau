@@ -323,6 +323,7 @@ decodeValue = function(s: string, p: number, n: number, depth: number, opts, sta
 			end
 		else
 			local len = length(hi, lo, p, n, 1)
+			MsgPack.claim(state, len, n)
 			t = table.create(len)
 			for i = 1, len do
 				local v
@@ -367,7 +368,7 @@ decodeValue = function(s: string, p: number, n: number, depth: number, opts, sta
 end
 
 function Cbor.decode(s: string, opts)
-	local v, p = decodeValue(s, 1, #s, 0, opts, { count = 0 })
+	local v, p = decodeValue(s, 1, #s, 0, opts, { count = 0, claimed = 0 })
 	if v == BREAK then
 		fail("unexpected break")
 	end

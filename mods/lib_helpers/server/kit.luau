@@ -636,11 +636,16 @@ local function noteInputs(self, c, info)
 	self.lastInputs[c] = now
 end
 
+-- an error as a line of the log
+local function errorLine(err): string
+	return Text.cut(tostring(err), LOG_BYTES, "...")
+end
+
 -- Logs an error a call raised when it has a position ("<module>:<line>: ..."), which is what
 -- a fault in the call looks like; reasons raised on purpose (tables, or level 0) aren't.
 function Kit:logRaised(info, err)
 	if type(err) == "string" and string.find(err, "^[^\n]-:%d+: ") then
-		Kit.log(`{self.mod}:{info.id} raised an error: {Text.cut(err, LOG_BYTES, "...")}`)
+		Kit.log(`{self.mod}:{info.id} raised an error: {errorLine(err)}`)
 	end
 end
 
@@ -912,8 +917,11 @@ function Kit:runNow(c, info, owner: number?)
 	if not ok then
 		self:logRaised(info, values)
 	end
-	self:settle(c, info, who, seq, made, ok, values, writes)
+	local okSettle, e = pcall(self.settle, self, c, info, who, seq, made, ok, values, writes)
 	self:bill(who, os.clock() - t)
+	if not okSettle then
+		error(e, 0)
+	end
 end
 
 -- what runNow does with the call's result
@@ -933,6 +941,10 @@ function Kit:settle(c, info, owner: number, seq: number, made, ok, values, write
 		else
 			self:drop(made, true)
 		end
+	end
+	if c.alive == false then
+		-- the call removed the gate: it has no outputs to write
+		return
 	end
 	if ok and getmetatable(values) == Later then
 		ok, values = false, "A gate call returned a run made by another call"
@@ -1047,6 +1059,12 @@ function Kit:request(c, info)
 	self:enqueue(owner, c, info)
 end
 
+local function runDue(self, c, info, owner: number)
+	if c.alive then
+		self:runNow(c, info, owner)
+	end
+end
+
 -- Runs waiting gates with what is left of the tick's time. The owner whose gates used the
 -- least time lately goes next (the one that waited longest among equals), each owner's
 -- oldest gate first, until it used more than the owner after it. Gates that ran this tick
@@ -1077,8 +1095,12 @@ local function runWaiting(self)
 			w.count -= 1
 			local left = (w.byOwner[owner] or 1) - 1
 			w.byOwner[owner] = if left > 0 then left else nil
-			if due and c.alive then
-				self:runNow(c, info, owner)
+			if due then
+				-- an error in one gate's run doesn't keep the gates after it waiting
+				local ok, e = pcall(runDue, self, c, info, owner)
+				if not ok then
+					Kit.log(`{self.mod}:{info.id} raised an error: {errorLine(e)}`)
+				end
 			end
 		until emptied or (used[owner] or 0) > second or share:left() <= 0
 		if not emptied then

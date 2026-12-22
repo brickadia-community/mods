@@ -14,6 +14,7 @@ function M.make(P)
 	local V = P.values
 	local asReal, compare, convert, encodeValue = V.asReal, V.compare, V.convert, V.encodeValue
 	local I0, I1, INT, isInt = V.I0, V.I1, V.INT, V.isInt
+	local BOOL, REAL = V.BOOL, V.REAL
 	local KIND_TYPE, kindOf, TEXT = V.KIND_TYPE, V.kindOf, V.TEXT
 	local newClock, numeric, overTime, store = V.newClock, V.numeric, V.overTime, V.store
 	local tick, tickN, toInt, truthy = V.tick, V.tickN, V.toInt, V.truthy
@@ -81,7 +82,15 @@ function M.make(P)
 			local iv = convert(INT, v)
 			return if iv == nil then nil else integer.tonumber(iv)
 		end
-		local c = convert(tbl.cols[ci].type, v)
+		local ty = tbl.cols[ci].type
+		if ty == REAL or ty == BOOL then
+			-- as a comparison reads v: number text as a number, and TRUE as 1
+			v = numAff(v)
+			if ty == REAL and type(v) == "boolean" then
+				v = numeric(v)
+			end
+		end
+		local c = convert(ty, v)
 		if c == nil or c == NULL then
 			return nil
 		end
@@ -151,11 +160,18 @@ function M.make(P)
 							local rank = if ix == "rowid" then 1 elseif ix.unique then 2 else 4
 							if rank < bestRank then
 								local f = compile(other, ctx)
-								local cc, ixx = ci, ix
-								best = function(env)
-									return lookup(tbl, cc, ixx, f(env), ck)
+								-- a text column is compared with a number column as numbers, so
+								-- '05' equals 5: the index, by text, can't find those rows
+								local asNumbers = ix ~= "rowid"
+									and tbl.cols[ci].type == TEXT
+									and affinityOf(other, scope, ctx.aliases) == "num"
+								if not asNumbers then
+									local cc, ixx = ci, ix
+									best = function(env)
+										return lookup(tbl, cc, ixx, f(env), ck)
+									end
+									bestRank = rank
 								end
-								bestRank = rank
 							end
 						end
 					end

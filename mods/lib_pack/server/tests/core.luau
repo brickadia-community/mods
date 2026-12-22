@@ -214,6 +214,26 @@ return function(T)
 	refuses("mp holes", "holes", mp.encode, { 1, nil, 3 })
 	refuses("mp function", "can't encode a value of type function", mp.encode, print)
 	refuses("mp deep decode", "nested deeper", mp.decode, string.rep("\x91", 300) .. "\x01")
+	-- nested headers that each claim the rest of the data
+	for _, c in { { "mp", mp, "\xdd", "\xc0" }, { "cbor", P.cbor, "\x9a", "\xf6" } } do
+		local parts, left = {}, 4096
+		for _ = 1, 100 do
+			left -= 5
+			table.insert(parts, c[3] .. string.pack(">I4", left))
+		end
+		local nested = table.concat(parts) .. string.rep(c[4], left)
+		refuses(c[1] .. " nested claims", "unexpected end of data", c[2].decode, nested)
+	end
+	-- valid data whose headers claim nearly all of its bytes
+	for _, c in { { "mp", mp }, { "cbor", P.cbor } } do
+		local full = {}
+		for i = 1, 2000 do
+			full[i] = if i % 2 == 0 then { true, false } else { a = true }
+		end
+		local bytes = c[2].encode(full)
+		local back = c[2].decode(bytes)
+		check(c[1] .. " full claims", back ~= nil and c[2].encode(back) == bytes)
+	end
 	refuses("mp huge list", "output is over", mp.encode, table.create(P.MAX_BYTES + 1, true))
 	raises(
 		"mp bad option",

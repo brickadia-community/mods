@@ -61,6 +61,10 @@ local format = string.format
 -- as a run takes per step, so compiling charges them at that rate.
 local COMPILE_STEPS = 4
 
+-- A regex step takes about half as long as a query step, so a query's searches share a budget
+-- of this many regex steps for each step it may take.
+local REGEX_STEPS = 2
+
 ------------------------------------------------------------------------------
 -- Builtins written in jq
 
@@ -110,7 +114,7 @@ local function makeApi(P)
 	local C = P.compiler
 	local compileFilter, defineFunc, setCounting = C.compile, C.defineFunc, C.setCounting
 	local S = P.strings
-	local regexCache = S.regexCache
+	local regexCache, withRegexBudget = S.regexCache, S.withRegexBudget
 
 	local preludeScope = nil
 
@@ -252,23 +256,19 @@ local function makeApi(P)
 	-- skip the copy).
 	function Query:run(input, opts)
 		opts = opts or {}
+		local maxSteps = opts.maxSteps or Json.limits.steps
 		if running then
 			raise("TypeError", "a query can't run inside another query")
 		end
 		local limits = Json.limits
-		work.begin(
-			opts.spentSteps or 0,
-			opts.maxSteps or limits.steps,
-			1,
-			opts.maxBytes or limits.outputBytes
-		)
+		work.begin(opts.spentSteps or 0, maxSteps, 1, opts.maxBytes or limits.outputBytes)
 		regexCache:clear()
 		local maxResults = opts.maxResults or limits.results
 		run.depth, run.results = opts.maxDepth or limits.depth, maxResults
 		run.decode = { replaceSurrogates = true, maxDepth = run.depth }
 		running = true
 		local results = {}
-		local ok, err = pcall(function()
+		local function body()
 			local value = if opts.trusted then input else normalize(input, 0)
 			self.fn(value, nil, function(v)
 				if #results >= maxResults then
@@ -277,6 +277,10 @@ local function makeApi(P)
 				results[#results + 1] = v
 				return false
 			end)
+		end
+		local ok, err
+		withRegexBudget(maxSteps * REGEX_STEPS, function()
+			ok, err = pcall(body)
 		end)
 		running = false
 		if not ok then

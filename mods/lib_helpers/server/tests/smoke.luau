@@ -2039,6 +2039,57 @@ return function(T)
 				and capsKit:queued() == 0
 		)
 
+		-- an error that a waiting gate's writes raise ends only that gate's run
+		local stuckLimit = 0
+		local stuck = raw(Kit.new({
+			mod = "test_stuck",
+			specs = fairSpecs,
+			share = Share.newPool(function()
+				return 1
+			end):get("test_stuck"),
+			tickSeconds = function()
+				return stuckLimit
+			end,
+			run = {
+				mark = function(c)
+					if c.Tag == "removed" then
+						c.alive = false
+					end
+					return {}
+				end,
+			},
+		}))
+		raw(stuck.ticker).ensure = function()
+			return true
+		end
+		raw(stuck.ticker).isStale = function()
+			return false
+		end
+		local broken = setmetatable({ alive = true, brick = { ownerId = 1 }, Tag = "broken" }, {
+			__newindex = function()
+				error("this gate can't be written")
+			end,
+		})
+		local gone, goneN = fairGate(1, "removed")
+		local last, lastN = fairGate(1, "last")
+		for _, c in { broken, gone, last } do
+			stuck:request(c, stuck.gates.mark)
+		end
+		stuckLimit = 1
+		local stuckLog = {}
+		local logBefore = Kit.log
+		Kit.log = function(line)
+			table.insert(stuckLog, line)
+		end
+		local okStuck = pcall(stuck.tick, stuck)
+		Kit.log = logBefore
+		check(
+			"a gate that raises doesn't stop the ones after it",
+			okStuck and lastN.exec == 1 and stuck:queued() == 0 and #stuckLog == 1,
+			stuckLog[1]
+		)
+		check("a gate removed by its own run isn't written", goneN.exec == 0)
+
 		-- waiting owners take turns by the time their gates used: a quick owner's gates go
 		-- before a slow owner's second
 		local turnLimit = 0

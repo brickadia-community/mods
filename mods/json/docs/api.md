@@ -225,7 +225,8 @@ Errors:
 
 - a QueryError when the filter raises one (a jq error, or `error(...)`): `message` is the
   text jq would print, `value` the raised value;
-- a Budget error past `maxSteps`, a RangeError past `maxResults`, `maxBytes` or the
+- a Budget error past `maxSteps`, or when the query's regex searches together take more than
+  twice `maxSteps` regex steps; a RangeError past `maxResults`, `maxBytes` or the
   nesting limit;
 - each carries `results`, the results made before the error.
 

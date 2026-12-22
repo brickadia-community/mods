@@ -167,21 +167,37 @@ function M.make(P)
 		return nil
 	end
 
-	-- t with t[k] = v, as jq's jv_set
-	local function setIndex(t, k, v)
+	-- t with t[k] = v, as jq's jv_set. owned (optional) is the set of tables only the caller
+	-- holds: those are changed in place, and the copies made here are added to it.
+	local function setIndex(t, k, v, owned)
 		local kt, kk = kind(t), kind(k)
+		local mine = owned ~= nil and owned[t] == true
+		local function made(new)
+			if owned then
+				owned[new] = true
+			end
+			return new
+		end
 		if kk == "string" and (kt == "object" or kt == "null") then
 			if kt == "null" then
-				return objectFrom({ k }, { [k] = v })
+				return made(objectFrom({ k }, { [k] = v }))
+			elseif mine then
+				if t[k] == nil then
+					insert(keysOf(t), k)
+				end
+				t[k] = v
+				return t
 			end
-			return objSet(t, k, v)
+			return made(objSet(t, k, v))
 		elseif kk == "number" and (kt == "array" or kt == "null") then
 			if k ~= k then
 				jqFail("Cannot set array element at NaN index")
 			end
-			local list = if kt == "array" then table.clone(t) else {}
+			local list = if mine then t elseif kt == "array" then table.clone(t) else {}
 			local n = #list
-			spend(n)
+			if not mine then
+				spend(n)
+			end
 			local i = if k >= 2147483647 then 2147483647 else toInt(k)
 			if i < 0 then
 				i += n
@@ -202,7 +218,7 @@ function M.make(P)
 				end
 			end
 			list[i + 1] = v
-			return newArray(list)
+			return if mine then list else made(newArray(list))
 		elseif kk == "object" and (kt == "array" or kt == "null") then
 			local list = if kt == "array" then t else {}
 			local s, e = sliceBounds(#list, k.start, k["end"])
@@ -214,7 +230,7 @@ function M.make(P)
 			table.move(v, 1, #v, s + 1, out)
 			table.move(list, e + 1, #list, s + #v + 1, out)
 			spend(#out)
-			return newArray(out)
+			return made(newArray(out))
 		elseif kk == "object" and kt == "string" then
 			jqFail("Cannot update string slices")
 		end
@@ -242,7 +258,8 @@ function M.make(P)
 		return v
 	end
 
-	local function setpath(t, path, value, from: number?)
+	-- t with the value at path set; owned as in setIndex
+	local function setpath(t, path, value, from: number?, owned)
 		if kind(path) ~= "array" then
 			jqFail("Path must be specified as an array")
 		end
@@ -256,7 +273,7 @@ function M.make(P)
 		tick()
 		local k = path[i]
 		local child = if t == null then null else index(t, k)
-		return setIndex(t, k, setpath(child, path, value, i + 1))
+		return setIndex(t, k, setpath(child, path, value, i + 1, owned), owned)
 	end
 
 	-- t without the keys (one level), as jq's jv_dels: indices count in the array as it was
@@ -674,8 +691,8 @@ function M.make(P)
 		tick()
 		if ka == "object" and kb == "object" then
 			for _, k in keysOf(b) do
-				local av = a[k]
-				if av == nil or not contains(av, b[k]) then
+				local av, bv = a[k], b[k]
+				if av == nil or kind(av) ~= kind(bv) or not contains(av, bv) then
 					return false
 				end
 			end

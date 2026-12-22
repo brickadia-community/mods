@@ -387,6 +387,18 @@ local function readU32(s: string, p: number, n: number): number
 	return ((x * 256 + y) * 256 + z) * 256 + q
 end
 
+-- Counts bytes that a header says its elements need at least. Each element has bytes of its
+-- own, so in valid data all headers together claim no more than its n bytes. Without this,
+-- nested headers could each claim the rest of the data, and a short text could reserve
+-- gigabytes of table slots.
+function MsgPack.claim(state, bytes: number, n: number)
+	state.claimed += bytes
+	if state.claimed > n then
+		fail("unexpected end of data")
+	end
+end
+local claim = MsgPack.claim
+
 local function decodeValue(s: string, p: number, n: number, depth: number, opts, state)
 	if p > n then
 		fail("unexpected end of data")
@@ -539,6 +551,7 @@ local function decodeValue(s: string, p: number, n: number, depth: number, opts,
 		if len > left then
 			fail("unexpected end of data")
 		end
+		claim(state, len, n)
 		local t = table.create(len)
 		for i = 1, len do
 			t[i], p = decodeValue(s, p, n, depth + 1, opts, state)
@@ -548,6 +561,7 @@ local function decodeValue(s: string, p: number, n: number, depth: number, opts,
 	if len * 2 > left then
 		fail("unexpected end of data")
 	end
+	claim(state, len * 2, n)
 	local t = {}
 	local keys = table.create(len)
 	for i = 1, len do
@@ -566,7 +580,7 @@ local function decodeValue(s: string, p: number, n: number, depth: number, opts,
 end
 
 function MsgPack.decode(s: string, opts)
-	local v, p = decodeValue(s, 1, #s, 0, opts, { count = 0 })
+	local v, p = decodeValue(s, 1, #s, 0, opts, { count = 0, claimed = 0 })
 	if p <= #s then
 		fail(string.format("%d bytes after the end of the value", #s - p + 1))
 	end

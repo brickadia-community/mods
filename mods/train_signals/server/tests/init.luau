@@ -2,8 +2,9 @@
 -- train_signals' in-game tests: rail geometry, branch order, follower placement, route
 -- search, reservations, the speed ramp, speeds kept through a save, lights, the Rail Block
 -- Color Tool and the Rail Signal Tool, the gate specs and messages, the layout runs'
--- checker, the Lua API's events, the network build, the signals' wire checks, the Stations
--- and Train Controllers, the Lua API, and the Train Settings rule.
+-- checker, the Lua API's events, the network build, the trains a scan finds, the /trains
+-- guide, the signals' wire checks, the Stations and Train Controllers, the Lua API, and the
+-- Train Settings rule.
 
 local Geometry = require("./geometry")
 
@@ -88,6 +89,18 @@ return function(T)
 		end)
 	end)
 
+	describe("guide", function()
+		it("logs a hint when the /trains command isn't defined", function()
+			local Guide = require("./guide")
+			local command = Guide.COMMAND
+			Guide.COMMAND = "train_signals:none"
+			local ok, err = pcall(Guide.start)
+			Guide.COMMAND = command
+			Guide.start()
+			expect(if ok then "ok" else err).toBe("ok")
+		end)
+	end)
+
 	-- @self, not ./: inside an init.luau, ./ resolves next to the tests folder
 	require("@self/geometry")(T)
 	require("@self/routing")(T)
@@ -101,6 +114,7 @@ return function(T)
 	require("@self/checker")(T)
 	require("@self/events")(T)
 	require("@self/network")(T)
+	require("@self/trains")(T)
 	require("@self/signals")(T)
 	require("@self/stations")(T)
 	require("@self/api")(T)

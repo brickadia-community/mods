@@ -5,8 +5,9 @@
 -- trainScanSeconds as a task, a slice per tick; a grid's bricks are read again only when
 -- its brick count changed, or every RESCAN_SECONDS for joints that came or went.
 --
--- A train's id is the lowest grid number among its grids, numbered in the order the scan
--- first saw them, so it stays the same while that grid is part of the train.
+-- A new train's id is the lowest grid number among its grids, numbered in the order the scan
+-- first saw them. It keeps the id while any of its followers are left, whichever grids come
+-- and go; when it splits, the part with that grid keeps it, else the part with most of them.
 
 local Helpers = require("@lib_helpers/server/api")
 local Geometry = require("./geometry")
@@ -39,7 +40,8 @@ local followers = setmetatable({}, { __mode = "k" })
 local trains = {}
 local scan = nil
 local scanAt = -math.huge
-local listeners = {}
+-- fn(what, T, other), told of the changes a scan finds
+local listener = nil
 
 -- trains made so far: each new train's phase, the slot of a poll gap it is looked at in,
 -- comes from it
@@ -49,8 +51,10 @@ function Trains.all()
 	return trains
 end
 
+-- Calls fn(what, T, other) for each train that split off, merged, or is gone (see regroup),
+-- in place of the function set before: a reload of server.luau sets it again.
 function Trains.onChanged(fn)
-	table.insert(listeners, fn)
+	listener = fn
 end
 
 -- The grids the Next Car wires of controller c lead to.
@@ -107,6 +111,145 @@ local function readGrid(G, isGrid)
 	G.at = os.clock()
 end
 
+-- Which of trains each group goes on as, as group -> train: the one named after its lowest
+-- grid when some of its followers are here, else the one with the most followers here that no
+-- other group goes on as. riders counts them: group -> train -> how many of its followers.
+local function matchTrains(trains, groups, riders)
+	local matched, taken = {}, {}
+	local rest = {}
+	for i, grp in groups do
+		local named = trains[grp.seq]
+		if named and riders[grp][named] then
+			matched[grp] = named
+			taken[named] = true
+		else
+			for T, count in riders[grp] do
+				table.insert(rest, { at = i, grp = grp, T = T, count = count })
+			end
+		end
+	end
+	table.sort(rest, function(a, b)
+		if a.count ~= b.count then
+			return a.count > b.count
+		elseif a.T.id ~= b.T.id then
+			return a.T.id < b.T.id
+		end
+		return a.at < b.at
+	end)
+	for _, e in rest do
+		if not matched[e.grp] and not taken[e.T] then
+			matched[e.grp] = e.T
+			taken[e.T] = true
+		end
+	end
+	return matched
+end
+
+-- Brings trains (id -> train) up to groups, the joined grids a scan found: { seq, the lowest
+-- grid number; grids; followers } each. Groups with no followers are no trains. newId() gives
+-- an id no train or grid has. notify(what, T, other) is told of each change: "split" (T split
+-- off other), "merged" (T was coupled into other), and "gone".
+function Trains.regroup(trains, groups, newId, notify)
+	local before = {}
+	for _, T in trains do
+		for _, F in T.followers or {} do
+			before[F] = T
+		end
+	end
+	local withFollowers, riders, riding = {}, {}, {}
+	for _, grp in groups do
+		if #grp.followers > 0 then
+			local counts = {}
+			for _, F in grp.followers do
+				local T = before[F]
+				if T then
+					counts[T] = (counts[T] or 0) + 1
+					riding[T] = true
+				end
+			end
+			riders[grp] = counts
+			table.insert(withFollowers, grp)
+		end
+	end
+	local matched = matchTrains(trains, withFollowers, riders)
+	local here = {}
+	local born = {}
+	for _, grp in withFollowers do
+		local T = matched[grp]
+		if not T then
+			local id = grp.seq
+			local named = trains[id]
+			if named and not riding[named] then
+				-- every follower of the train on this grid was replaced
+				T = named
+			else
+				if named then
+					id = newId()
+				end
+				made += 1
+				-- the golden ratio spreads trains made one after another over the gap
+				local phase = (made * 0.6180339887) % 1
+				T = { id = id, phase = phase, held = {}, walks = {}, version = 0, passages = {} }
+				trains[id] = T
+				table.insert(born, T)
+			end
+		end
+		here[T] = true
+		local same = T.followers and #T.followers == #grp.followers
+		if same then
+			for _, F in grp.followers do
+				if before[F] ~= T then
+					same = false
+					break
+				end
+			end
+		end
+		T.grids = grp.grids
+		if not same then
+			T.followers = grp.followers
+			T.version += 1
+			T.claimed = false
+		end
+	end
+	-- a new train whose followers rode in a train that is still there split off it
+	for _, T in born do
+		local from = before[T.followers[1]]
+		if from and here[from] then
+			notify("split", T, from)
+		end
+	end
+	-- a train whose followers now ride in another was coupled into it
+	local trainOf = {}
+	for T in here do
+		for _, F in T.followers do
+			trainOf[F] = T
+		end
+	end
+	local gone = {}
+	for id, T in trains do
+		if not here[T] then
+			trains[id] = nil
+			table.insert(gone, T)
+		end
+	end
+	for _, T in gone do
+		local into = nil
+		for _, F in T.followers or {} do
+			into = into or trainOf[F]
+		end
+		if into then
+			notify("merged", T, into)
+		else
+			notify("gone", T)
+		end
+	end
+end
+
+local function nextSeq(): number
+	gridSeq += 1
+	return gridSeq
+end
+
 local function runScan(pace)
 	local list = Game.Grids()
 	local global = Game.globalGrid
@@ -120,10 +263,9 @@ local function runScan(pace)
 		if g ~= global then
 			local G = grids[g]
 			if not G then
-				gridSeq += 1
 				G = {
 					grid = g,
-					seq = gridSeq,
+					seq = nextSeq(),
 					count = -1,
 					followers = {},
 					joints = {},
@@ -153,95 +295,25 @@ local function runScan(pace)
 		join(G, G.joints)
 		join(G, G.chained)
 	end
-	local groups = {}
+	local groups, byRoot = {}, {}
 	for _, G in live do
 		local r = find(G)
-		local grp = groups[r]
+		local grp = byRoot[r]
 		if not grp then
-			grp = { grids = {}, followers = {} }
-			groups[r] = grp
+			grp = { seq = r.seq, grids = {}, followers = {} }
+			byRoot[r] = grp
+			table.insert(groups, grp)
 		end
 		table.insert(grp.grids, G.grid)
 		for _, F in G.followers do
 			table.insert(grp.followers, F)
 		end
 	end
-	-- the train each follower rode in before this scan, to tell a split
-	local before = {}
-	for _, T in trains do
-		for _, F in T.followers or {} do
-			before[F] = T
+	Trains.regroup(trains, groups, nextSeq, function(what, T, other)
+		if listener then
+			listener(what, T, other)
 		end
-	end
-	local seenIds = {}
-	local born = {}
-	for r, grp in groups do
-		if #grp.followers > 0 then
-			local id = r.seq
-			seenIds[id] = true
-			local T = trains[id]
-			if not T then
-				made += 1
-				-- the golden ratio spreads trains made one after another over the gap
-				local phase = (made * 0.6180339887) % 1
-				T = { id = id, phase = phase, held = {}, walks = {}, version = 0, passages = {} }
-				trains[id] = T
-				table.insert(born, T)
-			end
-			local same = T.followers and #T.followers == #grp.followers
-			if same then
-				local had = {}
-				for _, F in T.followers do
-					had[F] = true
-				end
-				for _, F in grp.followers do
-					if not had[F] then
-						same = false
-					end
-				end
-			end
-			T.grids = grp.grids
-			if not same then
-				T.followers = grp.followers
-				T.version += 1
-				T.claimed = false
-			end
-		end
-	end
-	-- a new train whose followers rode in a train that is still there split off it
-	for _, T in born do
-		local from = T.followers and T.followers[1] and before[T.followers[1]]
-		if from and from ~= T and seenIds[from.id] then
-			for _, fn in listeners do
-				fn("split", T, from)
-			end
-		end
-	end
-	-- a train whose followers now ride in another was coupled into it
-	local trainOf = {}
-	for _, T in trains do
-		if seenIds[T.id] then
-			for _, F in T.followers do
-				trainOf[F] = T
-			end
-		end
-	end
-	for id, T in trains do
-		if not seenIds[id] then
-			trains[id] = nil
-			local into = nil
-			for _, F in T.followers or {} do
-				into = into or trainOf[F]
-			end
-			for _, fn in listeners do
-				if into then
-					fn("merged", T, into)
-				else
-					fn("gone", T)
-				end
-			end
-		end
-	end
+	end)
 end
 
 -- Runs the train scan until deadline; returns true when there was work to do.

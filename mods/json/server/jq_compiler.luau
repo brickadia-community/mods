@@ -519,23 +519,40 @@ function M.make(P)
 			end)
 			return paths
 		end
+		-- The value at p in state, for an expression that may keep it. owned holds the tables
+		-- this update made, which setpath changes in place; every table above an owned one is
+		-- owned too. So a value that isn't owned holds none, unless a slice made it. Otherwise
+		-- owned is emptied, so that the tables in the value are copied before they change.
+		local function read(state, p, owned)
+			local v = getpath(state, p)
+			if type(v) == "table" and v ~= null and next(owned) ~= nil then
+				local shared = owned[v] == true
+				for _, k in p do
+					shared = shared or type(k) == "table"
+				end
+				if shared then
+					table.clear(owned)
+				end
+			end
+			return v
+		end
 		if op == "|=" then
 			return function(input, env, emit)
 				tick()
 				local paths = pathsOf(input, env)
-				local state = input
+				local state, owned = input, {}
 				local dels = {}
 				for _, p in paths do
 					tick()
 					local first = nil
-					rhs(getpath(state, p), env, function(v)
+					rhs(read(state, p, owned), env, function(v)
 						first = v
 						return true
 					end)
 					if first == nil then
 						dels[#dels + 1] = p
 					else
-						state = setpath(state, p, first)
+						state = setpath(state, p, first, 1, owned)
 					end
 				end
 				if #dels > 0 then
@@ -549,19 +566,19 @@ function M.make(P)
 			tick()
 			return rhs(input, env, function(v)
 				local paths = pathsOf(input, env)
-				local state = input
+				local state, owned = input, {}
 				for _, p in paths do
 					tick()
 					local new
 					if arith == nil then
 						new = v
 					elseif arith == "//" then
-						local cur = getpath(state, p)
+						local cur = read(state, p, owned)
 						new = if truthy(cur) then cur else v
 					else
-						new = ARITH[arith](getpath(state, p), v)
+						new = ARITH[arith](read(state, p, owned), v)
 					end
-					state = setpath(state, p, new)
+					state = setpath(state, p, new, 1, owned)
 				end
 				return emit(state)
 			end)

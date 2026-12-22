@@ -182,6 +182,18 @@ function M.make(P)
 
 	local Regex = nil
 
+	-- What compiling a pattern charges: this many steps, and as many again for each byte
+	local PATTERN_STEPS, PATTERN_BYTE_STEPS = 100, 4
+
+	-- Runs fn() with every search in it sharing one budget of steps regex steps.
+	local function withRegexBudget(steps: number, fn)
+		if Regex then
+			Regex.budget({ steps = steps }, fn)
+		else
+			fn()
+		end
+	end
+
 	local function setRegex(api)
 		Regex = api
 	end
@@ -310,6 +322,7 @@ function M.make(P)
 				end
 			end
 		end
+		spend(PATTERN_STEPS + PATTERN_BYTE_STEPS * #pattern)
 		local src = if extended then stripExtended(pattern) else pattern
 		local ok, re = pcall(Regex.new, src, js)
 		if not ok then
@@ -599,6 +612,7 @@ function M.make(P)
 	return {
 		regexCache = regexCache,
 		setRegex = setRegex,
+		withRegexBudget = withRegexBudget,
 	}
 end
 

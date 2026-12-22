@@ -85,8 +85,15 @@ local changedParts = {}
 -- the sweep: an index into net.mountList, and when the current pass started
 local sweepAt, sweepStarted = 1, -math.huge
 
--- callbacks for a network that replaced another (trains re-place their followers)
-local listeners = {}
+-- called with a network that replaced another (trains re-place their followers)
+local listener = nil
+
+-- A build that failed is tried again after this long, so an error that keeps coming back
+-- doesn't run every tick.
+local RETRY_SECONDS = 1
+local retryAt = -math.huge
+-- the last failure logged since a build worked, to log each one once
+local failure = nil
 
 local function empty()
 	return {
@@ -405,7 +412,8 @@ local function runBuild(b, signals, pace)
 	while head <= #queue do
 		local M = queue[head]
 		head += 1
-		M.wires = linkWires(M.c)
+		-- a mount removed since it was queued has no rails; the sweep finds that it changed
+		M.wires = if M.c.alive then linkWires(M.c) else {}
 		for _, w in M.wires do
 			local t = w[2]
 			if t.alive then
@@ -740,8 +748,10 @@ function Network.withNetwork(n, fn)
 	end
 end
 
+-- Calls fn(network) when a new network is in use, in place of the function set before: a
+-- reload of server.luau sets it again.
 function Network.onReplaced(fn)
-	table.insert(listeners, fn)
+	listener = fn
 end
 
 -- the mounts whose colors still need writing, after a build
@@ -751,7 +761,7 @@ local paintQueue, paintAt = {}, 1
 -- placed); returns true when there was work to do.
 function Network.step(deadline: number, signals): boolean
 	if not build then
-		if not wanted then
+		if not wanted or os.clock() < retryAt then
 			return false
 		end
 		wanted = false
@@ -779,12 +789,20 @@ function Network.step(deadline: number, signals): boolean
 	end
 	b.slices = (b.slices or 0) + 1
 	if not ok then
+		-- the changes it was for are still to be built, so trains there keep waiting
 		build = nil
-		report("the rail network build failed: " .. tostring(err))
+		wanted = true
+		retryAt = os.clock() + RETRY_SECONDS
+		local text = tostring(err)
+		if text ~= failure then
+			failure = text
+			report("the rail network build failed, and will be tried again: " .. text)
+		end
 		return true
 	end
 	if b.done then
 		build = nil
+		failure = nil
 		if wanted then
 			-- something changed while it ran: build again
 			return true
@@ -799,8 +817,8 @@ function Network.step(deadline: number, signals): boolean
 		changedParts = {}
 		sweepAt, sweepStarted = 1, os.clock()
 		paintQueue, paintAt = net.mountList, 1
-		for _, fn in listeners do
-			fn(net)
+		if listener then
+			listener(net)
 		end
 	end
 	return true

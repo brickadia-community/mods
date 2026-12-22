@@ -321,6 +321,11 @@ as `[range(1e9)]`, `def f: [., .] | f; 0 | f` or sorting 3,000 large arrays all 
 there). Ordinary filters use far fewer: `.[] | select(.score > 50) | .name` over 260
 objects (27 KB) takes about 2,500 steps.
 
+Searches with `test`, `match`, and the other regex functions have a budget of their own,
+shared by the whole query: two regex steps for each query step it may take, so 100,000 in a
+gate. Past it, the query fails with `Pattern too complex for this input`. Each different
+pattern also counts 100 query steps, plus 4 per byte.
+
 ### Time per tick
 
 All JSON gates share 4 ms of time per tick. Once it is spent, gates that need to run wait

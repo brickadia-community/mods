@@ -444,6 +444,29 @@ return function(check: (string, any, any?) -> any)
 		check("a long path that can't be made changes nothing", same == "{}", tostring(same))
 	end
 
+	-- a date function reads long text in time linear in its length -----------------------------
+	if DT then
+		local dates = Database.memory()
+		local function first(sql: string, params: any?)
+			local r = rows(dates, sql, params)
+			return if r then r[1][1] else nil
+		end
+		local long = string.rep("1", 32000) .. "x"
+		for _, sql in
+			{
+				"SELECT date(?)",
+				"SELECT date('2024-01-01', 'weekday ' || ?)",
+				"SELECT date('2024-01-01', '+' || ? || ' days')",
+			}
+		do
+			local t0 = os.clock()
+			local got = first(sql, { long })
+			local ms = (os.clock() - t0) * 1000
+			check(sql .. " is fast on long digits", got == NULL and ms < 40, `{ms} ms`)
+		end
+		check("a number of days is a date", first("SELECT date(' 2460311.5 ')") == "2024-01-02")
+	end
+
 	-- without the optional mods -------------------------------------------------------------
 	local db = Database.memory()
 	local okRun, eRun = pcall(function()

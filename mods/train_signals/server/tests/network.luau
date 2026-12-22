@@ -127,6 +127,60 @@ return function(T)
 		end)
 	end)
 
+	describe("network steps", function()
+		it("tries a failed build again later", function()
+			while Network.stats().building do
+				Network.step(os.clock() + 1, {})
+			end
+			local bad = setmetatable({}, {
+				__index = function()
+					error("a signal the build can't read")
+				end,
+			})
+			Network.invalidate({})
+			local before = Network.current()
+			expect(Network.step(os.clock() + 1, { bad })).toBe(true)
+			expect(Network.stats().building).toBe(false)
+			expect(Network.pending()).toBe(true)
+			-- not at once
+			expect(Network.step(os.clock() + 1, { bad })).toBe(false)
+			expect(Network.current() == before).toBe(true)
+		end)
+		it("builds past a mount removed while it runs", function()
+			local ms = line(4)
+			local reads = 0
+			local removed = ms[3]
+			ms[3] = nil
+			local wires = removed.outputWires
+			removed.outputWires = nil
+			setmetatable(removed, {
+				__index = function(_, k)
+					if k == "outputWires" then
+						reads += 1
+						return wires
+					end
+					return nil
+				end,
+			})
+			-- removed once the build has queued it
+			local brick = removed.brick
+			removed.brick = nil
+			local mt = getmetatable(removed)
+			local index = mt.__index
+			mt.__index = function(t, k)
+				if k == "brick" then
+					t.alive = false
+					return brick
+				end
+				return index(t, k)
+			end
+			local n = Network.buildNow({ signal(ms[1]) })
+			expect(reads).toBe(0)
+			expect(#n.mounts[removed].wires).toBe(0)
+			expect(#n.mountList).toBe(3)
+		end)
+	end)
+
 	describe("branch clamping", function()
 		local M = { sides = { { 1, 2, 3 }, {} } }
 		it("keeps a whole index within the junction's branches", function()

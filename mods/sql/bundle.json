@@ -3,8 +3,8 @@
 	"id": "94a9fc76-252b-4515-95f9-c6bbfa31a4f4",
 	"modId": "sql",
 	"name": "SQL Database",
-	"version": "0.3.0",
-	"galleryVersion": 2,
+	"version": "0.3.1",
+	"galleryVersion": 3,
 	"tags": [
 		"b6b431c0-96b4-5c2a-9c25-77a063869d0f",
 		"65abde7d-2684-59cd-881d-193b76be2aa0",

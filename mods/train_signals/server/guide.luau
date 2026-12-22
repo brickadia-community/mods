@@ -3,6 +3,10 @@
 -- /trains alone shows the overview and sends the docs link to chat; /trains <topic> shows
 -- that topic's page. The pages follow docs/README.md.
 
+local Helpers = require("@lib_helpers/server/api")
+
+local report = Helpers.logger()
+
 local Guide = {}
 
 Guide.COMMAND = "train_signals:trains"
@@ -252,7 +256,7 @@ function Guide.start()
 	subs = {}
 	local command = Content.ChatCommand.Get(Guide.COMMAND)
 	if not command then
-		Helpers.logger()("the /trains command isn't defined; load a world again")
+		report("the /trains command isn't defined; load a world again")
 		return
 	end
 	table.insert(
