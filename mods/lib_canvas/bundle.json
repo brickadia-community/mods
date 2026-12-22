@@ -1,0 +1,19 @@
+{
+	"type": "Mod",
+	"modId": "lib_canvas",
+	"name": "Pixel Canvas Library",
+	"version": "1.3.0",
+	"description": "A resizable display brick with a Canvas-style drawing API for gates and Lua.\n\nDocs, credits, and source: https://mods.brickadia.dev",
+	"dependencies": [
+		{
+			"modId": "base",
+			"version": ">=0.4.0"
+		},
+		{
+			"modId": "lib_helpers",
+			"version": ">=0.4.0",
+			"type": "Required",
+			"order": "After"
+		}
+	]
+}
