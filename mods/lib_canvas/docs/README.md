@@ -1,7 +1,10 @@
 # Pixel Canvas Library
 
-A resizable display brick, the **Canvas Display**, that shows a picture drawn by gates or by
-Lua. Drawing works like a web page's Canvas 2D context: set a fill color, fill rectangles,
+Share code: `k91-f19-71r`.
+View [In-Game](steam://run/2199420//?galleryMod=k91-f19-71r) or in the [Gallery](https://brickadia.com/gallery/k91-f19-71r).
+
+A resizable display component, the **Canvas Display**, that shows a picture drawn by logic gates
+or by Lua. Drawing works like a web page's Canvas 2D context: set a fill color, fill rectangles,
 circles, paths and text, move and rotate the origin, clip. The display shows the picture
 either as text (a few Text Display tiles of colored blocks, which can be shown to one player
 or team) or as bricks. Other mods draw on it through the Lua API lib_canvas hands to the
@@ -9,7 +12,7 @@ mods that depend on it.
 
 ## Quick start
 
-With gates:
+With logic gates:
 
 1. Place a **Canvas Display** brick (in the Canvas category) and resize it. The picture
    fills one of its two largest faces.
