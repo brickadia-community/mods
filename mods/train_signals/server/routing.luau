@@ -205,6 +205,7 @@ function Routing.new(network, options)
 		graph = nil,
 		stopList = {},
 		stopIndex = nil,
+		stopSides = nil,
 		routes = {},
 		searches = {},
 		queue = {},
@@ -367,7 +368,7 @@ function Routing:setStops(list)
 		byId[s.id] = s
 	end
 	self.stopList = list
-	self.stopIndex = nil
+	self.stopIndex, self.stopSides = nil, nil
 	table.clear(self.routes)
 	table.clear(self.searches)
 	table.clear(self.queue)
@@ -438,6 +439,27 @@ local function stopIndex(self)
 	end
 	self.stopIndex = idx
 	return idx
+end
+
+-- Whether a train at mount M leaving through side stands at any Station. By the mounts'
+-- components, so on any network, as one newer than the router's.
+function Routing:stopAt(M, side: number): boolean
+	local sides = self.stopSides
+	if not sides then
+		sides = {}
+		for _, s in self.stopList do
+			if s.mount ~= nil then
+				local at = sides[s.mount] or {}
+				sides[s.mount] = at
+				for i = FRONT, BACK do
+					at[i] = at[i] or s.side == nil or s.side == i
+				end
+			end
+		end
+		self.stopSides = sides
+	end
+	local at = sides[M.c]
+	return at ~= nil and at[side]
 end
 
 -- The graph ------------------------------------------------------------------------------
@@ -675,7 +697,7 @@ local function chainStep(self, chain, p: number, u: number, M, side: number, e, 
 	end
 	if p == 2 and B ~= B0 then
 		local sig = M.sig and M.sig[side]
-		if (B ~= nil and not chain.free(B)) or (sig and self.forceRed(sig)) then
+		if (B ~= nil and not chain.free(B)) or (sig and (self.forceRed(sig) or sig.hold)) then
 			return nil
 		end
 		return if sig and sig.chain then 2 else 3

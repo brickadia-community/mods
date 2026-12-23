@@ -57,6 +57,8 @@ return {
 		{ "SELECT -9223372036854775807 - 1, 9223372036854775807, -9007199254740993", nil },
 		{ "SELECT * FROM nope", nil },
 		{ "SELEC 1", nil },
+		{ "SELECT 'é日😀', nope FROM wide", nil },
+		{ "SELECT 'é日😀' FROM wide WHERE", nil },
 		{ "", nil },
 		{ "SELECT 1; SELECT 2", nil },
 		{ "INSERT INTO small (name, n) VALUES (?, ?)", { "ExamplePlayer", "10" } },

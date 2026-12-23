@@ -191,7 +191,7 @@ return function(check: (string, any, any?) -> any, spawn: ((() -> ()) -> ())?)
 	)
 	check(
 		"with outputs that say so",
-		has(extra.Error, "too many SQL Table gates: the outputs of at most 256")
+		has(extra.Error, "too many SQL Table gates:\nthe outputs of at most 256")
 			and extra.Ready == false
 			and extra.RowCount == 0
 			and extra.Table == extra,
@@ -220,7 +220,7 @@ return function(check: (string, any, any?) -> any, spawn: ((() -> ()) -> ())?)
 		"the 65th SQL Database gate is held back",
 		#hubsPlaced == 64
 			and not got
-			and has(extraHub.Error, "too many SQL Database gates: the outputs of at most 64")
+			and has(extraHub.Error, "too many SQL Database gates:\nthe outputs of at most 64")
 			and extraHub.TableCount == 0
 			and extraHub.Database == extraHub,
 		extraHub.Error
@@ -281,7 +281,7 @@ return function(check: (string, any, any?) -> any, spawn: ((() -> ()) -> ())?)
 			"a gate given to PUBLIC when it is full is held back",
 			not Gates.recount("table", mine, rec)
 				and rec.owner == 0
-				and has(mine.Error, "too many SQL Table gates: the outputs of at most 64"),
+				and has(mine.Error, "too many SQL Table gates:\nthe outputs of at most 64"),
 			mine.Error
 		)
 		Gates.release("table", public[1])
@@ -367,8 +367,8 @@ return function(check: (string, any, any?) -> any, spawn: ((() -> ()) -> ())?)
 	local function countRows(where)
 		local job = { tbl = countTable, where = where }
 		local opts = { maxTime = 50, started = os.clock(), oneStatement = true }
-		local ok, values, err = pcall(Gates.GATES.count_rows.run, job, opts)
-		return ok, values, err
+		local ok, values, err, _, position = pcall(Gates.GATES.count_rows.run, job, opts)
+		return ok, values, err, position
 	end
 	local ok, values, err = countRows("id > 1")
 	check(
@@ -403,6 +403,33 @@ return function(check: (string, any, any?) -> any, spawn: ((() -> ()) -> ())?)
 		values,
 		err,
 	})
+
+	-- Error Position there is the place in Where, not in the statement the gate makes
+	local position
+	for _, case in
+		{
+			{ "nope = 1", "no such column: nope", 0 },
+			{ "v = 'é日😀' AND nope = 1", "no such column: nope", 14 },
+			{ "id > 1 AND", "incomplete input", 10 },
+			{ "id > 1; SELECT 1", "one statement at a time", nil },
+		}
+	do
+		ok, values, err, position = countRows(case[1])
+		check(
+			"where the error is in Where: " .. case[1],
+			ok and values == false and has(err, case[2]) and position == case[3],
+			{ ok, values, err, position }
+		)
+	end
+	cdb:try("DROP TABLE p")
+	ok, values, err, position = countRows("id > 1")
+	check("and none for a missing table", ok and values == false and position == nil, {
+		ok,
+		values,
+		err,
+		position,
+	})
+	assert(cdb:try("CREATE TABLE p (id INTEGER PRIMARY KEY, v TEXT)"))
 
 	-- results checked before the changes are kept ---------------------------------------------
 	local mem = Database.memory()
@@ -485,6 +512,7 @@ return function(check: (string, any, any?) -> any, spawn: ((() -> ()) -> ())?)
 	}, { __index = realHelpers }))
 	local finished, failedWith = nil, nil
 	local onceJob = {
+		c = (Test.stand({})),
 		hub = hub,
 		sql = "INSERT INTO p (v) VALUES ('checked once') RETURNING v",
 		params = {},
@@ -816,6 +844,7 @@ return function(check: (string, any, any?) -> any, spawn: ((() -> ()) -> ())?)
 				ExecOut = false,
 				Changes = -1,
 				LastInsertId = -1,
+				ErrorPosition = 99,
 			}
 			for i, v in { ... } do
 				fields["Param" .. i] = v
@@ -832,7 +861,7 @@ return function(check: (string, any, any?) -> any, spawn: ((() -> ()) -> ())?)
 			return g, n.exec, fields
 		end
 		local function worked(g, execs: number): boolean
-			return execs == 1 and g.Failed == false and g.Error == ""
+			return execs == 1 and g.Failed == false and g.Error == "" and g.ErrorPosition == -1
 		end
 		local function rows(): number?
 			local r = result(Database.attach(exHub), "SELECT count(*) FROM ex")
@@ -889,9 +918,22 @@ return function(check: (string, any, any?) -> any, spawn: ((() -> ()) -> ())?)
 			execs == 1
 				and g.Failed == true
 				and has(g.Error, "no such table")
+				and g.ErrorPosition == 12
 				and g.Changes == -1
 				and g.LastInsertId == -1,
-			{ g.Error, execs, g.Failed, g.Changes }
+			{ g.Error, execs, g.Failed, g.Changes, g.ErrorPosition }
+		)
+		g, execs = execute("UPDATE ex SET name = 'é日😀', nope = 1")
+		check(
+			"Error Position counts characters, not bytes",
+			execs == 1 and has(g.Error, "no such column: nope") and g.ErrorPosition == 28,
+			{ g.Error, execs, g.ErrorPosition }
+		)
+		g, execs = execute("INSERT INTO ex (id, name) VALUES (1, 'a')")
+		check(
+			"and is -1 for an error with no place",
+			execs == 1 and has(g.Error, "UNIQUE constraint failed") and g.ErrorPosition == -1,
+			{ g.Error, execs, g.ErrorPosition }
 		)
 		g, execs = execute("INSERT INTO ex (name) VALUES ('a'); INSERT INTO ex (name) VALUES ('b')")
 		check(
@@ -899,6 +941,7 @@ return function(check: (string, any, any?) -> any, spawn: ((() -> ()) -> ())?)
 			execs == 1
 				and g.Failed == true
 				and has(g.Error, "one statement at a time")
+				and g.ErrorPosition == -1
 				and rows() == 3,
 			{ g.Error, execs, rows() }
 		)

@@ -68,6 +68,19 @@ local function withParams(before: { Port }, after: { Port }): { Port }
 	return ports
 end
 
+-- where in an input's text the last run's error is; text is how the tooltip names the input.
+-- Its default is the field's, not one a failed run writes: gates.luau writes the port itself.
+local function errorPosition(text: string): Port
+	return Out.int(
+		"ErrorPosition",
+		nil,
+		`Where in {text} the last error is, as the number of characters before it. Wire it into `
+			.. "Get Substring's Start to see the place. -1 when the last run worked, or when the "
+			.. "error has no one place.",
+		{ optional = true, default = -1 }
+	)
+end
+
 local gates: { Gate } = {
 	{
 		id = "database",
@@ -181,6 +194,7 @@ local gates: { Gate } = {
 			In.str("SQL", "", "One statement, such as SELECT name FROM scores WHERE points > ?."),
 		}, {
 			Out.str("Error", nil, "Why the last run failed. Empty after a run that worked."),
+			errorPosition("SQL"),
 			Out.int("RowCount", nil, "Rows the statement returned.", OPTIONAL),
 			Out.int("Changes", nil, "Rows the statement added, changed, or removed.", OPTIONAL),
 			Out.int(
@@ -235,6 +249,7 @@ local gates: { Gate } = {
 				OPTIONAL
 			),
 			Out.str("Error", nil, "Why the last run failed. Empty after a run that worked."),
+			errorPosition("SQL"),
 			Out.int("RowCount", nil, "Rows the statement returned."),
 			Out.int("Changes", nil, "Rows the statement added, changed, or removed.", OPTIONAL),
 			Out.int(
@@ -270,6 +285,7 @@ local gates: { Gate } = {
 			),
 		}, {
 			Out.str("Error", nil, "Why the last run failed. Empty after a run that worked."),
+			errorPosition("SQL"),
 			Out.int("Changes", nil, "Rows the statement added, changed, or removed."),
 			Out.int(
 				"LastInsertId",
@@ -297,6 +313,7 @@ local gates: { Gate } = {
 			),
 		}, {
 			Out.str("Error", nil, "Why the last run failed. Empty after a run that worked."),
+			errorPosition("SQL"),
 			Out.bool("Found", nil, "Whether the statement returned a row."),
 			Out.str(
 				"Value1",
@@ -347,6 +364,7 @@ local gates: { Gate } = {
 					.. "columns are left out; mixed types become text. Emptied when no rows return."
 			),
 			Out.str("Error", nil, "Why the last run failed. Empty after a run that worked."),
+			errorPosition("SQL"),
 			Out.bool("Found", nil, "Whether the statement returned a row."),
 			Out.str(
 				"Value",
@@ -430,6 +448,7 @@ local gates: { Gate } = {
 			),
 			Out.int("Count", nil, "Rows counted."),
 			Out.str("Error", nil, "Why the last run failed. Empty after a run that worked."),
+			errorPosition("the Where text"),
 		},
 	},
 	{

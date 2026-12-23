@@ -8,7 +8,8 @@ require("./db_stamp").loaded = os.clock()
 local M = {}
 
 function M.make(P)
-	local NULL, fail, run, PAGE_LIMIT, LIMITS = P.NULL, P.fail, P.run, P.PAGE_LIMIT, P.LIMITS
+	local NULL, fail, failAt, run, PAGE_LIMIT, LIMITS =
+		P.NULL, P.fail, P.failAt, P.run, P.PAGE_LIMIT, P.LIMITS
 	local MAX_ROWID, MAX_TABLE_BYTES, MAX_TABLE_ROWS =
 		P.MAX_ROWID, P.MAX_TABLE_BYTES, P.MAX_TABLE_ROWS
 	local V = P.values
@@ -25,7 +26,7 @@ function M.make(P)
 	local affinityOf, AGGS, colAffinity, compile = C.affinityOf, C.AGGS, C.colAffinity, C.compile
 	local conjuncts, findColumn, hashKey, hasAgg = C.conjuncts, C.findColumn, C.hashKey, C.hasAgg
 	local independent, numAff, SUBS, textAff = C.independent, C.numAff, C.SUBS, C.textAff
-	local misuseName, withAliases = C.misuseName, C.withAliases
+	local misusedCall, withAliases = C.misusedCall, C.withAliases
 	local aliasAgg, FRESH = C.aliasAgg, C.FRESH
 
 	------------------------------------------------------------------------------
@@ -464,7 +465,7 @@ function M.make(P)
 			end
 			if raw > MAX_TABLE_BYTES then
 				fail(
-					"table too large: table %s would take at least %d bytes, the most is %d",
+					"table too large:\ntable %s would take at least %d bytes, the most is %d",
 					tbl.name,
 					raw,
 					MAX_TABLE_BYTES
@@ -618,7 +619,7 @@ function M.make(P)
 			end
 			if raw > MAX_TABLE_BYTES then
 				fail(
-					"table too large: table %s would take at least %d bytes, the most is %d",
+					"table too large:\ntable %s would take at least %d bytes, the most is %d",
 					tbl.name,
 					raw,
 					MAX_TABLE_BYTES
@@ -798,12 +799,21 @@ function M.make(P)
 			local made = sctx and sctx.defaults
 			local f = made and made[col]
 			if not f then
-				local st = P.parser.parse("SELECT " .. sql, run.clock)
-				local e = st.k == "select" and st.cols and st.cols[1] and st.cols[1].e
-				if not e or P.parser.notConstant(e) then
-					fail("bad default of column %s", col.name)
+				local ok, err = pcall(function()
+					local st = P.parser.parse("SELECT " .. sql, run.clock)
+					local e = st.k == "select" and st.cols and st.cols[1] and st.cols[1].e
+					if not e or P.parser.notConstant(e) then
+						fail("bad default of column %s", col.name)
+					end
+					f = compile(e, { scope = { sources = {} }, clock = newClock() })
+				end)
+				if not ok then
+					-- a position in the default's text is none in the statement's
+					if type(err) == "table" then
+						err.position = nil
+					end
+					error(err, 0)
 				end
-				f = compile(e, { scope = { sources = {} }, clock = newClock() })
 				if sctx then
 					made = made or {}
 					sctx.defaults = made
@@ -958,10 +968,10 @@ function M.make(P)
 				ci = 0
 			end
 			if ci == nil then
-				fail("no such column: %s", s.col)
+				failAt(s.at, "no such column: %s", s.col)
 			end
 			if seen[ci] then
-				fail("column %s is set twice", s.col)
+				failAt(s.at, "column %s is set twice", s.col)
 			end
 			seen[ci] = true
 			sets[i] = { ci = ci, fn = ctx and compile(s.e, ctx) }
@@ -1025,7 +1035,7 @@ function M.make(P)
 				local name = c.alias
 				local e = c.e
 				if not name and e.k == "col" then
-					local _, ci, src = findColumn(scope, e.tbl, e.name)
+					local _, ci, src = findColumn(scope, e.tbl, e.name, false, e.s)
 					if ci ~= 0 then
 						name = src.tbl.cols[ci].name
 					elseif tbl.pkCol then
@@ -1069,7 +1079,7 @@ function M.make(P)
 		if st.with then
 			ctx.ctes = withFrame(st.with, nil, nil, nil)
 		end
-		local tbl = db:findTable(st.table) or fail("no such table: %s", st.table)
+		local tbl = db:findTable(st.table) or failAt(st.tableAt, "no such table: %s", st.table)
 		local cols = tbl.cols
 		local targets = {}
 		if st.cols then
@@ -1081,10 +1091,10 @@ function M.make(P)
 					ci = 0
 				end
 				if ci == nil then
-					fail("table %s has no column named %s", tbl.name, name)
+					failAt(st.colsAt[i], "table %s has no column named %s", tbl.name, name)
 				end
 				if seen[ci] then
-					fail("column %s is given twice", name)
+					failAt(st.colsAt[i], "column %s is given twice", name)
 				end
 				seen[ci] = true
 				targets[i] = ci
@@ -1100,11 +1110,11 @@ function M.make(P)
 			if up.target then
 				local want = {}
 				local n = 0
-				for _, name in up.target do
+				for i, name in up.target do
 					local lname = string.lower(name)
 					local ci = tbl.colIdx[lname] or (ROWID_NAMES[lname] and 0)
 					if ci == nil then
-						fail("no such column: %s", name)
+						failAt(up.targetAt[i], "no such column: %s", name)
 					end
 					want[ci] = true
 					n += 1
@@ -1191,9 +1201,15 @@ function M.make(P)
 			local row = if st.select then early[r] else st.rows[r]
 			if not st.select and not st.defaultValues and #row ~= #targets then
 				if st.cols then
-					fail("%d values for %d columns", #row, #targets)
+					failAt(row[1].s, "%d values for %d columns", #row, #targets)
 				end
-				fail("table %s has %d columns but %d values were supplied", tbl.name, #cols, #row)
+				failAt(
+					row[1].s,
+					"table %s has %d columns but %d values were supplied",
+					tbl.name,
+					#cols,
+					#row
+				)
 			end
 			local vals = table.create(#cols)
 			local given = {}
@@ -1374,7 +1390,7 @@ function M.make(P)
 		for _, f in st.from do
 			local name = f.alias or f.table
 			if name and string.lower(name) == lalias then
-				fail("target object/alias may not appear in FROM clause: %s", name)
+				failAt(f.at, "target object/alias may not appear in FROM clause: %s", name)
 			end
 		end
 		-- the row id by a name that no column of the table has
@@ -1424,7 +1440,7 @@ function M.make(P)
 		if st.with then
 			ctx.ctes = withFrame(st.with, nil, nil, nil)
 		end
-		local tbl = db:findTable(st.table) or fail("no such table: %s", st.table)
+		local tbl = db:findTable(st.table) or failAt(st.tableAt, "no such table: %s", st.table)
 		local orAction = st.orAction
 		local sets
 		local returned, finish
@@ -1498,7 +1514,7 @@ function M.make(P)
 		if st.with then
 			ctx.ctes = withFrame(st.with, nil, nil, nil)
 		end
-		local tbl = db:findTable(st.table) or fail("no such table: %s", st.table)
+		local tbl = db:findTable(st.table) or failAt(st.tableAt, "no such table: %s", st.table)
 		ctx.scope = sourceScope(tbl, st.alias)
 		local returned, finish = prepareReturning(tbl, st, ctx, res)
 		local ids = matchingIds(tbl, st.where, ctx)
@@ -2091,7 +2107,8 @@ function M.make(P)
 			local e, col = o.e, termNumber(o.e)
 			if col then
 				if col < 1 or col > #names then
-					fail(
+					failAt(
+						e.s,
 						"%s ORDER BY term out of range - should be between 1 and %d",
 						ordinal(i),
 						#names
@@ -2105,7 +2122,11 @@ function M.make(P)
 					end
 				end
 				if not col then
-					fail("%s ORDER BY term does not match any column in the result set", ordinal(i))
+					failAt(
+						e.s,
+						"%s ORDER BY term does not match any column in the result set",
+						ordinal(i)
+					)
 				end
 			end
 			terms[i] = { col = col, desc = o.desc, nulls = o.nulls }
@@ -2360,13 +2381,13 @@ function M.make(P)
 						table.insert(derivedList, { with = state })
 					end
 				else
-					tbl = db:findTable(f.table) or fail("no such table: %s", f.table)
+					tbl = db:findTable(f.table) or failAt(f.at, "no such table: %s", f.table)
 				end
 				alias = string.lower(f.alias or f.table)
 			end
 			for _, s in scope.sources do
 				if s.alias == alias then
-					fail("ambiguous table name: %s", alias)
+					failAt(f.at, "ambiguous table name: %s", alias)
 				end
 			end
 			scope.sources[i] = { tbl = tbl, alias = alias, join = f.join, on = f.on }
@@ -2376,7 +2397,7 @@ function M.make(P)
 		sctx.scope = scope
 		local agg = not st.noAgg and isGrouped(st)
 		if st.having and not agg then
-			fail("a GROUP BY clause is required before HAVING")
+			failAt(st.having.s, "a GROUP BY clause is required before HAVING")
 		end
 		local aggs = if agg then {} else NO_IDS
 		local octx = if agg
@@ -2389,7 +2410,7 @@ function M.make(P)
 		for _, c in st.cols do
 			if c.star then
 				if #sources == 0 then
-					fail("no tables specified")
+					failAt(c.at, "no tables specified")
 				end
 				local any = false
 				for si, src in sources do
@@ -2409,14 +2430,14 @@ function M.make(P)
 					end
 				end
 				if not any then
-					fail("no such table: %s", c.tbl)
+					failAt(c.at, "no such table: %s", c.tbl)
 				end
 			else
 				local name = c.alias
 				if not name then
 					local e = c.e
 					if e.k == "col" then
-						local _, ci, src = findColumn(scope, e.tbl, e.name, true)
+						local _, ci, src = findColumn(scope, e.tbl, e.name, true, e.s)
 						-- an alias of an outer query keeps its name as written
 						name = if not src or ci == 0 then e.name else src.tbl.cols[ci].name
 					else
@@ -2468,7 +2489,7 @@ function M.make(P)
 				for _, f in st.from do
 					conjuncts(f.on, terms)
 				end
-				misuse = misuseName(terms, scope, aliases)
+				misuse = misusedCall(terms, scope, aliases)
 			end
 			if hasAliases then
 				whereAliases = { exprs = aliases, ctx = sctx, grouped = agg, names = aliasNames }
@@ -2518,7 +2539,7 @@ function M.make(P)
 			}
 			local function byGroup(e)
 				if hasAgg(e) then
-					fail("aggregate functions are not allowed in the GROUP BY clause")
+					failAt(e.s, "aggregate functions are not allowed in the GROUP BY clause")
 				end
 				return compile(e, gbase)
 			end
@@ -2543,7 +2564,8 @@ function M.make(P)
 					-- the result column of that number, a table's column for each of a *
 					local oc = outCols[k]
 					if not oc then
-						fail(
+						failAt(
+							g.s,
 							"%s GROUP BY term out of range - should be between 1 and %d",
 							ordinal(i),
 							#outCols
@@ -2552,7 +2574,7 @@ function M.make(P)
 					gfns[i] = if oc.e then byGroup(oc.e) else oc.fn
 				else
 					if hasAgg(g) then
-						fail("aggregate functions are not allowed in the GROUP BY clause")
+						failAt(g.s, "aggregate functions are not allowed in the GROUP BY clause")
 					end
 					gfns[i] = compile(g, gctx)
 				end
@@ -2574,7 +2596,8 @@ function M.make(P)
 			local k = termNumber(e)
 			if k then
 				if k < 1 or k > #outCols then
-					fail(
+					failAt(
+						e.s,
 						"%s ORDER BY term out of range - should be between 1 and %d",
 						ordinal(i),
 						#outCols
@@ -2601,7 +2624,7 @@ function M.make(P)
 		end
 		misuse = misuse or (whereAliases and whereAliases.bad)
 		if misuse then
-			fail("misuse of aggregate: %s()", misuse)
+			failAt(misuse.s, "misuse of aggregate: %s()", misuse.written or misuse.name)
 		end
 		local limit0 = if st.limit then bound(st.limit, "LIMIT", ctx.params) else -1
 		local offset = if st.limit and st.offset
@@ -3202,7 +3225,8 @@ function M.make(P)
 				local e, col = o.e, termNumber(o.e)
 				if col then
 					if col < 1 or col > ncols then
-						fail(
+						failAt(
+							e.s,
 							"%s ORDER BY term out of range - should be between 1 and %d",
 							ordinal(i),
 							ncols
@@ -3216,7 +3240,8 @@ function M.make(P)
 						end
 					end
 					if not col then
-						fail(
+						failAt(
+							e.s,
 							"%s ORDER BY term does not match any column in the result set",
 							ordinal(i)
 						)
@@ -3349,8 +3374,8 @@ function M.make(P)
 				end
 				if heldBytes > maxResultBytes then
 					fail(
-						"query too large: the SELECTs of a compound select hold more than %d bytes "
-							.. "of text",
+						"query too large:\nthe SELECTs of a compound select hold more than %d "
+							.. "bytes of text",
 						maxResultBytes
 					)
 				end
@@ -3595,7 +3620,7 @@ function M.make(P)
 			end
 		end
 		if #sub.names ~= 1 then
-			fail("sub-select returns %d columns - expected 1", #sub.names)
+			failAt(n.s, "sub-select returns %d columns - expected 1", #sub.names)
 		end
 		if k == "subq" then
 			-- the first row's value, or NULL when there is none

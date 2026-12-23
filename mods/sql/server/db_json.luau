@@ -7,7 +7,7 @@ require("./db_stamp").loaded = os.clock()
 local M = {}
 
 function M.make(P)
-	local NULL, fail, run = P.NULL, P.fail, P.run
+	local NULL, fail, failAt, run = P.NULL, P.fail, P.failAt, P.run
 	local V = P.values
 	local charge, I0, I1, intFromText = V.charge, V.I0, V.I1, V.intFromText
 	local kindOf, overTime, realText = V.kindOf, V.overTime, V.realText
@@ -64,9 +64,9 @@ function M.make(P)
 		json_error_position = { 1, 1 },
 	}
 
-	local function needJson(name: string)
+	local function needJson(name: string, at: number?)
 		if not Json then
-			fail("%s needs the json mod", name)
+			failAt(at, "%s needs the json mod", name)
 		end
 	end
 

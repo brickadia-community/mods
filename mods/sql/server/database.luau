@@ -128,6 +128,16 @@ local function fail(msg: string, ...)
 	error({ dbError = string.format(msg, ...) }, 0)
 end
 
+-- As fail, for an error with a place in the SQL text: at is the byte it is at, from 1, in the
+-- statement being parsed or run. DB:run makes it the place in the whole text it was given. A
+-- node or name the engine made itself has none (nil or 0).
+local function failAt(at: number?, msg: string, ...)
+	error({
+		dbError = string.format(msg, ...),
+		position = if at and at > 0 then at else nil,
+	}, 0)
+end
+
 local function errText(e): string
 	if type(e) == "table" and e.dbError then
 		return e.dbError
@@ -135,6 +145,12 @@ local function errText(e): string
 	return tostring(e)
 end
 Database.errorText = errText
+
+-- Where in the SQL text an error raised by db:run is, as a byte index from 1, or nil.
+local function errPosition(e): number?
+	return if type(e) == "table" then e.position else nil
+end
+Database.errorPosition = errPosition
 
 -- regex's, json's, lib_pack's, lib_datetime's, and lib_id's APIs (Database.setRegex,
 -- setJson, setPack, setDatetime, and setId) and the value makers (Database.setValueMakers),
@@ -337,7 +353,7 @@ local function makeDatabases(P)
 			local tx = owner and owner.tx
 			if not (tx and expireIdle(tx.root)) then
 				fail(
-					"database is locked: a transaction that hasn't committed yet has changed "
+					"database is locked:\na transaction that hasn't committed yet has changed "
 						.. "table %s",
 					st.name or "?"
 				)
@@ -540,11 +556,11 @@ local function makeDatabases(P)
 		rollbackTo = true,
 	}
 
-	DB.GATE_TX = "BEGIN, COMMIT, ROLLBACK, SAVEPOINT, and RELEASE don't run in logic gates: "
+	DB.GATE_TX = "BEGIN, COMMIT, ROLLBACK, SAVEPOINT, and RELEASE don't run in logic gates:\n"
 		.. "open a transaction from Lua, with sql's db:exec or db:transaction"
-	DB.GATE_MANY = "a logic gate runs one statement at a time: run several in one call "
+	DB.GATE_MANY = "a logic gate runs one statement at a time:\nrun several in one call "
 		.. "from Lua, with sql's db:exec"
-	DB.GATE_OPEN = "database is locked: a transaction opened with BEGIN or SAVEPOINT on this "
+	DB.GATE_OPEN = "database is locked:\na transaction opened with BEGIN or SAVEPOINT on this "
 		.. "database hasn't ended"
 	DB.IDLE = "the transaction was rolled back: no statement ran in it for %s ms (maxIdleTime)"
 	DB.IN_FUNCTION = "BEGIN, COMMIT, ROLLBACK, SAVEPOINT, and RELEASE can't run inside "
@@ -889,12 +905,26 @@ local function makeDatabases(P)
 		return res
 	end
 
-	-- Runs the statements of sql in order; raises { dbError = message } at the first that
-	-- fails, which undoes only its own changes (what the ones before it did stays done, as in
-	-- SQLite), and the rest don't run. Returns the last statement's result, which with more
-	-- than one statement has results, every statement's result in order. The statements, at
-	-- most LIMITS.statements, share one maxTime, checked before each, and their results one
-	-- maxResult and maxResultBytes; each has the other limits on its own.
+	-- Runs one statement of a call's text, which starts at byte start of it: an error's place in
+	-- the statement becomes its place in the text.
+	local function runPiece(start: number, self, ...)
+		local ok, res = pcall(runOne, self, ...)
+		if not ok then
+			if type(res) == "table" and res.position then
+				res.position += start - 1
+			end
+			error(res, 0)
+		end
+		return res
+	end
+
+	-- Runs the statements of sql in order; raises { dbError = message, position = where in sql
+	-- the error is, if it has a place (see failAt) } at the first that fails, which undoes only
+	-- its own changes (what the ones before it did stays done, as in SQLite), and the rest
+	-- don't run. Returns the last statement's result, which with more than one statement has
+	-- results, every statement's result in order. The statements, at most LIMITS.statements,
+	-- share one maxTime, checked before each, and their results one maxResult and
+	-- maxResultBytes; each has the other limits on its own.
 	function DB:run(sql: string, params, opts)
 		if type(sql) ~= "string" then
 			fail("SQL must be text")
@@ -906,12 +936,12 @@ local function makeDatabases(P)
 		local maxTime = opts.maxTime or self.options.maxTime or Database.defaults.maxTime
 		local deadline = if maxTime == math.huge then nil else os.clock() + maxTime / 1000
 		local ck = if deadline then { deadline = deadline, ms = maxTime } else nil
-		local pieces = split(sql, ck)
+		local pieces, starts = split(sql, ck)
 		local count = #pieces
 		if count == 0 then
 			fail("empty statement")
 		elseif count == 1 then
-			return runOne(self, pieces[1], params, opts)
+			return runPiece(starts[1], self, pieces[1], params, opts)
 		elseif opts.oneStatement then
 			fail("%s", DB.GATE_MANY)
 		elseif count > LIMITS.statements then
@@ -930,7 +960,7 @@ local function makeDatabases(P)
 			if ck and os.clock() > deadline then
 				overTime(ck)
 			end
-			results[i] = runOne(self, piece, params, opts, deadline, calls)
+			results[i] = runPiece(starts[i], self, piece, params, opts, deadline, calls)
 		end
 		local last = results[count]
 		last.results = results
@@ -1079,11 +1109,12 @@ local function makeDatabases(P)
 		return res.rows, res.columns
 	end
 
-	-- Like run, but returns false and the error message instead of raising.
+	-- Like run, but returns false, the error message, and where in sql the error is (a byte
+	-- index from 1, or nil) instead of raising.
 	function DB:try(sql: string, params, opts)
 		local ok, res = pcall(self.run, self, sql, params, opts)
 		if not ok then
-			return false, errText(res)
+			return false, errText(res), errPosition(res)
 		end
 		return true, res
 	end
@@ -1111,21 +1142,34 @@ local function makeDatabases(P)
 		return '"' .. string.gsub(n, '"', '""') .. '"'
 	end
 
-	function Handle:get(id)
-		local rows = self.db:query(
-			"SELECT * FROM " .. quoteName(self.name) .. " WHERE rowid = ?",
-			{ id },
-			self.opts
-		)
-		return rows[1]
+	-- Runs one statement for handle h; an error is raised as DB:run gives it.
+	local function runFor(h, sql: string, params)
+		return execResult(h.db:run(sql, params, h.opts))
 	end
+
+	-- fn as a method that raises its error's message at the line that calls it, not here.
+	local function method(fn)
+		local function done(ok: boolean, ...)
+			if not ok then
+				error(errText((...)), 3)
+			end
+			return ...
+		end
+		return function(self, ...)
+			return done(pcall(fn, self, ...))
+		end
+	end
+
+	Handle.get = method(function(self, id)
+		local sql = "SELECT * FROM " .. quoteName(self.name) .. " WHERE rowid = ?"
+		return runFor(self, sql, { id }).rows[1]
+	end)
 
 	local function isNew(id): boolean
 		return id == nil or id == 0 or id == I0
 	end
 
-	-- Updates the row with this id, or adds it; id nil or 0 adds a new row. Returns the id.
-	function Handle:set(id, values)
+	local function setRow(self, id, values)
 		local cols, vals = {}, {}
 		for k, v in values do
 			table.insert(cols, quoteName(k))
@@ -1133,11 +1177,11 @@ local function makeDatabases(P)
 		end
 		if
 			not isNew(id)
-			and self.db:query(
+			and runFor(
+				self,
 				"SELECT rowid FROM " .. quoteName(self.name) .. " WHERE rowid = ?",
-				{ id },
-				self.opts
-			)[1]
+				{ id }
+			).rows[1]
 		then
 			if #cols == 0 then
 				return id
@@ -1147,14 +1191,14 @@ local function makeDatabases(P)
 				sets[i] = c .. " = ?"
 			end
 			table.insert(vals, id)
-			self.db:exec(
+			runFor(
+				self,
 				"UPDATE "
 					.. quoteName(self.name)
 					.. " SET "
 					.. table.concat(sets, ", ")
 					.. " WHERE rowid = ?",
-				vals,
-				self.opts
+				vals
 			)
 			return id
 		end
@@ -1164,14 +1208,11 @@ local function makeDatabases(P)
 		end
 		local res
 		if #cols == 0 then
-			res = self.db:exec(
-				"INSERT INTO " .. quoteName(self.name) .. " DEFAULT VALUES",
-				nil,
-				self.opts
-			)
+			res = runFor(self, "INSERT INTO " .. quoteName(self.name) .. " DEFAULT VALUES")
 		else
 			local marks = table.create(#cols, "?")
-			res = self.db:exec(
+			res = runFor(
+				self,
 				"INSERT INTO "
 					.. quoteName(self.name)
 					.. " ("
@@ -1179,28 +1220,33 @@ local function makeDatabases(P)
 					.. ") VALUES ("
 					.. table.concat(marks, ", ")
 					.. ")",
-				vals,
-				self.opts
+				vals
 			)
 		end
 		return res.lastInsertId
 	end
 
-	function Handle:delete(id): boolean
-		return self.db:exec(
-			"DELETE FROM " .. quoteName(self.name) .. " WHERE rowid = ?",
-			{ id },
-			self.opts
-		).changes > 0
+	-- Updates the row with this id, or adds it; id nil or 0 adds a new row. Returns the id.
+	Handle.set = method(setRow)
+
+	-- As set, for the Set Row gate: returns true and the id, or false and the error message.
+	function Handle:trySet(id, values)
+		local ok, res = pcall(setRow, self, id, values)
+		return ok, if ok then res else errText(res)
 	end
 
-	function Handle:count(where: string?)
+	Handle.delete = method(function(self, id): boolean
+		local sql = "DELETE FROM " .. quoteName(self.name) .. " WHERE rowid = ?"
+		return runFor(self, sql, { id }).changes > 0
+	end)
+
+	Handle.count = method(function(self, where: string?)
 		local sql = "SELECT count(*) FROM " .. quoteName(self.name)
 		if where and where ~= "" then
 			sql ..= " WHERE " .. where
 		end
-		return self.db:exec(sql, nil, self.opts).values[1][1]
-	end
+		return runFor(self, sql).values[1][1]
+	end)
 
 	-- How many rows a table holds outside the open transaction that has changed it: the rows
 	-- it holds less those the transaction added, plus those it removed.
@@ -1339,6 +1385,7 @@ local function build()
 	local P = {
 		NULL = NULL,
 		fail = fail,
+		failAt = failAt,
 		LIMITS = LIMITS,
 		defaults = Database.defaults,
 		-- the running statement's clock (db_values' newClock): reading its tables counts against

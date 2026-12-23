@@ -5,14 +5,12 @@ hot reload in a running game, and tests that run inside the server.
 
 ## 1. Type check
 
-[Set up Luau](luau-setup.md) gets you the Brickadia language server. Its command-line
-mode checks a whole mod against the game's API without starting the game:
+The [Brickadia language server](luau-setup.md#check-a-mod-from-the-command-line) checks a whole mod
+against the game's API without starting the game:
 
 ```sh
-luau-lsp analyze \
-  --definitions @brickadia=<Saved>/Mods/.types/Brickadia.d.luau \
-  --content-definitions @content=<Saved>/Mods/.types/BrickadiaContent.d.luau \
-  regex
+cd Saved/Mods/my_mod
+brickadia-luau-lsp analyze .
 ```
 
 Each problem is one line with its file, line, and column. It catches misspelled API names,
@@ -32,6 +30,8 @@ copying), and load a world that uses it.
   reload picks up.
 - Watch the log. A define-stage error leaves the world with no mods at all.
   [Console commands](commands.md#log-lines-to-look-for) lists the lines to look for.
+- To reload your mod or load a world without switching to the game, use the
+  [remote console](remote-console.md).
 - For gates, wire each one up and check its outputs. Then save the world, load it again and
   check that the wires and saved fields came back.
 
@@ -151,3 +151,35 @@ shuts the server down, so keep sync runs short. [lib_helpers' API](../mods/lib_h
 has the other options, such as `{ slow = 5 }` to count each `it` slower than 5 ms as a
 warning.
 
+## 4. Try it on a server people play on
+
+- A hot reload is kinder than a restart, but it still ends what runs from your scripts, such as a round.
+- Split long work into short pieces. A check that takes a second freezes the game for everyone for that
+  second. This function counts the visible bricks of a big build, and lets the game go on every 3
+  milliseconds:
+
+  ```lua
+  --!strict
+  local function countVisible()
+      local world = Game.globalGrid
+      local count, started = 0, os.clock()
+      for _, brick in if world then world:Bricks() else {} do
+          if brick.visible then
+              count += 1
+          end
+          if os.clock() - started > 0.003 then
+              task.wait()
+              started = os.clock()
+          end
+      end
+      print(count, "visible bricks")
+  end
+
+  task.spawn(countVisible)
+  ```
+
+- Give a check that runs again and again an end: `task.every(1, fn, 60)` runs it 60 times.
+- Bots can stand in for players: let your mod's list of who plays take extra characters. Test with 1
+  player and with many, since the numbers that work for one rarely work for the other
+  ([Balance it while people play](gamemodes.md#balance-it-while-people-play)).
+- Players can see your mod's Lua errors in chat. A player's own log has them as `Lua Error`.

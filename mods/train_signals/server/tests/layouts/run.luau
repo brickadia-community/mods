@@ -7,7 +7,8 @@
 -- trains run; least, the shortest; crossings, the junction crossings the run must reach;
 -- stops, whether its layouts have stations, so each train (unless trainStops is false) and
 -- each station must stop once or more; cars, car changes by train name; split, a train to
--- uncouple; and rebuild, seconds between network rebuilds.
+-- uncouple; rebuild, seconds between network rebuilds; and needs, a gate of another mod: the
+-- run is skipped in a world without it.
 --
 -- A layout may also have:
 --   extra = function(W, B)                 builds more once its trains are on the rails, and
@@ -272,7 +273,11 @@ function Run.suite(LAYOUTS, RUNS, group: string)
 		options = options or {}
 		local chosen = {}
 		for _, r in RUNS do
-			if not options.layouts or table.find(options.layouts, r.name) then
+			if options.layouts and not table.find(options.layouts, r.name) then
+				continue
+			elseif r.needs and not Content.Component.Get(r.needs) then
+				T.skip(r.name, `it needs {r.needs}: load a world that requires its mod`)
+			else
 				table.insert(chosen, r)
 			end
 		end

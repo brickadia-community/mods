@@ -66,7 +66,8 @@ stopped()
 | `Trains.blockOf(mount, side)` | The id of the block past that side, or nil. |
 | `Trains.holderOf(blockId)` | The id of the train holding the block, or nil. |
 | `Trains.trains()` | Every train as a table of the fields below. |
-| `Trains.signals()` | Every signal as `{ component, mount, side, block, chain }`. |
+| `Trains.signals()` | Every signal as a table of the [fields below](#signals). |
+| `Trains.signalsAfter(signal)` | The signals trains reach next past a signal, on every branch, with the same fields. `signal` is the component of a signal gate; anything else raises an error. |
 | `Trains.mounts()` | Every mount as `{ id, component, block, colorBlock, color, shown }`; colors are `{ r, g, b }`. |
 | `Trains.crossings()` | Every pair of rails that share a block with no mount between them, as `{ x, y, rails, block, gap, crossing }`; `gap` is in studs. |
 
@@ -86,6 +87,7 @@ A train from `Trains.trains()` has these fields; nil means the train has none:
 | `braking` | How fast it slows down, in studs per second per second: its Train Controller's Braking, else the Train Settings rule's, a fifth on micro rails. |
 | `followRate` | How quickly, per second, its followers take up a lower speed, as the mod measured it. |
 | `blocked` | Whether it stands before a signal that faces the other way. |
+| `waitingFor` | What it waits for, as its Train Controller's Waiting For shows it. Empty while the controller's Blocked is off, or when `error` is set. |
 | `error` | Why the mod stopped it. |
 | `station` | The Station it is sent to. |
 | `route` | `"found"`, `"pending"`, `"none"`, or `"full"`. |
@@ -97,6 +99,84 @@ A train from `Trains.trains()` has these fields; nil means the train has none:
 | `held` | The ids of the blocks it holds. |
 | `followers` | Its rail followers, each `{ kind, x, y, z, rail, block, grid, scale }`, with scale 0.2 on micro rails. |
 | `grids` | The grids of its cars. |
+
+## Signals
+
+A signal from `Trains.signals()` or `Trains.signalsAfter()` has these fields:
+
+| Field | |
+|---|---|
+| `component` | The signal gate's component. |
+| `kind` | Its type: `train_signals:rail_signal`, `train_signals:chain_signal`, or the gate of another mod. |
+| `chain` | Whether it is a Chain Signal. |
+| `mount`, `side` | The rail mount and the side its Mount Branch is wired to, or nil. |
+| `block` | The id of the block it guards, or nil. |
+| `light` | `"green"`, `"yellow"`, `"red"`, or `"blue"`. |
+| `free` | Whether a train could get its block now: no train is in it or has reserved it, Force Red is off, and the signal has no error. Inside `holds`, a block counts as free when only the train coming up to your signal is in it. |
+| `train` | The id of the train coming up to it, or nil. |
+
+## Add your own signals
+
+`Trains.addSignalKind(gate, options)` makes a gate of your mod a signal. It splits the rails
+into blocks and shows its light as a Rail Signal does, and it can also hold trains while its
+block is free. Your mod only says when to hold them: Train Signals still gives each block to
+one train at a time.
+
+In the define stage, define the gate with the ports every signal has. `ports(colorTip)` lists
+them, and `colorTip` is the tooltip of the Color output. Add ports of your own to the end of
+the list:
+
+```lua
+local Gates = require("@lib_helpers/define/gates")
+local ports = require("@train_signals/define/signal_ports")
+
+Gates.define("my_signals", {
+    {
+        id = "night_signal",
+        name = "Night Signal",
+        category = "Trains",
+        icon = "moon",
+        exec = false,
+        summary = "A Rail Signal that also stops trains at night.",
+        tags = "rail signal night train",
+        ports = ports("Green when a train may pass, yellow when one is about to, else red."),
+    },
+})
+```
+
+Then add it as a signal from `server.luau`:
+
+```lua
+local Trains = require("@train_signals/server/api")
+
+Trains.addSignalKind("my_signals:night_signal", {
+    holds = function(signal)
+        return isNight() and "the morning"
+    end,
+})
+```
+
+- `gate` is the type of the gate's component. It raises an error when there is no such
+  component, or when it is a signal of Train Signals itself.
+- `holds(signal)` gets the signal's [fields](#signals). Return `true` to hold trains there, or
+  a text for their Train Controller's **Waiting For**, such as `a free exit`. Return `false` or
+  nil to let them past. Without `holds`, the gate works like a Rail Signal.
+- `holds` runs when the signal, its block, or the train coming up to it changes, when a field
+  of the gate changes, when a signal it got from `Trains.signalsAfter` changes, and about once a
+  second. Keep it quick: it uses Train Signals' share of each tick.
+- If `holds` writes an output of your own, only do so when the value changes. Each write runs it
+  again.
+- When `holds` raises an error, waits, or returns anything else, the signal stays red and shows
+  an error, and the reason is in the server's log. Adding and removing signals or calling
+  `Trains.rebuild` in it raises an error too.
+- A held signal is red. A train that has reserved the block already still goes. A Chain Signal
+  counts a way out past a held signal as taken.
+- A train with a Station that stopped at the signal looks for a free way once more when it's let
+  past, so it can switch to another platform.
+- To look at other signals, ask for their `free` field, not their `light`: two signals that
+  wait for each other's light could stay green, or red, for good.
+- Adding a gate again replaces its options. The function `addSignalKind` returns takes the kind
+  away: its gates turn red and stop being signals.
 
 ## Upkeep
 

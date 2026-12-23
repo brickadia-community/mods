@@ -52,6 +52,9 @@ local function port(id: string, p: Spec.Port)
 	if tip then
 		f.tooltip = text(key .. "_tip", tip)
 	end
+	for k, v in p.extra or {} do
+		f[k] = v
+	end
 	return f
 end
 

@@ -10,6 +10,7 @@
 --   chains = { { names } }                     rails from each mount's Front to the next's Back
 --   links = { { a, side, b, side } }           other rails, sides "F" or "B"
 --   signals, chainSignals = { { node, side } } Rail Signals and Chain Signals
+--   otherSignals = { { node, side, gate } }    signal gates of another mod, by brick id
 --   branches = { { node, side, index } }       junction branch indices to set
 --   lanes = { [node] = { names } }             the route hook sends trains to the first free
 --                                              lane, its Front block free
@@ -22,6 +23,8 @@
 --   trains[i].controllers = true or n          a Train Controller on every car, chained, or
 --                                              one on car n
 --   trains[i].schedule = { names }, dwell      a wired schedule, standing dwell seconds
+--   trains[i].back = name                      with a schedule: the Station its Motors go
+--                                              back to, at Speed below 0
 --   trains[i].buffer = true                    a Buffer (Ticks) before Station even when
 --                                              the game takes the wire without one
 --   trains[i].label = name                     the front Train Controller's Name
@@ -63,6 +66,10 @@ local FOLLOWER = {
 local SPEED = 70
 -- units between neighboring bogies
 local GAP = 300
+-- how far a ball joint's pivot is above its brick's center: joined without it, the cars
+-- strain against each other, and the strain drives a stopped train along at 1.4 studs per
+-- second, toward its rear
+local PIVOT = 2
 -- how far the plate of a car moves up, out of its follower's way
 local LIFT = 80
 
@@ -209,8 +216,9 @@ local function placeCounter(W, g, out: string, c, dz: number)
 end
 
 -- Builds layout key, waiting for later ticks between slices. Gives B, its record:
--- m (node -> mount), placed counts, stations (node -> Station gate), counters (node ->
--- { Arrived, Departed } Cycle gates), and failed (what couldn't be placed or wired).
+-- m (node -> mount), placed counts, signals (node .. side -> signal gate), stations (node ->
+-- Station gate), counters (node -> { Arrived, Departed } Cycle gates), and failed (what
+-- couldn't be placed or wired).
 function Build.layout(W, key: string)
 	local L = assert(W.layouts[key], "no layout " .. key)
 	local ox, oy = L.origin[1], L.origin[2]
@@ -223,6 +231,7 @@ function Build.layout(W, key: string)
 		rails = rails(L),
 		placed = { mounts = 0, rails = 0, signals = 0, stations = 0 },
 		stations = {},
+		signals = {},
 		counters = {},
 		failed = {},
 	}
@@ -268,12 +277,15 @@ function Build.layout(W, key: string)
 	for _, s in L.chainSignals or {} do
 		table.insert(spots, { s[1], s[2], "chain" })
 	end
+	for _, s in L.otherSignals or {} do
+		table.insert(spots, s)
+	end
 	for _, s in spots do
 		local c = B.m[s[1]]
 		local br = c
 			and placeGate(
 				W,
-				asset(GATES[s[3]]),
+				asset(GATES[s[3]] or s[3]),
 				c,
 				if s[2] == "F" then 60 else -60,
 				if s[3] == "chain" then 700 else 600
@@ -284,6 +296,7 @@ function Build.layout(W, key: string)
 			out and g:Connect(out, c, if s[2] == "F" then RM.forwardBranch else RM.backwardBranch)
 		then
 			B.placed.signals += 1
+			B.signals[s[1] .. s[2]] = g
 		else
 			fail(`{s[3]} signal at {s[1]}.{s[2]}`)
 		end
@@ -340,11 +353,16 @@ local CAR_SPOTS = { Vector3i(0, 0, 110), Vector3i(60, 0, 110), Vector3i(-60, 0, 
 -- (Exec) step a Counter, whose Output is the Index of a Get Array Element gate reading an
 -- Array Variable of the station names. A Clock pulses Get Array Element's Exec, and its
 -- Value goes into the controller's Station, through a Buffer (Ticks) when the game refuses
--- the wire loop. Gives whether every gate was placed and wired.
+-- the wire loop. With back, an Equal gate checks that Station against it, and a Select gate
+-- gives each of motors a Speed: below 0 toward back, above 0 to any other. Gives whether
+-- every gate was placed and wired.
 local function wireSchedule(
 	W,
 	ctl,
 	schedule: { string },
+	back: string?,
+	speed: number,
+	motors,
 	dwell: number,
 	x: number,
 	y: number,
@@ -371,6 +389,20 @@ local function wireSchedule(
 	ok = wire(cyc, "output", get, "index") and ok
 	ok = wire(arr, "arrayVarRef", get, "arrayVarRef") and ok
 	ok = wire(clock, "pulse", get, "exec") and ok
+	if back then
+		local eq = placeLoose(W, "B_1x1_Gate_Expr_CompareEqual", x + 280, y, z)
+		local sel = placeLoose(W, "B_1x1_Gate_Expr_Select", x + 320, y, z)
+		if not (eq and sel) then
+			return false
+		end
+		eq.inputB = back
+		sel.inputA, sel.inputB = speed, -speed
+		ok = wire(get, "value", eq, "inputA") and ok
+		ok = wire(eq, "output", sel, "selectB") and ok
+		for _, f in motors do
+			ok = wire(sel, "output", f, "speed") and ok
+		end
+	end
 	if buffer or not wire(get, "value", ctl, "Station") then
 		local buf = placeLoose(W, "B_1x1_Gate_BufferTicks", x + 240, y, z)
 		ok = buf ~= nil
@@ -443,7 +475,10 @@ function Build.trains(W, key: string): (string, { string })
 				placeOn(grids[i], asset("B_Joint_Ball"), { Vector3i(-GAP // 2, 0, 60) }),
 				"place joint"
 			)
-			assert(jb:ConnectJoint(grids[i + 1], Transform(Vector3(-GAP // 2, 0, -60))), "joint")
+			assert(
+				jb:ConnectJoint(grids[i + 1], Transform(Vector3(-GAP // 2, 0, -60 - PIVOT))),
+				"joint"
+			)
 		end
 		local ctls = {}
 		if t.controllers then
@@ -469,8 +504,25 @@ function Build.trains(W, key: string): (string, { string })
 			end
 			if ctls[1] and t.schedule then
 				local x, y = ox + t.at[1], oy + t.at[2] + 3000 + #out * 200
+				local motors = {}
+				for _, f in fs do
+					if string.find(f.type.name, "Motor", 1, true) then
+						table.insert(motors, f)
+					end
+				end
 				if
-					not wireSchedule(W, ctls[1], t.schedule, t.dwell or 4, x, y, t.buffer == true)
+					not wireSchedule(
+						W,
+						ctls[1],
+						t.schedule,
+						t.back,
+						math.abs(t.speed or SPEED),
+						motors,
+						t.dwell or 4,
+						x,
+						y,
+						t.buffer == true
+					)
 				then
 					table.insert(failed, "schedule of " .. t.name)
 				end
@@ -775,7 +827,8 @@ local function nearRail(L)
 	local CELL = 400
 	local cells = {}
 	for _, e in rails(L) do
-		for _, p in railCurve(byName, e, 32) do
+		-- near enough to each other on a long rail too: a follower is held against the points
+		for _, p in railCurve(byName, e, 128) do
 			local id = math.floor(p[1] / CELL) .. ":" .. math.floor(p[2] / CELL)
 			cells[id] = cells[id] or {}
 			table.insert(cells[id], p)

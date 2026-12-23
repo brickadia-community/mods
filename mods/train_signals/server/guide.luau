@@ -150,8 +150,9 @@ local PAGES: { [string]: Page } = {
 		text = prose([[
 			Put a [Train Controller] on any car of a train, and set *Station* to send the
 			train there. *Arrived* pulses once it has come to a full stop at its Station, and
-			*Departed* when it leaves. *Blocked* turns on while it waits, *Speed Limit* shows
-			the fastest it may go right now, and its *Name* shows in its errors.
+			*Departed* when it leaves. *Blocked* turns on while it waits, and *Waiting For* names
+			the train in its way or what else holds it up. *Speed Limit* shows the fastest it
+			may go right now, and its *Name* shows in its errors.
 
 			To make a schedule that stops 4 seconds at each Station:
 			1. Place these gates on the train: [Array Variable], [Greater/Equal], [Edge

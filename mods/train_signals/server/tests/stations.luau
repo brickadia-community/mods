@@ -126,6 +126,76 @@ return function(T)
 		end)
 	end)
 
+	describe("Waiting For", function()
+		-- a train standing at a limit point of this kind, with fields
+		local function at(kind: string, fields)
+			local T = { managed = true, speed = 0, station = "Depot", limit = { kind = kind } }
+			for k, v in fields or {} do
+				T[k] = v
+			end
+			return T
+		end
+		local other = { id = 7, name = "ExampleTrain" }
+		local W = Stations.WAITS
+		local cases = {
+			{
+				"names the train in the way",
+				at("block", { waitWhat = "train", waitTrain = other }),
+				"ExampleTrain",
+			},
+			{
+				"gives a train with no Name its number",
+				at("block", { waitWhat = "train", waitTrain = { id = 7 } }),
+				"train 7",
+			},
+			{
+				"names the train ahead in its own block",
+				at("train", { limit = { kind = "train", train = other } }),
+				"ExampleTrain",
+			},
+			{ "tells of Force Red at the signal", at("red"), W.FORCE_RED },
+			{
+				"tells of Force Red further along a chain",
+				at("block", { waitWhat = "red" }),
+				W.FORCE_RED,
+			},
+			{ "tells of a signal that faces the other way", at("against"), W.FACING_AWAY },
+			{
+				"names the Station with no room",
+				at("block", { waitWhat = "full" }),
+				"room at Depot",
+			},
+			{
+				"says so while it looks for a way",
+				at("block", { waitWhat = "route" }),
+				"a way to Depot",
+			},
+			{ "is empty when nothing holds the train up", at("block"), "" },
+			{ "is empty for a moving train", at("red", { speed = 5 }), "" },
+			{
+				"is empty when Error says why the train stopped",
+				at("red", { error = "Stopped." }),
+				"",
+			},
+		}
+		for _, case in cases do
+			it(case[1], function()
+				expect(Stations.waitingFor(case[2])).toBe(case[3])
+			end)
+		end
+		it("follows a parked train told to go on", function()
+			local T = { managed = true, parked = { station = "Depot" }, station = "Yard" }
+			T.routeStatus = "full"
+			expect(Stations.waitingFor(T)).toBe("room at Yard")
+			T.routeStatus = "pending"
+			expect(Stations.waitingFor(T)).toBe("a way to Yard")
+			T.routeStatus, T.waitWhat, T.waitTrain = "found", "train", other
+			expect(Stations.waitingFor(T)).toBe("ExampleTrain")
+			T.station = "Depot"
+			expect(Stations.waitingFor(T)).toBe("")
+		end)
+	end)
+
 	describe("controller chains", function()
 		it("runs from the front along Next Car wires", function()
 			local a, b, c = {}, {}, {}

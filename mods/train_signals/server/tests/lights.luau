@@ -36,6 +36,8 @@ return function(T)
 		local s, net, B = signal(chain)
 		s.forceRed = state.forceRed
 		s.wireErr = state.err or ""
+		s.kind = if state.kind then "train_signals:test_kind" else nil
+		local remove = Signals.addKind("train_signals:test_kind", state.kind)
 		local saved = Signals.control
 		Signals.control = {
 			chainExits = function()
@@ -48,6 +50,10 @@ return function(T)
 			lockOf = function()
 				return nil
 			end,
+			openTo = function()
+				return true
+			end,
+			bump = function() end,
 		}
 		local ok, err = pcall(Signals.refresh, s, if state.noBlock then nil else net, function()
 			return if state.held then {} else nil
@@ -55,6 +61,7 @@ return function(T)
 			return state.occupied == true
 		end)
 		Signals.control = saved
+		remove()
 		assert(ok, err)
 		local on, matches = lights(s)
 		return on, matches, s.c.Icon
@@ -119,6 +126,27 @@ return function(T)
 				expect(icon).toBe(Signals.ICONS[chainIcon])
 			end)
 		end
+		it("match Color on a signal of another mod: held, reserved, and a failed check", function()
+			local function hold()
+				return "a free exit"
+			end
+			local on, matches, icon = run(false, { kind = hold })
+			expect(on).toBe("Red")
+			expect(matches).toBe(true)
+			expect(icon).toBe(Signals.ICONS.held)
+			on, matches, icon = run(false, { kind = hold, held = true })
+			expect(on).toBe("Yellow")
+			expect(matches).toBe(true)
+			expect(icon).toBe(Signals.ICONS.reserved)
+			on, matches, icon = run(false, {
+				kind = function()
+					error("example failure for the test")
+				end,
+			})
+			expect(on).toBe("Red")
+			expect(matches).toBe(true)
+			expect(icon).toBe(Signals.ICONS.error)
+		end)
 		it("show each state's icon in its color", function()
 			expect(Signals.ICONS.error).toBe('<color="ff4"><icon>triangle-exclamation</></>')
 			expect(Signals.ICONS.noNetwork).toBe('<color="999"><icon>plug-circle-xmark</></>')

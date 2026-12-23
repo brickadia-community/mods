@@ -11,7 +11,7 @@ end
 local function where(player: Player): (string, boolean?)
 	local character = player.character
 	if not character then
-		return "You have no character right now."
+		return "You have no character right now.", false
 	end
 	local p = character.position
 	return string.format(
@@ -19,7 +19,8 @@ local function where(player: Player): (string, boolean?)
 		p.x / UNITS_PER_STUD,
 		p.y / UNITS_PER_STUD,
 		p.z / UNITS_PER_STUD
-	)
+	),
+		false
 end
 
 local function roll(player: Player, args): (string, boolean?)
@@ -43,13 +44,13 @@ local function count(_player: Player, args): (string, boolean?)
 		for _, grid in Game.Grids() do
 			total += grid.count
 		end
-		return `{plural(total, "brick")} in {plural(Game.gridCount, "grid")}.`
+		return `{plural(total, "brick")} in {plural(Game.gridCount, "grid")}.`, false
 	elseif what == "entities" then
-		return `{Game.entityCount} {if Game.entityCount == 1 then "entity" else "entities"}.`
+		return `{Game.entityCount} {if Game.entityCount == 1 then "entity" else "entities"}.`, false
 	elseif what == "players" then
-		return `{Game.playerCount} of {Game.maxPlayers} players online.`
+		return `{Game.playerCount} of {Game.maxPlayers} players online.`, false
 	end
-	return "Usage: /count bricks, /count entities, or /count players."
+	return "Usage: /count bricks, /count entities, or /count players.", false
 end
 
 -- Replies to the player who ran the command, or to everyone. A command run from the
@@ -69,8 +70,10 @@ local function handle(run: (Player, any) -> (string, boolean?))
 	end
 end
 
-return {
+local Commands: { [string]: (ChatCommandCalledEvent) -> () } = {
 	where = handle(where),
 	roll = handle(roll),
 	count = handle(count),
 }
+
+return Commands

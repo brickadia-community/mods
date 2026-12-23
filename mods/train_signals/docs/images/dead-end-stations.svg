@@ -1,0 +1,65 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 800 420" width="800" height="420" role="img" aria-labelledby="title desc" font-family="Segoe UI, Helvetica, Arial, sans-serif">
+  <title id="title">Stations at the End of a Line</title>
+  <desc id="desc">A two-way track runs from a junction on the left to two platforms on the right, which both end there. A Station stands at the last mount of each platform. At the entrance of each platform, a Rail Signal lets trains in and a Chain Signal lets them out.</desc>
+  <rect x="1" y="1" width="798" height="418" rx="12" fill="#f5f6f8" stroke="#c4c9d0" stroke-width="2"/>
+
+  <!-- blocks: each colored stretch of track is one block -->
+  <g fill="none" stroke-width="10" stroke-linecap="round">
+    <path d="M40 150 H400" stroke="#e0a526"/>
+    <path d="M200 150 C280 150 320 306 400 306" stroke="#e0a526"/>
+    <path d="M400 150 H680" stroke="#3f9e57"/>
+    <path d="M400 306 H680" stroke="#a058c8"/>
+  </g>
+
+  <!-- rail mounts -->
+  <g fill="#1d232b" stroke="#f5f6f8" stroke-width="2">
+    <rect x="193" y="143" width="14" height="14" rx="2"/>
+    <rect x="393" y="143" width="14" height="14" rx="2"/>
+    <rect x="393" y="299" width="14" height="14" rx="2"/>
+    <rect x="673" y="143" width="14" height="14" rx="2"/>
+    <rect x="673" y="299" width="14" height="14" rx="2"/>
+  </g>
+
+  <!-- signals: a Chain Signal has one light, a Rail Signal three (red, yellow, and green) -->
+  <g stroke="#1d232b" stroke-width="2">
+    <line x1="400" y1="158" x2="400" y2="168"/>
+    <rect x="390" y="168" width="20" height="56" rx="5" fill="#1d232b"/>
+    <circle cx="400" cy="179" r="6" fill="#6b3434"/>
+    <circle cx="400" cy="196" r="6" fill="#6b5a2e"/>
+    <circle cx="400" cy="213" r="6" fill="#4cc46a"/>
+    <line x1="400" y1="142" x2="400" y2="130"/>
+    <rect x="390" y="104" width="20" height="26" rx="5" fill="#1d232b"/>
+    <circle cx="400" cy="117" r="7" fill="#4cc46a"/>
+    <line x1="400" y1="314" x2="400" y2="324"/>
+    <rect x="390" y="324" width="20" height="56" rx="5" fill="#1d232b"/>
+    <circle cx="400" cy="335" r="6" fill="#6b3434"/>
+    <circle cx="400" cy="352" r="6" fill="#6b5a2e"/>
+    <circle cx="400" cy="369" r="6" fill="#4cc46a"/>
+    <line x1="400" y1="298" x2="400" y2="286"/>
+    <rect x="390" y="260" width="20" height="26" rx="5" fill="#1d232b"/>
+    <circle cx="400" cy="273" r="7" fill="#4cc46a"/>
+  </g>
+
+  <!-- the Stations, at the end of each platform -->
+  <g fill="#1d232b" font-size="15" font-weight="600">
+    <text x="696" y="155">Station</text>
+    <text x="696" y="311">Station</text>
+  </g>
+
+  <!-- trains go both ways -->
+  <g stroke="#1d232b" stroke-width="2" fill="none">
+    <line x1="60" y1="186" x2="130" y2="186"/>
+    <path d="M122 179 L131 186 L122 193"/>
+    <path d="M68 179 L59 186 L68 193"/>
+  </g>
+
+  <g fill="#1d232b" font-size="15">
+    <text x="60" y="212">Two-Way Track</text>
+    <text x="422" y="122" font-weight="600">Chain Signal Out</text>
+    <text x="422" y="202" font-weight="600">Rail Signal In</text>
+    <text x="422" y="278" font-weight="600">Chain Signal Out</text>
+    <text x="422" y="358" font-weight="600">Rail Signal In</text>
+    <text x="40" y="34" font-size="17" font-weight="600">Stations at the End of a Line</text>
+    <text x="40" y="56">Each color is one block. A train waits at its platform until the way out is clear.</text>
+  </g>
+</svg>

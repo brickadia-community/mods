@@ -67,9 +67,8 @@ brpack convert my_world.brdb my_world.brz
 ```
 
 - `pack <folder> --mod` packs a mod and checks its Luau syntax first; `--no-syntax-check` skips
-  the check. It keeps `bundle.json`, `define/`, `server/`, the icon, and the screenshot. Like
-  `br.Content.Pack`, it leaves out `docs/`, `LICENSES/`, and the other files at the top of the
-  folder. `--format brz|brdb` picks the output format, `--level N` the compression level, and
+  the check. It keeps the same files as `br.Content.Pack`
+  ([What a pack contains](modding/commands.md#what-a-pack-contains)). `--format brz|brdb` picks the output format, `--level N` the compression level, and
   `--overwrite` or `--no-overwrite` what happens when the output exists.
 - `unpack` writes into the folder given with `-o`. `--here` and `--to-folder` choose between the
   current folder and a folder named after the file, and `--overwrite` replaces files that are

@@ -10,8 +10,8 @@ stages:
 
 Read these before your first mod:
 
-- [Set up Luau](luau-setup.md): Brickadia's Luau language server, and where the game's
-  types are.
+- [Set up Luau](luau-setup.md): the VS Code extension that knows the game's API, and a type check for
+  the command line.
 - [The define and server stages](stages.md): what runs when, and how the two stages connect.
 - [Mod layout](layout.md): the files, `bundle.json`, content ids and dependencies.
 - [Use other mods](dependencies.md): depend on a mod and use its gates, content and Lua
@@ -21,9 +21,13 @@ Read these before your first mod:
 - [Console commands](commands.md): create, pack, unpack, and hot reload mods.
 - [The game's API docs](api-docs.md): where the game keeps its Luau type definitions and HTML
   reference, and how to point an editor at them.
-- [Worlds and mods](worlds.md): how a world says which mods it needs.
-- [Add a terrain biome](biomes.md): a world's own terrain scripts, and how to add a biome to
-  them.
+- [Use the remote console](remote-console.md): send commands and Luau to your running game from a terminal.
+- [Worlds and mods](worlds.md): how a world says which mods it needs, and what it keeps a copy of.
+- [Make a game mode](gamemodes.md): the game's own rules, the mode's files, rounds, teams, and balance.
+- [Items, bots, and effects](gameplay.md): hotbars, clicks, projectiles, loose bricks, bots, damage,
+  sounds, and text on the screen.
+- [Change the terrain](terrain.md): find, dig, paint, and flatten the ground of a running world.
+- [Add a terrain biome](biomes.md): terrain scripts, and how to ship them in a mod.
 - [Things to know](gotchas.md): behavior that isn't obvious from the API docs.
 - [Test mods](testing.md): type checks, hot reloads and test scripts.
 

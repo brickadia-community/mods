@@ -1,7 +1,7 @@
 # The game's API docs
 
-The game ships its own Luau reference. It's the source of truth for every class, function,
-hook and component; the pages in this book only cover what it doesn't say.
+The game ships its own Luau reference. It has every class, function,
+hook, and component, and it always matches the version you play. The pages here cover what it doesn't say.
 
 ## In the game's install folder
 
@@ -27,7 +27,7 @@ A dedicated server install has the same `Brickadia/Luau/` folder:
 
 ## Next to your mods
 
-When the server starts, it also writes `Saved/Mods/.types/`: the same definition and docs
+When the game or a server starts, it also writes `Saved/Mods/.types/`: the same definition and docs
 files, plus `BrickadiaContentIndex.json`. That file holds the game's built-in asset ids
 (bricks, sounds, textures and more), grouped by asset class, and the folder where the game's
 own packages are. It doesn't list your mods' ids: the language server reads those from your
@@ -35,6 +35,5 @@ mods' define scripts. Point your editor here, since it follows the game's update
 
 ## Editor setup
 
-Brickadia's fork of the Luau language server reads these files and checks your scripts
-against the right stage. [Set up Luau](luau-setup.md) covers installing it and pointing
-it at `Saved/Mods/.types/`.
+The Brickadia Luau extension reads these files and checks your scripts against the right stage.
+[Set up Luau](luau-setup.md) covers installing it and pointing it at `Saved/Mods/.types/`.

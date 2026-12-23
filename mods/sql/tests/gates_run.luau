@@ -135,10 +135,15 @@ end
 local function compare()
 	local s = cur
 	-- as a gate runs it: one statement, and no transaction statements
-	local okR, res = ref:try(s.sql, s.params, { oneStatement = true })
+	local okR, res, at = ref:try(s.sql, s.params, { oneStatement = true })
 	local d = {}
 	local err = kind.gate.Error
 	compareCommon(d, okR)
+	-- the characters before the error, or -1
+	local errorAt = if at then utf8.len(s.sql, 1, at - 1) else -1
+	if integer.tonumber(kind.gate.ErrorPosition) ~= errorAt then
+		table.insert(d, `ErrorPosition {errorAt} vs {kind.gate.ErrorPosition}`)
+	end
 	if okR ~= (err == "") then
 		table.insert(
 			d,

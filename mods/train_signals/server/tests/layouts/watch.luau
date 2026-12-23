@@ -87,13 +87,15 @@ local function hookFor(W)
 		if not want then
 			return nil
 		end
-		-- branches count from the left; heading +X, left is -Y
+		-- branches count from the left: -Y heading +X, and +Y heading -X
 		local target = W.mounts[key .. "." .. want]
 		local D = mount.brick.position
 		local others = {}
 		for _, w in mount.outputWires do
 			if w.output.name == (if side == 1 then "front" else "back") and w.target then
-				table.insert(others, { y = w.target.brick.position.y - D.y, c = w.target })
+				local at = w.target.brick.position
+				local ahead = if at.x < D.x then -1 else 1
+				table.insert(others, { y = (at.y - D.y) * ahead, c = w.target })
 			end
 		end
 		table.sort(others, function(a, b)

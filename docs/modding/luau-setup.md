@@ -1,101 +1,103 @@
 # Set up Luau
 
-Mods are written in [Luau](https://luau.org), the typed Lua dialect the game runs. Brickadia
-keeps its own fork of the Luau language server,
-[Brickadia/luau-lsp](https://github.com/Brickadia/luau-lsp), which knows the game's API: it
-loads the game's type definitions, checks `define/` scripts against the define stage's API and
-everything else against the server stage's, and checks content ids such as
-`"base:weapons/pistol"` against the ids the game knows. The steps below set it up in VS Code.
+Mods are written in [Luau](https://luau.org), the typed Lua dialect the game runs. The **Brickadia Luau**
+extension for VS Code knows the game's API. It completes names, shows the game's docs when you hover, and
+marks mistakes: a misspelled function, a define-stage call in a server script, or a content id such as
+`"base:weapons/pistol"` that doesn't exist.
 
-## Where the game keeps its types
+## Install the extension
 
-The game ships its API as Luau type definitions, in two copies. One is in `Brickadia/Luau/`
-inside the game's install folder, and a dedicated server install has the same folder. The
-other is `Saved/Mods/.types/`: each time the game or a server starts, it writes the same files
-there, plus `BrickadiaContentIndex.json`, the game's built-in asset ids and where its own
-packages are. [The game's API docs](api-docs.md) says where the install folder is and what
-each file is.
+1. Start Brickadia once. It writes its type definitions to `Saved/Mods/.types/`.
+   [Install mods](../installing.md) says where `Saved` is (on Windows,
+   `%LOCALAPPDATA%\Brickadia\Saved`).
+2. In VS Code, install
+   [**Brickadia Luau**](https://marketplace.visualstudio.com/items?itemName=brickadia.brickadia-luau)
+   (`brickadia.brickadia-luau`) from the Extensions panel.
+3. Open your mod's folder, or all of `Saved/Mods`.
 
-Use the `.types/` copy: it always matches the game you test on.
-[Install mods](../installing.md) says where `Saved` is (on Windows,
-`%LOCALAPPDATA%\Brickadia\Saved`).
+Hovering `Content` in a define script, or a hook in a server script, should now show the game's docs.
 
-## Install the language server
+If you also have JohnnyMorganz's Luau Language Server extension, disable it for this workspace, or you get
+each mistake twice.
 
-The fork has no published releases, so build it from source. You need git, CMake, a C++
-compiler (Visual Studio 2022 with the C++ workload on Windows), and PowerShell 7 (`pwsh`).
-
-```sh
-git clone --recurse-submodules -b brickadia https://github.com/Brickadia/luau-lsp.git
-cd luau-lsp
-cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
-cmake --build build --target Luau.LanguageServer.CLI --config Release
-```
-
-That builds `build/Release/luau-lsp.exe` on Windows (`build/luau-lsp` elsewhere). Then pack the
-VS Code extension around it and install it:
-
-```sh
-pwsh editors/code/scripts/build.ps1 -Server build/Release/luau-lsp.exe -Package
-code --install-extension editors/code/luau-lsp-<version>-<platform>.vsix
-```
-
-The build script prints the `.vsix` file's name. On Windows, run it from PowerShell or a
-command prompt, not Git Bash: Git Bash's `tar` can't unpack the files the script downloads.
-If you have JohnnyMorganz's Luau Language Server extension installed, disable it, so only one
-of the two runs.
+For an editor without the VS Code Marketplace, the
+[releases page](https://github.com/Brickadia/luau-lsp/releases) has the extension as a `.vsix` file, and the
+language server by itself for Windows and Linux.
 
 ## Point it at the types
 
-The extension looks for the types itself. It searches the folder you open in VS Code and up to
-three folders above it for `.types/` or `Luau/`. So if you open a mod folder inside
-`Saved/Mods` (or `Saved/Mods` itself), it finds `Saved/Mods/.types/` with no settings at all.
-
-When your mods live somewhere else, such as a clone of this repo linked into `Saved/Mods`,
-tell it where the types are in the workspace's `.vscode/settings.json`:
+The extension finds `.types/` by itself in the folder you open and the ones above it. When your mods live
+somewhere else, such as a clone of this repo linked into `Saved/Mods`, say where the types are in the
+workspace's `.vscode/settings.json`:
 
 ```json
 {
-    "luau-lsp.types.definitionFiles": {
+    "brickadia-luau.types.definitionFiles": {
         "@brickadia": "C:/Users/you/AppData/Local/Brickadia/Saved/Mods/.types/Brickadia.d.luau"
     },
-    "luau-lsp.types.contentDefinitionFiles": {
+    "brickadia-luau.types.contentDefinitionFiles": {
         "@content": "C:/Users/you/AppData/Local/Brickadia/Saved/Mods/.types/BrickadiaContent.d.luau"
     },
-    "luau-lsp.types.documentationFiles": [
+    "brickadia-luau.types.terrainDefinitionFiles": {
+        "@terrain": "C:/Users/you/AppData/Local/Brickadia/Saved/Mods/.types/BrickadiaTerrain.d.luau"
+    },
+    "brickadia-luau.types.documentationFiles": [
         "C:/Users/you/AppData/Local/Brickadia/Saved/Mods/.types/BrickadiaDocs.json"
     ]
 }
 ```
 
-- `definitionFiles` types the server stage (`server/` and everything outside `define/`).
-- `contentDefinitionFiles` types the define stage (`define/`). Each set of scripts sees only
-  its own stage's globals, as in the game.
-- `documentationFiles` adds the hover text.
+- `definitionFiles` is for the server stage: `server/`, and everything that isn't below.
+- `contentDefinitionFiles` is for the define stage: `define/`.
+- `terrainDefinitionFiles` is for [terrain scripts](biomes.md): `assets/`.
+- `documentationFiles` adds the text you see when you hover.
 
-Hovering `Content` in a define script, or a hook in a server script, should now show the
-game's docs.
+The game writes these files again each time it starts, so they always match the version you play.
+[The game's API docs](api-docs.md) says what each one is.
+
+If you set this up before the extension was on the Marketplace, its settings started with `luau-lsp.`.
+Change that to `brickadia-luau.`.
+
+## Require another mod
+
+The language server doesn't look up `require("@my_lib/server/api")` in other mods' folders by itself, and
+says `Unknown require`. Tell it where the other mod is, in a file named `.luaurc` in your mod's folder:
+
+```json
+{ "aliases": { "my_lib": "../my_lib" } }
+```
+
+The path starts from the folder that `.luaurc` is in. The game doesn't need this file, and leaves it out of a
+packed mod. The other mod has to be there as a folder, so [unpack](../unpack.md) a downloaded one first.
 
 ## Check a mod from the command line
 
-The same binary type checks without an editor:
+The language server also checks a whole mod without an editor. Download it from the
+[releases page](https://github.com/Brickadia/luau-lsp/releases), and run it in the mod's folder:
 
 ```sh
-luau-lsp analyze \
-  --definitions @brickadia=<Saved>/Mods/.types/Brickadia.d.luau \
-  --content-definitions @content=<Saved>/Mods/.types/BrickadiaContent.d.luau \
-  path/to/my_mod
+cd Saved/Mods/my_mod
+brickadia-luau-lsp analyze .
 ```
 
-It prints one line per problem, such as
-`my_mod/server/server.luau(14,1): TypeError: ...`. The language server learns your mod's
-content ids by reading its define scripts and those of the mods it depends on. It only sees an
-id written as a string in the `Define`, `Copy`, or `Derive` call itself: an id passed in a
-variable (`local GUN = "my_mod:teleport_gun"`) isn't found, so a lookup of it is an error
+It prints one line per problem, such as `server/server.luau(14,1): TypeError: ...`. If the mod isn't inside
+`Saved/Mods`, say where the types are:
+
+```sh
+brickadia-luau-lsp analyze \
+  --definitions @brickadia=<Saved>/Mods/.types/Brickadia.d.luau \
+  --content-definitions @content=<Saved>/Mods/.types/BrickadiaContent.d.luau \
+  --terrain-definitions @terrain=<Saved>/Mods/.types/BrickadiaTerrain.d.luau \
+  .
+```
+
+It learns your mod's content ids from its define scripts, and only sees an id that is written as a string in
+the `Define`, `Copy`, or `Derive` call itself. An id passed in a variable
+(`local GUN = "my_mod:teleport_gun"`) isn't found, so a lookup of it is an error
 (`Unknown Weapon 'my_mod:teleport_gun'`).
 
 ## Next
 
 - [Mod layout](layout.md): the files a mod needs.
-- [Console commands](commands.md): creating, reloading and packing a mod in game.
+- [Console commands](commands.md): creating, reloading, and packing a mod in game.
 - [Test mods](testing.md): checking a mod before you share it.

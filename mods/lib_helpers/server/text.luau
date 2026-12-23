@@ -1,6 +1,6 @@
 --!nonstrict
 -- Text helpers: what a string field takes, cutting text at a character boundary, trimming,
--- and percent-encoding.
+-- percent-encoding, and escaping the game's markup.
 
 local Text = {}
 
@@ -240,6 +240,15 @@ function Text.percentDecode(s: string, strict: boolean?): string?
 		return nil
 	end
 	return (gsub(s, "%%(%x%x)", UNESCAPE))
+end
+
+-- the game's own entities for the characters its rich text reads as markup
+local MARKUP = { ["<"] = "&lt;", [">"] = "&gt;", ["_"] = "&und;" }
+
+-- s for a place that shows rich text, with nothing in it read as markup. Escaped text comes
+-- back as it is.
+function Text.escapeMarkup(s: string): string
+	return (gsub(s, "[<>_]", MARKUP))
 end
 
 return Text

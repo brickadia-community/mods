@@ -10,7 +10,7 @@ local Helpers = require("@lib_helpers/server/api")
 local M = {}
 
 function M.make(P)
-	local NULL, fail, LIMITS, MAX_TEXT = P.NULL, P.fail, P.LIMITS, P.MAX_TEXT
+	local NULL, fail, failAt, LIMITS, MAX_TEXT = P.NULL, P.fail, P.failAt, P.LIMITS, P.MAX_TEXT
 	local V = P.values
 	local asReal, charge, compare, I0 = V.asReal, V.charge, V.compare, V.I0
 	local I1, I64, I64N, INT_MAX = V.I1, V.I64, V.I64N, V.INT_MAX
@@ -582,9 +582,9 @@ function M.make(P)
 
 	local FUNCS = {}
 	local function arity(name: string, lo: number, hi: number?)
-		return function(n: number)
+		return function(n: number, at: number?)
 			if n < lo or (hi and n > hi) then
-				fail("wrong number of arguments to function %s()", name)
+				failAt(at, "wrong number of arguments to function %s()", name)
 			end
 		end
 	end
@@ -946,9 +946,9 @@ function M.make(P)
 
 	local REGEX_FUNCS = { regexp_like = true, regexp_substr = true, regexp_replace = true }
 
-	local function needRegex(name: string)
+	local function needRegex(name: string, at: number?)
 		if not Regex then
-			fail("%s needs the regex mod", name)
+			failAt(at, "%s needs the regex mod", name)
 		end
 	end
 	for name in REGEX_FUNCS do

@@ -35,6 +35,7 @@ In the examples, `kit` is a gate runner that `Helpers.gates` made.
 | [`Helpers.snippet`](#helperssnippets-n-string) | Quoted, cut text for a message. |
 | [`Helpers.trim`](#helperstrims-string) | Trims white space in linear time. |
 | [`Helpers.percentEncode`](#helperspercentencodes-set-string), [`percentDecode`](#helperspercentdecodes-strict-string) | `%XX` encoding with a character class of your choice. |
+| [`Helpers.escapeMarkup`](#helpersescapemarkups-string) | Text, such as a player's name, that shows as it is in chat. |
 | **[Hex and base64](#hex-and-base64)** | |
 | [`Helpers.hex`, `unhex`](#helpershexdata-string-and-helpersunhextext-string) | Lowercase hex and back. |
 | [`Helpers.base64`](#helpersbase64data-options-string), [`unbase64`](#helpersunbase64text-options-string--buffer--nil) | Standard and URL-safe base64, strict or loose. |
@@ -45,7 +46,7 @@ In the examples, `kit` is a gate runner that `Helpers.gates` made.
 | [`Helpers.freeze`](#helpersfreezet-table) | A read-only view of an API table. |
 | **[Time](#time)** | |
 | [`Helpers.frame`](#helpersframe-number) | A tick count. |
-| [`Helpers.ticker`](#helperstickerfn-options-ticker) | A tick task that starts again after a reload. |
+| [`Helpers.ticker`](#helperstickerfn-options-ticker) | A task, every tick or every so many seconds, that starts again after a reload. |
 | [`Helpers.share`](#helperssharename-options-share) | A share of the time pool every mod draws on. |
 | [`Helpers.perTick`](#helpersperticklimit-counter) | Counts calls per key per tick. |
 | [`Helpers.stats`](#helpersstats-table), [`printStats`](#helpersprintstatsprint-string) | The time each mod and owner used lately. |
@@ -58,6 +59,8 @@ In the examples, `kit` is a gate runner that `Helpers.gates` made.
 | [`Helpers.quota`](#helpersquotamod-quota) | Memory charged to each gate's owner. |
 | **[Other helpers](#other-helpers)** | |
 | [`Helpers.keep`](#helperskeepkey-make-any) | A value that survives a reload of your mod. |
+| [`Helpers.hooks`](#helpershooks-hooks) | A list of hooks to disconnect together. |
+| [`Helpers.messageAll`](#helpersmessagealltext) | Sends colored chat to every player. |
 | [`Helpers.optional`](#helpersoptionalok-api-any) | The API of an optional dependency, or `nil`. |
 | [`Helpers.isStackOverflow`](#helpersisstackoverflowerr-boolean) | Whether an error is a stack overflow. |
 | [`Helpers.logger`](#helpersloggerprefix-options-message---) | A print that folds repeated messages. |
@@ -67,11 +70,11 @@ In the examples, `kit` is a gate runner that `Helpers.gates` made.
 
 ## Handles
 
-A runner, a share, a ticker, a counter from `perTick`, a component map, and a quota are
-handles. The game's freezing of what your mod exports leaves them working, so your API may
-hand them out. A handle shows only the methods and fields this page lists for it: any other
-name reads as `nil`, and every write raises `<key> is read-only`, so a holder can't read or
-change the object behind it. A cache is a table of functions that keep their state in
+A runner, a share, a ticker, a counter from `perTick`, a component map, a list of hooks, and
+a quota are handles. The game's freezing of what your mod exports leaves them working, so your
+API may hand them out. A handle shows only the methods and fields this page lists for it: any
+other name reads as `nil`, and every write raises `<key> is read-only`, so a holder can't read
+or change the object behind it. A cache is a table of functions that keep their state in
 locals, which is safe to hand out too.
 
 ## Gates
@@ -577,6 +580,19 @@ print(Helpers.percentDecode("x%2Cy%25z"))  --> x,y%z
 print(Helpers.percentDecode("100%", true)) --> nil
 ```
 
+### `Helpers.escapeMarkup(s): string`
+
+`s` with `<`, `>`, and `_` written as `&lt;`, `&gt;`, and `&und;`, so that chat or a text
+display shows them instead of reading them as markup. Use it on text a player wrote, such as a
+name, before you put it between tags of your own. To shorten the text too, cut it first: a cut
+could split an `&lt;`. Escaping text twice does no harm.
+
+```lua
+print(Helpers.escapeMarkup("<b>Example_Player</>")) --> &lt;b&gt;Example&und;Player&lt;/&gt;
+```
+
+`announce` already shows tags as plain text, so give it the text as it is.
+
 ## Hex and base64
 
 Hex and base64 text as RFC 4648 defines them. Each takes a string or a buffer. Encoders
@@ -729,21 +745,29 @@ A tick count that goes up by one every tick.
 
 ### `Helpers.ticker(fn, options?): ticker`
 
-A task that calls `fn()` every tick. A content reload that leaves the module holding it
-unchanged keeps the module's state but ends its tasks, so call `ticker:ensure()` from your
-hook handlers to start it again.
+A task that calls `fn()` every tick, or every `every` seconds. A content reload that
+leaves the module holding it unchanged keeps the module's state but ends its tasks, so
+call `ticker:ensure()` from your hook handlers to start it again.
 
 | Option | | |
 |---|---|---|
-| `stale` | number? | Seconds without a tick after which `ensure` starts the task again (default 0.25). |
-| `frame` | function? | A tick count, such as `Helpers.frame`. With it, the task is stale only once it also missed more than two ticks of that count, so one long tick isn't taken for an ended task. |
+| `every` | number? | Seconds from one call to the next (default 0: every tick). |
+| `stale` | number? | Seconds a call may be late before `ensure` starts the task again (default 0.25). |
+| `frame` | function? | A tick count, such as `Helpers.frame`. With it, the task is stale only once its call is also more than two ticks of that count late, so one long tick isn't taken for an ended task. |
 | `onStart` | function? | Runs each time the task starts. |
 | `onError` | function? | Gets the error when `fn` fails (default: logs it, repeats folded); the task goes on. |
 
 `ticker:start()` starts (or restarts) it, `ticker:ensure()` restarts it when stale, and
-`ticker:stop()` ends it. `ticker:isStale()` says whether it hasn't run for `stale` seconds
-(and, with `frame`, more than two ticks). A ticker is a [handle](#handles) with those four
-methods.
+`ticker:stop()` ends it. `ticker:isStale()` says whether its next call is more than `stale`
+seconds late (and, with `frame`, more than two ticks). A ticker is a [handle](#handles) with
+those four methods.
+
+An error in `fn` is logged once and then only counted for a while, where one in a
+`task.every` fills the log. A loop that needs nothing more is one line:
+
+```lua
+Helpers.ticker(updateScores, { every = 0.5 }):start()
+```
 
 A pure gate's Execute handler can't start a task, so `ensure` there starts it on the next
 tick instead and returns true. It returns false only when even that is refused; it then
@@ -1063,6 +1087,45 @@ local NULL = Helpers.keep("my_mod:null", function()
         return "NULL"
     end })))
 end)
+```
+
+### `Helpers.hooks(): hooks`
+
+A list of the hooks your module made, to disconnect them all at once. Use it for a function
+that hooks things and may run again, or for hooks that end with something, such as a round.
+
+`hooks:own(subscription)` keeps what `Observe`, `Intercept`, or `Guard` returned, and
+returns it. `hooks:disconnect()` disconnects every hook in the list and empties it. A list is
+a [handle](#handles).
+
+```lua
+local hooks = Helpers.hooks()
+
+local function start()
+    hooks:disconnect()
+    hooks:own(Player.Joined:Observe(function(e)
+        print(`{e.player.displayName} joined`)
+    end))
+    hooks:own(Player.Left:Observe(function(e)
+        print(`{e.player.displayName} left`)
+    end))
+end
+```
+
+A content reload disconnects your mod's hooks by itself, and `disconnect` passes over them.
+The game doesn't let a `Guard` or `Intercept` handler disconnect a hook: there, `disconnect`
+raises the game's error and keeps the hooks for the next call, so put it in `task.defer`. For
+hooks that end when a game rule is removed, the game has `rule:Own(subscription)`.
+
+### `Helpers.messageAll(text)`
+
+Sends `text` to every player's chat with its markup, which `announce` shows as plain text. It
+writes nothing in the log. Escape text that players wrote with
+[`escapeMarkup`](#helpersescapemarkups-string).
+
+```lua
+local name = Helpers.escapeMarkup(player.displayName)
+Helpers.messageAll(`<color="ff0">{name}</> won the round`)
 ```
 
 ### `Helpers.optional(ok, api): any`

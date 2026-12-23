@@ -1,7 +1,7 @@
 --!nonstrict
 -- The docs' example builds, each a layout run with checks of its own that it works as
--- docs/README.md says. They need the test cars of world tsm2_cars, and take about ten
--- minutes in all; server.luau registers them with a timeout of 15 minutes:
+-- docs/README.md says. They need the test cars of world tsm2_cars, and take about twenty
+-- minutes in all; server.luau registers them with a timeout of 25 minutes:
 --
 --   Helpers.test("train_signals_examples")
 --   Helpers.test("train_signals_examples", { layouts = { "crossing" }, keep = true })
@@ -19,6 +19,10 @@
 --   crossing:  a loop whose crossing block drops a road gate (a boom on a Bearing (Servo))
 --              through an OR and a Select gate: the boom is down whenever a train is in the
 --              block, and up again once none holds it.
+--   crossover: the "Two trains in one junction" build: trains on two tracks go through a
+--              split junction at the same time, and a third crosses between the tracks.
+--   dead_end:  the "Stations at the end of a line" build: two trains turn around at every
+--              stop, on a single track with a platform at one end and two at the other.
 
 local Trains = require("../../api")
 local Build = require("./build")
@@ -267,60 +271,117 @@ local function stopEvents(L)
 	return S
 end
 
-schedule.check = {
-	start = function(W)
-		return stopEvents(W.layouts.schedule)
-	end,
-	done = function(S)
-		for _, list in S.arrived do
-			if #list < VISITS then
-				return false
-			end
-		end
-		return true
-	end,
-	finish = function(S)
-		S.stop()
-		local problems, parts = {}, {}
-		for name, arrived in S.arrived do
-			local order = S.schedules[name]
-			table.insert(parts, `{name} {#arrived}`)
-			if #arrived < VISITS then
-				table.insert(problems, `{name} stopped {#arrived} times, not {VISITS}`)
-			end
-			-- each stop is the one after the last in its schedule
-			for i = 2, #arrived do
-				local was = table.find(order, arrived[i - 1].station)
-				local now = table.find(order, arrived[i].station)
-				if not (was and now and now == was % #order + 1) then
-					table.insert(
-						problems,
-						`{name} went from {arrived[i - 1].station} to {arrived[i].station}`
-					)
+-- The check of layout key: each train visits its schedule's Stations in order, VISITS times
+-- or more, and stands DWELL seconds or more at each.
+local function scheduleCheck(key: string)
+	return {
+		start = function(W)
+			return stopEvents(W.layouts[key])
+		end,
+		done = function(S)
+			for _, list in S.arrived do
+				if #list < VISITS then
+					return false
 				end
 			end
-			-- and it stood there DWELL seconds or more before it left
-			for _, a in arrived do
-				for _, l in S.left[name] do
-					if l.time >= a.time then
-						if l.station ~= a.station or l.time - a.time < DWELL - 0.05 then
-							table.insert(
-								problems,
-								string.format(
-									"%s stood %.1f s at %s",
-									name,
-									l.time - a.time,
-									tostring(a.station)
+			return true
+		end,
+		finish = function(S)
+			S.stop()
+			local problems, parts = {}, {}
+			for name, arrived in S.arrived do
+				local order = S.schedules[name]
+				table.insert(parts, `{name} {#arrived}`)
+				if #arrived < VISITS then
+					table.insert(problems, `{name} stopped {#arrived} times, not {VISITS}`)
+				end
+				-- each stop is the one after the last in its schedule
+				for i = 2, #arrived do
+					local was = table.find(order, arrived[i - 1].station)
+					local now = table.find(order, arrived[i].station)
+					if not (was and now and now == was % #order + 1) then
+						table.insert(
+							problems,
+							`{name} went from {arrived[i - 1].station} to {arrived[i].station}`
+						)
+					end
+				end
+				-- and it stood there DWELL seconds or more before it left
+				for _, a in arrived do
+					for _, l in S.left[name] do
+						if l.time >= a.time then
+							if l.station ~= a.station or l.time - a.time < DWELL - 0.05 then
+								table.insert(
+									problems,
+									string.format(
+										"%s stood %.1f s at %s",
+										name,
+										l.time - a.time,
+										tostring(a.station)
+									)
 								)
-							)
+							end
+							break
 						end
-						break
 					end
 				end
 			end
+			table.sort(parts)
+			return problems, "stops " .. table.concat(parts, ", ")
+		end,
+	}
+end
+
+schedule.check = scheduleCheck("schedule")
+
+-- Dead ends ---------------------------------------------------------------------------------
+
+local deadEnd = table.clone(require("./dead_end"))
+local deadEndStops = scheduleCheck("dead_end")
+-- the longest a train may show Blocked with nothing in Waiting For
+local SILENT_SECONDS = 1
+
+deadEnd.check = {
+	start = function(W)
+		local S = deadEndStops.start(W)
+		S.silent, S.reasons = {}, {}
+		local since = {}
+		S.stopWaits = every(0.1, function()
+			for _, t in deadEnd.trains do
+				local ctl = W.cars[t.name].controllers[1]
+				local now, waiting = os.clock(), ctl.WaitingFor
+				if waiting ~= "" then
+					S.reasons[waiting] = true
+				end
+				if ctl.Blocked and waiting == "" and ctl.Error == "" then
+					since[t.name] = since[t.name] or now
+					if now - since[t.name] > SILENT_SECONDS then
+						S.silent[t.name] = true
+					end
+				else
+					since[t.name] = nil
+				end
+			end
+		end)
+		return S
+	end,
+	done = deadEndStops.done,
+	finish = function(S)
+		S.stopWaits()
+		local problems, stops = deadEndStops.finish(S)
+		for name in S.silent do
+			table.insert(problems, `{name} was Blocked with nothing in Waiting For`)
 		end
-		table.sort(parts)
-		return problems, "stops " .. table.concat(parts, ", ")
+		local reasons = {}
+		for reason in S.reasons do
+			table.insert(reasons, reason)
+		end
+		table.sort(reasons)
+		-- both trains want the one platform at West, so one of them waits for it
+		if not (S.reasons["room at West"] or S.reasons.DE1 or S.reasons.DE2) then
+			table.insert(problems, "no train waited for the other")
+		end
+		return problems, `{stops}; waited for {table.concat(reasons, ", ")}`
 	end,
 }
 
@@ -600,13 +661,22 @@ crossing.check = {
 	end,
 }
 
-local LAYOUTS = { loop = loop, schedule = schedule, parking = parking, crossing = crossing }
+local LAYOUTS = {
+	loop = loop,
+	schedule = schedule,
+	parking = parking,
+	crossing = crossing,
+	crossover = require("./crossover"),
+	dead_end = deadEnd,
+}
 
 local RUNS = {
 	{ name = "loop", keys = { "loop" }, seconds = 150 },
 	{ name = "schedule", keys = { "schedule" }, seconds = 240, stops = true },
 	{ name = "parking", keys = { "parking" }, seconds = 200, stops = true, trainStops = false },
 	{ name = "crossing", keys = { "crossing" }, seconds = 180 },
+	{ name = "crossover", keys = { "crossover" }, seconds = 180, crossings = 6 },
+	{ name = "dead_end", keys = { "dead_end" }, seconds = 300, stops = true },
 }
 
 return Run.suite(LAYOUTS, RUNS, "train_signals_examples")

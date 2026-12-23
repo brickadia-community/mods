@@ -294,6 +294,55 @@ local function taken(T, B): boolean
 	return w ~= nil
 end
 
+-- The train that keeps train T out of block B, as taken finds it: the one holding B, one with
+-- cars in it, or the one that has waited for it longer. Nil when none does.
+local function inTheWay(T, B)
+	local h = holders[B]
+	if h and h ~= T then
+		return h
+	end
+	local first = nil
+	for U in occupants[B] or {} do
+		if U ~= T and (first == nil or U.id < first.id) then
+			first = U
+		end
+	end
+	if first or h == T then
+		return first
+	end
+	local w = wants[B]
+	return if w and w.T ~= T then w.T else nil
+end
+
+-- Notes why train T can't reserve its way on, for Control.waitOf: what is "train" (U is in
+-- the way), "red" (Force Red), "against" (a signal facing the other way), "full" (no room at
+-- its Station), or "route" (it has no way there yet).
+local function refuse(T, what: string?, U)
+	T.waitWhat, T.waitTrain = what, U
+end
+
+-- Whether signal s is red whatever its block holds: its Force Red is on, or its kind holds
+-- trains there (Signals.addKind).
+local function stops(s): boolean
+	return s ~= nil and (s.forceRed == true or (s.hold or false) ~= false)
+end
+
+-- Why signal s stops: "red", or "hold" and what its kind says a train waits for.
+local function whyStops(s): (string, any)
+	if s and not s.forceRed and s.hold then
+		return "hold", s.hold
+	end
+	return "red", nil
+end
+
+-- Whether block B is free for train T: no other train holds it or has cars in it. With no
+-- T, whether no train does.
+local function openTo(B, T): boolean
+	local h = holders[B]
+	return (h == nil or h == T) and not otherIn(B, T)
+end
+Control.openTo = openTo
+
 -- blocks whose holder, occupancy, or junction locks changed since Control.takeDirty() last
 -- ran; signals whose approaching train or its route changed since Control.takeTouched()
 local dirty = {}
@@ -307,6 +356,17 @@ function Control.takeTouched()
 	local t = touched
 	touched = {}
 	return t
+end
+
+-- Has the light of every Chain Signal on network n worked out again: the Stations changed.
+function Control.stopsMoved(n)
+	for _, M in if n then n.mountList else {} do
+		for _, sig in M.sig do
+			if sig.chain then
+				touched[sig] = true
+			end
+		end
+	end
 end
 
 -- The branch junction (M, side) is set to, within its branches.
@@ -894,7 +954,7 @@ local function walk(T, L, dir: number)
 			local s = M.sig[side]
 			r = {
 				dist = dist,
-				kind = if s and s.forceRed then "red" else "block",
+				kind = if stops(s) then "red" else "block",
 				block = N.block,
 				M = M,
 				side = side,
@@ -941,11 +1001,13 @@ local function planFrom(T, M, side: number)
 	if T.station and not T.stopM then
 		local st = T.routeStatus
 		if st == "full" or (st == "pending" and s and s.chain) then
+			refuse(T, if st == "full" then "full" else "route")
 			return nil, nil
 		end
 	end
 	if not (s and s.chain) then
 		if taken(T, first.block) then
+			refuse(T, "train", inTheWay(T, first.block))
 			return nil, nil
 		end
 		return { { B = first.block, M = M, side = side } }, nil
@@ -964,6 +1026,7 @@ local function planFrom(T, M, side: number)
 			break
 		end
 		if not Routing.mayLeave(M, side) then
+			refuse(T, "against")
 			return nil, nil
 		end
 		local index = 0
@@ -980,10 +1043,12 @@ local function planFrom(T, M, side: number)
 		local dir = away(L, M, side)
 		if L.block ~= B then
 			local sig = M.sig[side]
-			if B ~= nil and sig and sig.forceRed and not T.held[L.block] then
+			if B ~= nil and stops(sig) and not T.held[L.block] then
+				refuse(T, whyStops(sig))
 				return nil, nil
 			end
 			if taken(T, L.block) then
+				refuse(T, "train", inTheWay(T, L.block))
 				return nil, nil
 			end
 			table.insert(steps, { B = L.block, M = M, side = side })
@@ -999,9 +1064,46 @@ local function planFrom(T, M, side: number)
 end
 Control.planFrom = planFrom
 
+-- What train T, standing with somewhere to go, waits for: "train" and that train, or what
+-- refuse lists; nil when nothing it has asked for was refused.
+function Control.waitOf(T): (string?, any)
+	local limit = T.limit
+	local p = T.parked
+	if p then
+		-- told to leave its Station: wayOut asks for the track ahead once its route is found
+		if T.routeStatus == "full" then
+			return "full", nil
+		elseif T.routeStatus ~= "found" then
+			return "route", nil
+		end
+	elseif limit and limit.kind == "train" then
+		return "train", limit.train
+	elseif limit and limit.kind ~= "block" then
+		if limit.kind == "red" then
+			return whyStops(limit.signal)
+		end
+		return if limit.kind == "against" then "against" else nil, nil
+	end
+	if T.waitWhat == nil then
+		-- in a block another train holds, it reserves nothing until that train lets it go
+		for B in T.occ or {} do
+			local h = holders[B]
+			if h and h ~= T then
+				return "train", h
+			end
+		end
+	end
+	return T.waitWhat, T.waitTrain
+end
+
 -- The search behind Control.chainExits, as module functions over the state below, so a
 -- search makes no closures. A search never calls another.
+-- cxAgainst counts the ways that run into the back of a signal, and cxRound and cxRoundFree
+-- those that go on past the search's reach, as round a loop, and the free ones of them.
+-- cxStops and cxStopsFree count the Stations met while no train approaches.
 local cxT, cxTotal, cxFree, cxVisits, cxLimit = nil, 0, 0, 0, 512
+local cxAgainst, cxRound, cxRoundFree = 0, 0, 0
+local cxStops, cxStopsFree = 0, 0
 
 -- Whether a train may enter block B now (the approaching train's own holds count as free).
 local function cxOpen(B): boolean
@@ -1019,6 +1121,10 @@ end
 local function cxExplore(M, side: number, B, clear: boolean, depth: number)
 	cxVisits += 1
 	if cxVisits > cxLimit or depth > WALK_STEPS then
+		cxRound += 1
+		if clear then
+			cxRoundFree += 1
+		end
 		return
 	end
 	local list = M.sides[side]
@@ -1032,7 +1138,14 @@ local function cxExplore(M, side: number, B, clear: boolean, depth: number)
 		end
 		return
 	end
+	if T == nil and B ~= nil and Control.router and Control.router:stopAt(M, side) then
+		cxStops += 1
+		if clear then
+			cxStopsFree += 1
+		end
+	end
 	if not Routing.mayLeave(M, side) then
+		cxAgainst += 1
 		return
 	end
 	local pick = nil
@@ -1049,7 +1162,7 @@ local function cxExplore(M, side: number, B, clear: boolean, depth: number)
 			local N, ns = arrival(L, away(L, M, side))
 			if L.block ~= B then
 				local sig = M.sig[side]
-				local ok = clear and cxOpen(L.block) and not (sig and sig.forceRed)
+				local ok = clear and cxOpen(L.block) and not stops(sig)
 				if B ~= nil and not (sig and sig.chain) then
 					cxExit(ok)
 				else
@@ -1066,16 +1179,27 @@ end
 -- and the approaching train's Station) its blocks lead to, and how many of them a train may
 -- reach now with every block on the way free. Junctions follow their lock, the branch the
 -- approaching train's route takes, or every branch. T is that train (its own holds count as
--- free), or nil.
+-- free), or nil. A chain with no such exit counts, instead, the Stations on it while no train
+-- approaches, else the ways that go round a loop of Chain Signals, else one exit that isn't
+-- free when each way faces the back of a signal.
 function Control.chainExits(s, net, T): (number, number)
 	local M0 = net and net.mounts[s.mount]
 	if not M0 or not s.side then
 		return 0, 0
 	end
 	cxT, cxTotal, cxFree, cxVisits, cxLimit = T, 0, 0, 0, 512
+	cxAgainst, cxRound, cxRoundFree = 0, 0, 0
+	cxStops, cxStopsFree = 0, 0
 	cxExplore(M0, s.side, nil, true, 0)
 	cxT = nil
-	return cxTotal, cxFree
+	if cxTotal > 0 then
+		return cxTotal, cxFree
+	elseif cxStops > 0 then
+		return cxStops, cxStopsFree
+	elseif cxRound > 0 then
+		return cxRound, cxRoundFree
+	end
+	return if cxAgainst > 0 then 1 else 0, 0
 end
 
 -- the most mount sides a listing of a Chain Signal's blocks visits in all
@@ -1247,8 +1371,10 @@ local function facing(F, L, i: number): number
 	local tx, ty, tz = Geometry.tangent(L, i)
 	local d = w.x * tx + w.y * ty + w.z * tz
 	local sp = 1
-	local v = field(F.c, "speed")
-	if type(v) == "number" and v < 0 then
+	-- its own Speed, as the one it has now may be the mod's while the train is slowed; a
+	-- servo's Top Speed doesn't say which way it goes
+	local v = if F.kind == "motor" or F.kind == "rigid" then Speed.ownSpeed(F) else nil
+	if v and v < 0 then
 		sp = -1
 	end
 	return if d * sp >= 0 then 1 else -1
@@ -1409,7 +1535,7 @@ local function place(F, n, x, y, z): boolean
 		F.dir = facing(F, pick.L, pick.i)
 	end
 	if not F.way then
-		F.way, F.back = F.dir, 0
+		F.way, F.back, F.fresh = F.dir, 0, true
 	end
 	-- how far it has gone back against the way the train ran, less what it came forward
 	F.back = math.max(0, (F.back or 0) - went)
@@ -1418,6 +1544,193 @@ end
 
 -- for the in-game tests
 Control.place = place
+
+-- The direction along its rail that follower F's own Speed drives it: 1 or -1, or nil when it
+-- doesn't say (no Speed of its own, Speed 0, or turned across its rail).
+local function drivesAlong(F): number?
+	if not (F.kind == "motor" or F.kind == "rigid") or not (F.link and F.seg and F.brick) then
+		return nil
+	end
+	local top = Speed.ownSpeed(F)
+	if not top or top == 0 then
+		return nil
+	end
+	local fx, fy, known = Geometry.heading(F.brick, nil)
+	if not known then
+		return nil
+	end
+	local ok, w = pcall(toWorldVector, F.grid, Vector3(fx, fy, 0))
+	if not ok then
+		return nil
+	end
+	local tx, ty, tz = Geometry.tangent(F.link, F.seg)
+	local d = w.x * tx + w.y * ty + w.z * tz
+	if math.abs(d) < TURN_AXIS then
+		return nil
+	end
+	return if (d > 0) == (top > 0) then 1 else -1
+end
+
+-- the most rails looked through from one follower of a train for the next
+local ALIGN_RAILS = 128
+
+-- How well follower F shows which way its train runs: best by moving, then by its own Speed,
+-- then as a motor at Speed 0, which its engine drives; and better once it has been on the
+-- rails. With drive, only its Speed counts before that.
+local function headingRank(F, drive: boolean): number
+	if not drive and not F.fresh and (F.v or 0) / 10 >= STILL_SPEED then
+		return 7
+	end
+	local rank = if drivesAlong(F) then 4 elseif F.kind == "motor" then 2 else 0
+	return rank + (if F.fresh then 1 else 2)
+end
+
+-- Heads every follower of train T on network n the way the train runs, so it can turn
+-- around: one alone was headed the way its brick faces, which may be backward. The way is
+-- that of the follower that shows it best (headingRank), or with drive the way its Speed
+-- drives it. From there it goes to the nearest follower along the track, on from that one
+-- to the nearest left, and so on, so a train on a reversing loop, whose rails can be
+-- reached both ways, gets each car's way from the car beside it. One the track doesn't lead
+-- to, as on the other of two branches that still run side by side, heads as the nearest one
+-- it leads to does. Gives the followers it turned, or nil when all of them headed that way.
+local function alignWays(T, n, drive: boolean): { [any]: boolean }?
+	local ref, rank = nil, 0
+	-- rail -> the followers on it still to head
+	local waiting, left = {}, 0
+	for _, F in T.followers do
+		if F.link and F.net == n and F.way then
+			local r = headingRank(F, drive)
+			if r > rank then
+				ref, rank = F, r
+			end
+			waiting[F.link] = waiting[F.link] or {}
+			waiting[F.link][F] = true
+			left += 1
+		end
+	end
+	if not ref then
+		return nil
+	end
+	local turned = nil
+	local headed = {}
+	local function head(F, way: number)
+		if F.way ~= way then
+			F.dir, F.way, F.back, F.pass = way, way, 0, nil
+			turned = turned or {}
+			turned[F] = true
+		end
+		waiting[F.link][F] = nil
+		left -= 1
+		table.insert(headed, F)
+	end
+	head(ref, drive and drivesAlong(ref) or ref.way)
+	-- What the search has yet to look at, each dist past the last follower it headed: a
+	-- follower and its way, or a rail to go along in direction dir, where the train runs
+	-- the way dir * s.
+	local open = {}
+	local function onto(M, side: number, dist: number, s: number)
+		for _, K in M.sides[side] do
+			table.insert(open, { dist = dist, L = K, dir = away(K, M, side), s = s })
+		end
+	end
+	local function from(F)
+		for G in waiting[F.link] do
+			table.insert(open, { dist = math.abs(G.s - F.s), F = G, way = F.way })
+		end
+		for s = -1, 1, 2 do
+			local dir = F.way * s
+			local M, as = arrival(F.link, dir)
+			onto(M, 3 - as, if dir > 0 then F.link.len - F.s else F.s, s)
+		end
+	end
+	from(ref)
+	-- rail -> the directions it was gone along since the last follower
+	local seen, looked = {}, 0
+	while left > 0 and looked < ALIGN_RAILS do
+		local at = nil
+		for i, e in open do
+			if not at or e.dist < open[at].dist then
+				at = i
+			end
+		end
+		if not at then
+			break
+		end
+		local e = open[at]
+		open[at] = open[#open]
+		open[#open] = nil
+		local L = e.L
+		if e.F then
+			if waiting[e.F.link][e.F] then
+				head(e.F, e.way)
+				from(e.F)
+				seen, looked = {}, 0
+			end
+		elseif not (seen[L] and seen[L][e.dir]) then
+			seen[L] = seen[L] or {}
+			seen[L][e.dir] = true
+			looked += 1
+			for G in waiting[L] or {} do
+				local past = if e.dir > 0 then G.s else L.len - G.s
+				table.insert(open, { dist = e.dist + past, F = G, way = e.dir * e.s })
+			end
+			local M, as = arrival(L, e.dir)
+			onto(M, 3 - as, e.dist + L.len, e.s)
+		end
+	end
+	local reached = table.clone(headed)
+	for _, F in if left > 0 then T.followers else {} do
+		if F.link and waiting[F.link] and waiting[F.link][F] and F.seg then
+			local G, best = nil, math.huge
+			for _, H in reached do
+				local d = (H.x - F.x) ^ 2 + (H.y - F.y) ^ 2 + (H.z - F.z) ^ 2
+				if d < best and H.seg then
+					G, best = H, d
+				end
+			end
+			if G then
+				local ax, ay, az = Geometry.tangent(G.link, G.seg)
+				local bx, by, bz = Geometry.tangent(F.link, F.seg)
+				local same = ax * bx + ay * by + az * bz >= 0
+				head(F, if same then G.way else -G.way)
+			end
+		end
+	end
+	return turned
+end
+
+-- for the in-game tests
+Control.alignWays = alignWays
+
+-- Heads train T's followers, just placed on network n, one way (alignWays) when some are new
+-- on the rails or in the train, or when Control.headAgain asks. Whether the train now runs
+-- the other way than it reserved track.
+local function alignTrain(T, n): boolean
+	local again = T.headAgain == true
+	local due = again or T.aligned ~= T.followers
+	for _, F in T.followers do
+		due = due or F.fresh == true
+	end
+	if not due then
+		return false
+	end
+	local turned = alignWays(T, n, again)
+	local back = false
+	for F in turned or {} do
+		back = back or not F.fresh
+	end
+	for _, F in T.followers do
+		F.fresh, F.turned = nil, nil
+	end
+	T.aligned, T.headAgain = T.followers, nil
+	return back
+end
+
+-- Heads train T the way its followers' own Speeds drive it, at its next look: a loaded world
+-- gives those back once the train is on the rails.
+function Control.headAgain(T)
+	T.headAgain = true
+end
 
 -- Records the branch follower F of train T took at its last junction, once it is past.
 local function settlePass(T, F)
@@ -1537,7 +1850,7 @@ end
 -- the rail, the direction it ran, and its speed window are forgotten.
 local function liftFollower(F)
 	F.link, F.s, F.seg, F.net, F.dir = nil, nil, nil, nil, nil
-	F.way, F.back = nil, nil
+	F.way, F.back, F.fresh = nil, nil, nil
 	F.pass, F.crossed, F.passedMount, F.passedBy = nil, nil, nil, nil
 	F.at, F.v = nil, nil
 end
@@ -1683,6 +1996,10 @@ local function wayOut(T, n, F): boolean
 	T.stopM, T.stopSide = M, r.stop.side
 	local w = walk(T, F.link, F.dir)
 	local ok = w.kind ~= "red"
+	refuse(T, nil)
+	if not ok then
+		refuse(T, whyStops(w.signal))
+	end
 	if w.kind == "block" then
 		local steps, choices = planFrom(T, w.M, w.side)
 		if steps then
@@ -1784,12 +2101,14 @@ local function placeFollowers(T, n, ctx)
 					end
 					settlePass(T, F)
 				else
-					F.link = nil
+					-- headed afresh once it is back on a rail
+					F.link, F.s, F.seg, F.dir, F.way = nil, nil, nil, nil, nil
 					offRail += 1
 				end
 			end
 		end
 	end
+	ctx.realigned = alignTrain(T, n)
 	T.placeStamp = (T.placeStamp or 0) + 1
 	ctx.placed, ctx.detached, ctx.offRail, ctx.override = placed, detached, offRail, override
 	ctx.occ = occ
@@ -1889,29 +2208,12 @@ end
 -- it stands in count as ones it has been in, so it lets go of each once it has backed out.
 
 -- Whether follower F's own Speed drives it against the way its train ran: 1 for yes, 0 for
--- no, and nil when it doesn't say (no Speed of its own, Speed 0, or turned across its rail).
+-- no, and nil when it doesn't say.
 local function drivesBack(F): number?
-	if not (F.kind == "motor" or F.kind == "rigid") or not (F.link and F.way and F.brick) then
+	local drives = F.way and drivesAlong(F)
+	if not drives then
 		return nil
 	end
-	local top = Speed.ownSpeed(F)
-	if not top or top == 0 then
-		return nil
-	end
-	local fx, fy, known = Geometry.heading(F.brick, nil)
-	if not known then
-		return nil
-	end
-	local ok, w = pcall(toWorldVector, F.grid, Vector3(fx, fy, 0))
-	if not ok then
-		return nil
-	end
-	local tx, ty, tz = Geometry.tangent(F.link, F.seg)
-	local d = w.x * tx + w.y * ty + w.z * tz
-	if math.abs(d) < TURN_AXIS then
-		return nil
-	end
-	local drives = if (d > 0) == (top > 0) then 1 else -1
 	return if drives == F.way then 0 else 1
 end
 
@@ -1947,14 +2249,13 @@ local function turnOf(T, ctx): string?
 	return if back then "set" else nil
 end
 
-local function turnAround(T, n, ctx, why: string)
-	for _, F in T.followers do
-		F.way = -F.way
-		F.dir, F.back, F.pass = F.way, 0, nil
-	end
+-- Train T, now headed the other way, lets go of the track it reserved ahead and of its
+-- route, and starts over from where it is. followers are the ones that ran with it, and occ
+-- the blocks they are in.
+local function startOver(T, followers, occ, why: string)
 	local drop = {}
 	for B in T.held do
-		if not ctx.occ[B] then
+		if not occ[B] then
 			table.insert(drop, B)
 		end
 	end
@@ -1962,10 +2263,10 @@ local function turnAround(T, n, ctx, why: string)
 		release(T, B)
 	end
 	T.been = {}
-	for B in ctx.occ do
+	for B in occ do
 		if T.held[B] then
 			local set = {}
-			for _, F in T.followers do
+			for _, F in followers do
 				set[F] = true
 			end
 			T.been[B] = set
@@ -1990,6 +2291,14 @@ local function turnAround(T, n, ctx, why: string)
 	T.chainWait, T.blocked = nil, nil
 	T.version += 1
 	log("turn", { train = T.id, why = why, dropped = #drop })
+end
+
+local function turnAround(T, ctx, why: string)
+	for _, F in T.followers do
+		F.way = -F.way
+		F.dir, F.back, F.pass = F.way, 0, nil
+	end
+	startOver(T, T.followers, ctx.occ, why)
 end
 Control.turnOf, Control.turnAround = turnOf, turnAround
 
@@ -2269,11 +2578,45 @@ local function yieldAhead(T, n, ctx)
 end
 Control.yieldAhead = yieldAhead
 
+-- the longest a train let past waits for that look, in seconds
+local LOOK_SECONDS = 2
+
+-- Whether train T, let past by the signal of another mod's kind that held it, waits a
+-- moment more for its route: the way it chose before it waited may still be taken, so it
+-- looks once for one that is free now, as a train at a Chain Signal does.
+local function looksAgain(T, ctx): boolean
+	local limit = ctx.limit
+	local s = limit and limit.signal
+	if limit and limit.kind == "red" and whyStops(s) == "hold" then
+		T.heldBy, T.looked = s, nil
+		return false
+	elseif T.heldBy == nil then
+		return false
+	end
+	local router = Control.router
+	if router and T.station and limit and limit.kind == "block" and s == T.heldBy then
+		if not T.looked then
+			T.looked = ctx.now
+			T.chainWait = ctx.now
+			return true
+		elseif router:pending(T.id) and ctx.now - T.looked < LOOK_SECONDS then
+			return true
+		end
+	end
+	T.heldBy, T.looked, T.chainWait = nil, nil, nil
+	return false
+end
+
+Control.looksAgain = looksAgain
+
 -- 7. Reserves ahead of train T: far enough to stop at its own braking rate.
 local function reserveAhead(T, n, ctx)
 	local tries = 0
+	refuse(T, nil)
+	local looks = looksAgain(T, ctx)
 	while
-		ctx.safe
+		not looks
+		and ctx.safe
 		and not ctx.err
 		and ctx.limit
 		and ctx.limit.kind == "block"
@@ -2610,7 +2953,6 @@ local function backPlan(T, ctx)
 	-- room to spare behind each follower, past what it backs
 	local want = need + 10 * scale
 	local drivers = 0
-	local dirs = {}
 	for _, F in T.followers do
 		local L = F.link
 		if not (L and F.dir) or F.kind == "servo" then
@@ -2619,7 +2961,6 @@ local function backPlan(T, ctx)
 		if F.kind ~= "free" then
 			drivers += 1
 		end
-		dirs[F] = { L, F.dir }
 		local behind = if F.dir > 0 then F.s else L.len - F.s
 		if behind < want then
 			-- the one rail behind it, in a block the train holds, with no junction between
@@ -2642,7 +2983,7 @@ local function backPlan(T, ctx)
 	if drivers == 0 then
 		return nil
 	end
-	return { M = M, side = side, F = F0, ahead = ahead, since = ctx.now, dirs = dirs }
+	return { M = M, side = side, F = F0, ahead = ahead, since = ctx.now }
 end
 
 -- Train T, stopped at its old Station, heads for its new one.
@@ -2661,13 +3002,8 @@ local function endBacking(T, why: string)
 	T.backing = nil
 	for _, F in T.followers do
 		Speed.limitFollower(F, 0)
-		local was = b.dirs[F]
-		if was and F.link then
-			-- a follower that crossed a mount backing up reads as heading back from it
-			F.dir = if F.link == was[1] then was[2] else -F.dir
-		end
 		-- backing up isn't turning around: the train runs on the way it did
-		F.way, F.back = F.dir, 0
+		F.dir, F.back = F.way, 0
 	end
 	T.ramp = 0
 	T.version += 1
@@ -2821,16 +3157,17 @@ local function route(T, n, ctx)
 	-- to a new Station at speed never has to brake harder than that rate
 	local vr = ctx.vr
 	local brake = if vr > 0 then (vr * vr / (2 * ctx.decel) + vr * ctx.tau) * 10 + ctx.margin else 0
-	-- held at a Chain Signal, a train takes a way through the chain that is free now
+	-- held at a Chain Signal, a train takes a way through the chain that is free now, and
+	-- one another mod's signal has just let past, a way through the block after it
 	local chain = nil
 	local limit = ctx.limit
-	if T.chainWait and limit and limit.kind == "block" and limit.signal and limit.signal.chain then
+	local sig = limit and limit.kind == "block" and limit.signal
+	if T.chainWait and sig and (sig.chain or sig == T.heldBy) then
 		chain = {
 			mount = limit.M,
 			side = limit.side,
 			free = function(B)
-				local h = holders[B]
-				return (h == nil or h == T) and not otherIn(B, T)
+				return openTo(B, T)
 			end,
 		}
 	end
@@ -2945,7 +3282,10 @@ local function poll(T, n, frame: number)
 	occupy(T, n, ctx)
 	local turn = turnOf(T, ctx)
 	if turn then
-		turnAround(T, n, ctx, turn)
+		turnAround(T, ctx, turn)
+	elseif ctx.realigned then
+		T.backing = nil
+		startOver(T, T.followers, ctx.occ, "aligned")
 	end
 	headFor(T, n)
 	ctx.D, ctx.lead, ctx.limit = measure(T, n, S)
@@ -3104,7 +3444,8 @@ function Control.routeState(T): (string, number?)
 		return "stuck", nil
 	end
 	local w = T.chainWait or T.stillSince
-	if w and T.limit and T.limit.kind == "block" and (T.speed or 0) < 0.3 then
+	local kind = T.limit and T.limit.kind
+	if w and (kind == "block" or kind == "red") and (T.speed or 0) < 0.3 then
 		return "waiting", os.clock() - w
 	end
 	if T.braking and T.limit and T.limit.kind ~= "clear" then
@@ -3440,8 +3781,17 @@ function Control.replaced(n, trains)
 				end
 			end
 			-- the same rail on the new network, so placement keeps to the branch it is on
-			F.link = sameRail(n, F.link)
-			F.net = if F.link then n else nil
+			local old = F.link
+			local R = sameRail(n, old)
+			F.link, F.net = R, if R then n else nil
+			if not R then
+				F.s, F.seg, F.dir, F.way = nil, nil, nil, nil
+			elseif (R.a.c ~= old.a.c or R.as ~= old.as) and F.s then
+				-- it runs from its other end now
+				F.s = R.len - F.s
+				F.seg = F.seg and math.max(1, #R.px - F.seg)
+				F.dir, F.way = F.dir and -F.dir, F.way and -F.way
+			end
 			if F.link then
 				here[F.link.block] = true
 			end
@@ -3583,6 +3933,47 @@ local function behindOf(T, followers)
 	return out
 end
 
+-- Heads the followers of train into, which from was just coupled into, one way (alignWays).
+-- A train that was headed the other way starts over before what it held is handed on, so
+-- nobody keeps the track it reserved ahead. When several trains are coupled at once, into
+-- has all their followers at the first call: F.turned keeps, for the later ones, which
+-- followers were turned.
+local function alignMerged(from, into)
+	local n = nil
+	for _, F in into.followers or {} do
+		n = n or (F.link and F.net)
+	end
+	for F in n and alignWays(into, n, false) or {} do
+		F.turned = true
+	end
+	local function restart(T, followers)
+		local turned, occ = false, {}
+		for _, F in followers do
+			turned = turned or F.turned == true
+			F.turned = nil
+			if F.link then
+				occ[F.link.block] = true
+			end
+		end
+		if turned then
+			T.backing = nil
+			startOver(T, followers, occ, "merged")
+		end
+	end
+	-- the followers into had at its last look, which reserved its track
+	local still, own = {}, {}
+	for _, F in into.followers or {} do
+		still[F] = true
+	end
+	for _, F in into.aligned or {} do
+		if still[F] then
+			table.insert(own, F)
+		end
+	end
+	restart(into, own)
+	restart(from, from.followers or {})
+end
+
 -- Train from was coupled into train into: it leaves its Station, and what it held, and its
 -- locks, go to into. The blocks behind the part at the back stay behind the whole train,
 -- so the followers of the part ahead count as having been in them; with no way to tell
@@ -3601,6 +3992,7 @@ function Control.merged(from, into)
 			table.insert(own, F)
 		end
 	end
+	alignMerged(from, into)
 	local fromAhead = aheadOf(from, into, own)
 	local rearBehind = {}
 	if fromAhead == true then

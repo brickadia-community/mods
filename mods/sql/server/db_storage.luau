@@ -41,7 +41,7 @@ function M.make(P)
 			and (not string.find(text, "\237", 1, true) or isFieldText(text))
 	end
 	local NOT_FIELD_TEXT = "can't write %s: %s would hold text that isn't UTF-8, which its "
-		.. "storage can't keep; store such text as hex()"
+		.. "storage can't keep;\nstore such text as hex()"
 
 	------------------------------------------------------------------------------
 	-- Compressed pages
@@ -1818,7 +1818,7 @@ function M.make(P)
 	end
 
 	Tbl.TOO_MANY_INDEXES =
-		"too many indexes on %s: the most is %d, UNIQUE and PRIMARY KEY constraints included"
+		"too many indexes on %s: the most is %d,\nUNIQUE and PRIMARY KEY constraints included"
 
 	-- Runs f, a change to what was read of the table; if it raises (at the time limit, say),
 	-- what was read is forgotten, so the next statement reads the storage as it is.

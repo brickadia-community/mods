@@ -173,8 +173,8 @@ local rows = db:query("SELECT player FROM scores ORDER BY points DESC LIMIT 3")
 
 ### `db:try(sql, params?, opts?)`
 
-Never raises. Returns `true, result` or `false, message`. Here `result` is the raw form:
-`columns`, `data` (rows as lists, NULL as `Sql.NULL`, or `nil` for statements that
+Never raises. Returns `true, result` or `false, message, position`. Here `result` is the raw
+form: `columns`, `data` (rows as lists, NULL as `Sql.NULL`, or `nil` for statements that
 return no rows), `changes`, `lastInsertId`, `kind` (`"select"`, `"insert"`, `"createTable"`,
 `"begin"` and so on), `scanned` (rows visited), and with several statements `results`.
 
@@ -187,10 +187,27 @@ else
 end
 ```
 
+`position` is where in `sql` the error starts, counted in bytes from 1, so you can pass it to
+`string.sub` to show the player what to fix. It is `#sql + 1` when the text ends too early, and
+`nil` when the error has no one place, such as a failed constraint or a limit. With
+[several statements](#several-statements) it counts from the start of the whole text.
+
+```lua
+local sql = "SELECT nme FROM scores"
+local ok, message, position = db:try(sql)
+if not ok and position then
+    print(message .. " at: " .. string.sub(sql, position))
+end
+```
+
+The logic gates' **Error Position** counts characters from 0 instead, to match the game's text
+gates. Long messages have line breaks in them, so they fit on a text display.
+
 ### `db:run(sql, params?, opts?)`
 
-Like `try`, but raises the error as a table `{ dbError = message }`. `Sql.errorText(e)`
-turns any raised value into its message.
+Like `try`, but raises the error as a table `{ dbError = message, position = position }`.
+`Sql.errorText(e)` turns any raised value into its message, and `Sql.errorPosition(e)` gives
+its position, or `nil`.
 
 ### `db:tableNames()`
 

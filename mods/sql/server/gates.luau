@@ -164,7 +164,7 @@ local function fieldSafe(s: string, memo): boolean
 end
 
 local UNSAFE = "%s can't hold the result: it has a NUL character or bytes "
-	.. "that aren't UTF-8; leave that value out of the result"
+	.. "that aren't UTF-8;\nleave that value out of the result"
 
 -- Checks every text a run would write, outputs and variables, before the first write, so a
 -- run that can't write all of them fails with its outputs as they were. Returns the reason,
@@ -212,6 +212,27 @@ end
 local function setError(c, text: string)
 	if not setField(c, "Error", errorField(text)) then
 		setField(c, "Error", UNWRITABLE)
+	end
+end
+
+-- Error Position when the last run worked, or its error has no place in the SQL: what the
+-- game's Find in String gives for text it can't find.
+local NO_POSITION = -1
+
+-- Error Position for an error at byte at (from 1) of sql, or nil: the characters before it, as
+-- the game's text logic gates count them.
+local function charsBefore(sql: string, at: number?): number?
+	if not at then
+		return nil
+	end
+	return utf8.len(sql, 1, at - 1) or at - 1
+end
+Gates.charsBefore = charsBefore
+
+-- Writes a gate's Error Position, when it has one.
+local function setPosition(c, info, position: number?)
+	if info.position then
+		setField(c, "ErrorPosition", position or NO_POSITION)
 	end
 end
 
@@ -279,7 +300,8 @@ end
 
 -- Each exec gate: read(c) runs in the gate's call and keeps what the run needs (its inputs
 -- and wired variables); run(job, opts) runs later, from the queue, and returns the outputs
--- and the variable writes, or false and why. A write is { variable, value, port name }.
+-- and the variable writes, or false, why, whether a run on a fresh tick can get further, and
+-- Error Position. A write is { variable, value, port name }.
 local GATES = {}
 
 local storageWrite
@@ -304,9 +326,9 @@ end
 -- The run of a query gate: its statement, then its outputs.
 local function queryRun(job, opts)
 	job.checked = nil
-	local ok, res = runSql(job, opts)
+	local ok, res, at = runSql(job, opts)
 	if not ok then
-		return false, res
+		return false, res, false, charsBefore(job.sql, at)
 	end
 	local checked = job.checked
 	job.checked = nil
@@ -403,7 +425,7 @@ GATES.query = {
 	run = queryRun,
 }
 
-local LOADING = "the table is still being read (%s of %s pages so far); "
+local LOADING = "the table is still being read (%s of %s pages so far);\n"
 	.. "run again once the SQL Table gate's Ready is true"
 
 -- The database of a row gate's table and the table's name, or nil, the reason, and true
@@ -416,7 +438,7 @@ local function tableDb(t, opts)
 	local mv = Database.storageOf(t)
 	if not mv then
 		return nil,
-			"the SQL Table gate's Storage isn't wired to a Map Var or SQL Table Storage brick"
+			"the SQL Table gate's Storage isn't wired\nto a Map Var or SQL Table Storage brick"
 	end
 	local info = Database.inspect(Database.storageFor(mv), false, opts.maxTime)
 	if info.status == "loading" then
@@ -484,11 +506,9 @@ GATES.set_row = {
 		if not db then
 			return false, name, loading
 		end
-		local ok, id = pcall(function()
-			return db:table(name, rest(opts)):set(job.key, job.values)
-		end)
+		local ok, id = db:table(name, rest(opts)):trySet(job.key, job.values)
 		if not ok then
-			return false, Database.errorText(id)
+			return false, id
 		end
 		return {
 			SavedKey = integer.tonumber(if typeof(id) == "integer" then id else integer.create(id)),
@@ -514,8 +534,8 @@ GATES.delete_row = {
 	end,
 }
 
-local COUNT_WHERE = "Where must be a condition alone: with GROUP BY, HAVING, LIMIT, or "
-	.. "another SELECT after it, the count isn't the number of rows that match"
+local COUNT_WHERE = "Where must be a condition alone:\nwith GROUP BY, HAVING, LIMIT, or "
+	.. "another SELECT after it,\nthe count isn't the number of rows that match"
 
 -- Whether sql, the statement Count Rows makes, counts the rows that match its condition:
 -- one SELECT with nothing after WHERE. One that doesn't parse fails as it runs.
@@ -543,16 +563,20 @@ GATES.count_rows = {
 			return false, name, loading
 		end
 		local sql = "SELECT count(*) FROM " .. quoteName(name)
-		local where = job.where
+		local where, before = job.where, #sql
 		if type(where) == "string" and string.find(where, "%S") then
-			sql ..= " WHERE " .. where
+			sql ..= " WHERE "
+			before = #sql
+			sql ..= where
 			if not countOnly(sql, opts) then
 				return false, COUNT_WHERE
 			end
 		end
-		local ok, res = db:try(sql, nil, rest(opts))
+		local ok, res, at = db:try(sql, nil, rest(opts))
 		if not ok then
-			return false, res
+			-- an error in what comes before the condition has no place in Where
+			local inWhere = if at and at > before then at - before else nil
+			return false, res, false, charsBefore(where, inWhere)
 		end
 		local row = res.data and #res.data == 1 and res.data[1]
 		local n = row and row[1]
@@ -565,7 +589,8 @@ GATES.count_rows = {
 
 Gates.GATES = GATES
 
--- Display names of each gate's ports, for the messages of unsafeText.
+-- Display names of each gate's ports, for the messages of unsafeText, and whether it has an
+-- Error Position.
 local INFO = {}
 Gates.INFO = INFO
 for _, g in Specs do
@@ -573,7 +598,7 @@ for _, g in Specs do
 	for _, p in g.ports do
 		display[p.name] = p.display
 	end
-	INFO[g.id] = { display = display }
+	INFO[g.id] = { display = display, position = display.ErrorPosition ~= nil }
 end
 
 -- The run queue ---------------------------------------------------------------------------
@@ -636,7 +661,7 @@ local function rollover()
 	used = math.max(used - budgetMs(), 0)
 end
 
-local ON_STORAGE = "%s is wired to the storage of a table, which a gate never writes to; "
+local ON_STORAGE = "%s is wired to the storage of a table, which a gate never writes to;\n"
 	.. "wire it to a Map Var of its own"
 
 -- The reason a run can't write its Vars when one of them holds a table, or nil.
@@ -680,16 +705,22 @@ local function writeVars(writes)
 	return ok, err
 end
 
+-- Ends a run that failed; position is its Error Position, when the error has one.
+local function failJob(job, err: string, position: number?)
+	setPosition(job.c, job.info, position)
+	job.run:fail(err)
+end
+
 local function runJob(job, limit: number): boolean
 	-- set by a query gate's run whose outputs and writes were checked before its changes
 	-- were kept
 	job.passed = false
-	local ok, values, writes, again =
+	local ok, values, writes, again, position =
 		pcall(job.gate.run, job, { maxTime = limit, started = os.clock(), oneStatement = true })
 	-- the run may have changed tables or read outside changes: their gates poll soon
 	pcall(Gates.touched, job)
 	if not ok then
-		job.run:fail(Database.errorText(values))
+		failJob(job, Database.errorText(values))
 		return true
 	end
 	if values == false then
@@ -710,19 +741,20 @@ local function runJob(job, limit: number): boolean
 			job.retried = true
 			return false
 		end
-		job.run:fail(err)
+		failJob(job, err, position)
 		return true
 	end
 	local bad = not job.passed and (storageWrite(writes) or unsafeText(job.info, values, writes))
 	if bad then
-		job.run:fail(bad)
+		failJob(job, bad)
 		return true
 	end
 	local wrote, err = writeVars(writes)
 	if not wrote then
-		job.run:fail(Database.errorText(err))
+		failJob(job, Database.errorText(err))
 		return true
 	end
+	setPosition(job.c, job.info, nil)
 	job.run:finish(values, {})
 	return true
 end
@@ -736,7 +768,7 @@ local function step(job, limit: number): boolean
 	local ok, ended = pcall(runJob, job, limit)
 	spend(t0, job.owner)
 	if not ok then
-		pcall(job.run.fail, job.run, Database.errorText(ended))
+		pcall(failJob, job, Database.errorText(ended))
 		return true
 	end
 	return ended
@@ -789,7 +821,7 @@ end
 local function queued(id: string)
 	local gate = GATES[id]
 	local info = INFO[id]
-	return function(c)
+	local function start(c)
 		ticker:ensure()
 		-- the runs of removed gates stop counting first: their onStop retires them
 		if
@@ -803,11 +835,13 @@ local function queued(id: string)
 		if onStorage then
 			return false, onStorage
 		end
-		job.gate, job.info, job.stopped, job.retried = gate, info, false, false
+		job.c, job.gate, job.info, job.stopped, job.retried = c, gate, info, false, false
 		job.owner = if Helpers.ownerOf then Helpers.ownerOf(c) else nil
 		job.run = kit:later(c, function()
 			job.stopped = true
 			retire(job)
+			-- the gate runner itself fails a run that a script reload stopped
+			setPosition(c, info, nil)
 		end)
 		if #queue - head + 1 >= 2 * MAX_WAITING then
 			compact()
@@ -817,6 +851,16 @@ local function queued(id: string)
 		live += 1
 		drainSoon()
 		return job.run
+	end
+	return function(c)
+		local ok, run, why = pcall(start, c)
+		if not ok or run == false then
+			setPosition(c, info, nil)
+		end
+		if not ok then
+			error(run, 0)
+		end
+		return run, why
 	end
 end
 
@@ -871,9 +915,9 @@ local countedFor = {}
 local held, heldOf = {}, {}
 local heldAt, heldFreed = 0, false
 
-local HELD_TABLE = "This owner has too many SQL Table gates: the outputs of at most %d "
+local HELD_TABLE = "This owner has too many SQL Table gates:\nthe outputs of at most %d "
 	.. "are kept up to date"
-local HELD_HUB = "This owner has too many SQL Database gates: the outputs of at most %d "
+local HELD_HUB = "This owner has too many SQL Database gates:\nthe outputs of at most %d "
 	.. "are kept up to date"
 
 -- PUBLIC (0), shared by scripts and by players allowed to paste without ownership, counts
@@ -1146,7 +1190,7 @@ local function pollTable(c, p, limit: number)
 end
 Gates.pollTable = pollTable
 
-local TOO_MANY_TABLES = "too many tables: %d SQL Table gates are wired and a SQL "
+local TOO_MANY_TABLES = "too many tables: %d SQL Table gates are wired\nand a SQL "
 	.. "Database gate takes at most %d, so its queries fail"
 
 local function pollHub(c)

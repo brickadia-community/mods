@@ -78,6 +78,24 @@ return function(T)
 		)
 	end)
 
+	describe("Train Controller ports", function()
+		it("keep their places: Waiting For, the newest, comes last", function()
+			local names = {}
+			for _, g in require("../../define/train_specs") :: { any } do
+				if g.id == "train_controller" then
+					for _, entry in g.ports do
+						table.insert(names, entry.exec or Spec.port(entry).name)
+					end
+				end
+			end
+			expect(table.concat(names, " ")).toBe(
+				"Station PreviousCar TrainName TopSpeed Acceleration Braking BranchUp BranchDown "
+					.. "NextCar Arrived Blocked LastStation SecondsAtStation Speed HeldTopSpeed "
+					.. "DistanceToStation Failed Error Departed FrontOffset WaitingFor"
+			)
+		end)
+	end)
+
 	describe("error messages", function()
 		it(`keep every fixed message at {MAX_BYTES} bytes or less`, function()
 			local list = {}
@@ -102,6 +120,8 @@ return function(T)
 				{ where = "no track", text = Stations.noTrack(LONG) },
 				{ where = "all full", text = Stations.allFull(LONG) },
 				{ where = "train label", text = label },
+				{ where = "room at", text = Stations.roomAt(LONG) },
+				{ where = "way to", text = Stations.wayTo(LONG) },
 				{
 					where = "controller error",
 					text = Stations.controllerError(LONG, Stations.allFull(LONG)),

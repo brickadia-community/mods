@@ -24,6 +24,7 @@ for _, file in
 		require("@self/j_junctions"),
 		require("@self/t_junction"),
 		require("@self/u_turning"),
+		require("@self/pre_signals"),
 	}
 do
 	for key, L in file do
@@ -57,6 +58,22 @@ local RUNS = {
 	{ name = "T", keys = { "T" }, seconds = 90, crossings = 4 },
 	-- a train holding a chain backs away from it, and the train waiting for it takes it
 	{ name = "U", keys = { "U" }, seconds = 60 },
+	-- signal kinds another mod adds: only in a world that requires train_pre_signals
+	{
+		name = "PS",
+		keys = { "PS" },
+		seconds = 240,
+		stops = true,
+		trainStops = false,
+		needs = "train_pre_signals:entry_signal",
+	},
+	{
+		name = "PL",
+		keys = { "PL" },
+		seconds = 90,
+		crossings = 2,
+		needs = "train_pre_signals:entry_signal",
+	},
 }
 
 return Run.suite(LAYOUTS, RUNS, "train_signals_layouts")

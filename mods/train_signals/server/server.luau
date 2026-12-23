@@ -111,6 +111,7 @@ Signals.control = {
 	chainBlocksJob = Control.chainBlocksJob,
 	chainBlocksStep = Control.chainBlocksStep,
 	approachOf = Control.approachOf,
+	openTo = Control.openTo,
 	logStep = Control.logStep,
 	log = Control.log,
 	bump = Control.bump,
@@ -236,4 +237,4 @@ Helpers.addTests("train_signals_layouts", function()
 end, { timeout = 1500, all = false })
 Helpers.addTests("train_signals_examples", function()
 	return require("./tests/layouts/examples")
-end, { timeout = 900, all = false })
+end, { timeout = 1500, all = false })

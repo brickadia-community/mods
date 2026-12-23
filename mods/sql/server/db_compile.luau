@@ -7,7 +7,8 @@ require("./db_stamp").loaded = os.clock()
 local M = {}
 
 function M.make(P)
-	local NULL, fail, LIMITS, MAX_TEXT, run = P.NULL, P.fail, P.LIMITS, P.MAX_TEXT, P.run
+	local NULL, fail, failAt, LIMITS, MAX_TEXT, run =
+		P.NULL, P.fail, P.failAt, P.LIMITS, P.MAX_TEXT, P.run
 	local V = P.values
 	local asReal, BOOL, charge, compare = V.asReal, V.BOOL, V.charge, V.compare
 	local convert, fromLua, I0, I1 = V.convert, V.fromLua, V.I0, V.I1
@@ -324,7 +325,7 @@ function M.make(P)
 	-- query a subquery is in. A lookup with a table name finds its source through
 	-- scope.byAlias, made on the first one. Returns the source index, the column index and
 	-- the source, or nil when this scope has no such column.
-	local function lookupIn(scope, tblName: string?, lname: string, name: string)
+	local function lookupIn(scope, tblName: string?, lname: string, name: string, at: number?)
 		if tblName then
 			local byAlias = scope.byAlias
 			if not byAlias then
@@ -362,7 +363,8 @@ function M.make(P)
 				end
 				if ci ~= nil then
 					if found then
-						fail(
+						failAt(
+							at,
 							"ambiguous column name: %s",
 							if tblName then tblName .. "." .. name else name
 						)
@@ -384,16 +386,17 @@ function M.make(P)
 	-- finds a result column alias of a query around it, as in SQLite: a query sets
 	-- scope.outerAliases, { exprs, fns, ctx }, while those compile, and an alias comes after
 	-- the columns of its query's tables. The fifth result is then the scope whose alias it
-	-- is, and the first three are nil.
-	local function findColumn(scope, tblName: string?, name: string, aliases: boolean?)
+	-- is, and the first three are nil. at is where the name is in the statement's text, for
+	-- errors.
+	local function findColumn(scope, tblName: string?, name: string, aliases: boolean?, at: number?)
 		local lname = string.lower(name)
 		local depth = 0
 		local s = scope
 		while s do
-			local si, ci, src = lookupIn(s, tblName, lname, name)
+			local si, ci, src = lookupIn(s, tblName, lname, name, at)
 			if si then
 				if s.limit and si > s.limit then
-					fail("ON clause references tables to its right")
+					failAt(at, "ON clause references tables to its right")
 				end
 				return si, ci, src, depth, nil
 			end
@@ -405,9 +408,9 @@ function M.make(P)
 			depth += 1
 		end
 		if tblName then
-			fail("no such column: %s.%s", tblName, name)
+			failAt(at, "no such column: %s.%s", tblName, name)
 		end
-		fail("no such column: %s", name)
+		failAt(at, "no such column: %s", name)
 	end
 
 	-- Whether a source of this scope itself (not of an outer one) has a column of this name.
@@ -535,10 +538,11 @@ function M.make(P)
 	-- The aggregate that SQLite's "misuse of aggregate" names for a grouped SELECT's WHERE and
 	-- ON, given their AND terms in order (WHERE's, then each ON's): SQLite codes the terms
 	-- that read no column of the SELECT first, and stops after them when one fails, then the
-	-- others; the last aggregate it codes is the one named. Nil when only subqueries have one.
-	local function misuseName(terms, scope, aliases): string?
+	-- others; the last aggregate it codes is the one named. Returns its call's node, or nil when
+	-- only subqueries have one.
+	local function misusedCall(terms, scope, aliases)
 		local first, other = nil, nil
-		-- what each alias's expression gives on its own: { name, its position, reads }, so an
+		-- what each alias's expression gives on its own: { call, its position, reads }, so an
 		-- alias used many times is walked once
 		local inAlias = {}
 		for _, t in terms do
@@ -579,7 +583,7 @@ function M.make(P)
 				elseif k == "call" and isAggCall(n) then
 					local p, sub = pos or n.s, if pos then n.s else 0
 					if p > bestPos or (p == bestPos and sub > bestSub) then
-						best, bestPos, bestSub = n.written or n.name, p, sub
+						best, bestPos, bestSub = n, p, sub
 					end
 				elseif k == "insel" then
 					visit(n.a, pos)
@@ -653,7 +657,7 @@ function M.make(P)
 				local ci = scope.excluded.colIdx[lname] or (ROWID_NAMES[lname] and 0)
 				return if ci then colAffinity({ tbl = scope.excluded }, ci) else nil
 			end
-			local _, ci, src, _, as = findColumn(scope, n.tbl, n.name, true)
+			local _, ci, src, _, as = findColumn(scope, n.tbl, n.name, true, n.s)
 			if as then
 				return affinityOf(as.outerAliases.exprs[string.lower(n.name)], as)
 			end
@@ -892,7 +896,7 @@ function M.make(P)
 					ci = 0
 				end
 				if ci == nil then
-					fail("no such column: excluded.%s", n.name)
+					failAt(n.s, "no such column: excluded.%s", n.name)
 				end
 				return function(e)
 					return e.excluded[ci]
@@ -906,7 +910,8 @@ function M.make(P)
 				if a and not hasLocal(ctx.scope, n.name) then
 					-- in an aggregate's arguments, an alias of an aggregate is an error
 					if ctx.inAgg and aliasAgg(a) then
-						fail(
+						failAt(
+							n.s,
 							"misuse of aliased aggregate %s",
 							ctx.aliasNames and ctx.aliasNames[lname] or n.name
 						)
@@ -917,7 +922,7 @@ function M.make(P)
 					return aliasUse(a, ctx.aliasFns[lname])
 				end
 			end
-			local si, ci, _, depth, as = findColumn(ctx.scope, n.tbl, n.name, true)
+			local si, ci, _, depth, as = findColumn(ctx.scope, n.tbl, n.name, true, n.s)
 			local refs = ctx.aggRefs
 			if as then
 				-- an alias of the query `depth` scopes up, worked out on that query's row
@@ -926,13 +931,17 @@ function M.make(P)
 				local a = oa.exprs[lname]
 				-- in an aggregate's arguments of that query, as in the query's own
 				if as.inAggArgs and aliasAgg(a) then
-					fail("misuse of aliased aggregate %s", oa.names and oa.names[lname] or n.name)
+					failAt(
+						n.s,
+						"misuse of aliased aggregate %s",
+						oa.names and oa.names[lname] or n.name
+					)
 				end
 				if oa.grouped and aliasAgg(a) then
 					-- in that query's WHERE or ON: an error once that query has compiled
 					local why = oa.misuse and oa.misuse[lname]
 					if why == nil then
-						why = misuseName({ a }, as, NO_ALIASES) or false
+						why = misusedCall({ a }, as, NO_ALIASES) or false
 						oa.misuse = oa.misuse or {}
 						oa.misuse[lname] = why
 					end
@@ -1010,7 +1019,7 @@ function M.make(P)
 				return x[si][ci]
 			end
 		elseif k == "star" then
-			fail("%s.* is only allowed in a result column list", n.tbl)
+			failAt(n.s, "%s.* is only allowed in a result column list", n.tbl)
 		elseif k == "un" then
 			local f = compile(n.a, ctx)
 			if n.op == "-" then
@@ -1041,7 +1050,7 @@ function M.make(P)
 		elseif k == "bin" then
 			local op = n.op
 			if ARROWS[op] then
-				needJson("the " .. op .. " operator")
+				needJson("the " .. op .. " operator", n.s)
 			end
 			local fa, fb = compile(n.a, ctx), compile(n.b, ctx)
 			if ARROWS[op] then
@@ -1315,7 +1324,7 @@ function M.make(P)
 				return if m ~= neg then I1 else I0
 			end
 		elseif k == "regexp" then
-			needRegex("REGEXP")
+			needRegex("REGEXP", n.s)
 			local fa, fp = compile(n.a, ctx), compile(n.pat, ctx)
 			local neg = n.neg
 			return function(e)
@@ -1359,7 +1368,7 @@ function M.make(P)
 			local name = n.name
 			if isAggCall(n) then
 				if not ctx.aggs or ctx.inAgg then
-					fail("misuse of aggregate function %s()", n.written or name)
+					failAt(n.s, "misuse of aggregate function %s()", n.written or name)
 				end
 				local inner = table.clone(ctx)
 				inner.aggs, inner.inAgg, inner.aggRefs, inner.aliasMemo = nil, true, {}, nil
@@ -1374,13 +1383,14 @@ function M.make(P)
 				sc.inAggArgs = wasIn
 				if inner.aggRefs.outer and not inner.aggRefs.here then
 					-- SQLite would count it in the outer query
-					fail(
+					failAt(
+						n.s,
 						"an aggregate of only an outer query's columns is not supported %s",
 						"in a subquery"
 					)
 				end
 				if name == "count" and not n.star and #argFns ~= 1 then
-					fail("wrong number of arguments to function count()")
+					failAt(n.s, "wrong number of arguments to function count()")
 				end
 				if
 					(
@@ -1391,22 +1401,22 @@ function M.make(P)
 						or name == "max"
 					) and #argFns ~= 1
 				then
-					fail("wrong number of arguments to function %s()", name)
+					failAt(n.s, "wrong number of arguments to function %s()", name)
 				end
 				if name == "group_concat" or name == "string_agg" then
 					if #argFns < 1 or #argFns > 2 then
-						fail("wrong number of arguments to function %s()", name)
+						failAt(n.s, "wrong number of arguments to function %s()", name)
 					end
 				end
 				local jsonArgs = JSON_AGGS[name]
 				local flags = nil
 				if jsonArgs then
-					needJson(name)
+					needJson(name, n.s)
 					if n.star or #argFns ~= jsonArgs then
-						fail("wrong number of arguments to function %s()", name)
+						failAt(n.s, "wrong number of arguments to function %s()", name)
 					end
 					if n.distinct and jsonArgs > 1 then
-						fail("DISTINCT aggregates must have exactly one argument")
+						failAt(n.s, "DISTINCT aggregates must have exactly one argument")
 					end
 					-- each argument's form that tells whether it is JSON text, as jsonForm reads
 					-- them, sets its flag as the row's value is read
@@ -1441,7 +1451,7 @@ function M.make(P)
 			end
 			local f = FUNCS[name]
 			if not f then
-				fail("no such function: %s", name)
+				failAt(n.s, "no such function: %s", name)
 			end
 			local vol = VOLATILE[name]
 			if vol == true or (vol and vol(n)) then
@@ -1454,9 +1464,9 @@ function M.make(P)
 			end
 			local need = NEEDS[name]
 			if need then
-				need(name)
+				need(name, n.s)
 			end
-			FUNC_ARITY[name](#n.args)
+			FUNC_ARITY[name](#n.args, n.s)
 			local argFns = {}
 			for i, a in n.args do
 				argFns[i] = compile(a, ctx)
@@ -1611,7 +1621,7 @@ function M.make(P)
 		hashKey = hashKey,
 		hasAgg = hasAgg,
 		independent = independent,
-		misuseName = misuseName,
+		misusedCall = misusedCall,
 		numAff = numAff,
 		SUBS = SUBS,
 		textAff = textAff,

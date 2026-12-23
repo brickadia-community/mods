@@ -71,6 +71,29 @@ The rails between signals form one block. These rules of thumb follow
   input instead.
   While a train has a junction reserved, its branch can't change.
 
+### Two trains in one junction
+
+Only one train at a time can be in a block. If a whole junction is one block, a train in it
+holds up every other train, even one whose way doesn't touch its own. Signals inside the
+junction split it into smaller blocks.
+
+![Two tracks joined by a crossover, with a Chain Signal halfway along it that splits the junction into a block for each track](images/split-junction.svg)
+
+For two tracks that run the same way, with a crossover between them:
+
+1. On each track, put a Chain Signal before the junction and a Rail Signal after it.
+2. Put a rail mount halfway along the crossover, and a Chain Signal on it for the way
+   trains cross.
+3. Keep the two tracks at least 13 studs apart. The middle of the crossover is then more
+   than 6 studs from both, so it shares a block with neither.
+
+Trains that stay on their own tracks now go through at the same time. A train that crosses
+over needs both blocks, and waits until both are free. To check your build, color the rails
+with the [Rail Block Color Tool](#rail-block-color-tool): the two tracks get different
+colors.
+
+Tracks that cross each other flat always share a block, so signals can't split those.
+
 ## Gates
 
 Each gate has ports on its body only for the ones most builds wire. The ports marked
@@ -101,7 +124,12 @@ red when a train is in it, Force Red is on, or it has an error.
 A [Chain Signal](https://wiki.factorio.com/Rail_chain_signal) lets a train past only
 when the track is clear all the way to the block past the next Rail Signal, or to the
 train's Station. It shows green when every way out ahead is free, blue when only some
-are (whether a train goes depends on where it's going), and red when none is.
+are (whether a train goes depends on where it's going), and red when none is. A way that
+runs into the back of a signal is no way out, so when each one does, the light is red.
+
+Other mods can [add signals](api.md#add-your-own-signals) that work with these.
+[Train Pre-Signals](../../train_pre_signals/docs/README.md) adds the entry, exit, and combo
+signals of OpenTTD.
 
 ### Station
 
@@ -153,6 +181,7 @@ the front is whichever end the train is heading toward.
 | Arrived (out) | exec | Pulses once the train has come to a full stop at its Station. |
 | Departed (out) | exec | Pulses when the train departs from the Station it arrived at. |
 | Blocked (out, menu) | boolean | Whether the train waits at a signal, behind a train, or for room at its Station. |
+| Waiting For (out, menu) | text | What it waits for while Blocked is on: the Name of the train in its way, "a signal with Force Red on", "a signal that faces the other way", "room at *Station*", or "a way to *Station*". A train with no Name shows as "train" and its number. A signal from another mod can show a text of its own. Empty when Error says why the train is stopped. |
 | Last Station (out) | text | The last Station it stopped at. |
 | Seconds at Station (out) | number | Counts up while it stands at its Station. |
 | Speed (out, menu) | number | Its speed, in studs per second. |
@@ -187,7 +216,7 @@ To visit `A`, `B`, and `C` in turn and stop 4 seconds at each:
 2. Wire the controller's **Seconds at Station** into a **Greater/Equal** gate's Input A,
    with Input B at 4.
 3. Wire its Output into an **Edge Detector (Exec)**, and On Rising Edge into a
-   **Counter**'s Exec, with Count at 3.
+   **Counter**'s Exec. Set its Count to 3, the number of Stations.
 4. Wire the Counter's Output into a **Get Array Element**'s Index, the Array Variable
    into its Array Var Ref, and a **Clock**'s Pulse into its Exec.
 5. Wire Get Array Element's Value through a **Buffer (Ticks)** into the controller's
@@ -201,6 +230,39 @@ over the lanes: a train takes a lane no other train is heading for, and one wait
 Chain Signal before the lot takes any lane that is free. With no lane free, it waits until
 one is. Set each lane's Limit to 1 to keep a lane for one train at a time; then a train
 with every lane taken waits at the signal before the lot with Blocked on.
+
+### Stations at the end of a line
+
+A train can leave a dead end the way it came, driving backward. It needs Motor followers
+that run at their own Speed, without an engine.
+
+![A two-way track that splits into two platforms, each with a Station at its end and a Rail Signal in and a Chain Signal out at its entrance](images/dead-end-stations.svg)
+
+The track:
+
+1. Turn the last rail mount of each platform so its Front faces the end of the track, and
+   wire its Train Nearby into the Station's Mount Nearby Train. That mount needs no signal.
+2. On the mount at the platform's entrance, put a Rail Signal for trains coming in and a
+   Chain Signal for trains going out. Make the platform longer than your longest train.
+3. Give the platforms at one end the same Station Name, and set each Station's Limit to 1.
+   Run at least one train fewer than there are platforms in all, or every train ends up
+   waiting for another to leave.
+4. The track between the platforms is two-way, so any other signals along it are
+   [Chain Signals, one for each direction](#where-to-put-signals).
+
+The train, going back and forth between `East` and `West`, with every Motor follower facing
+`East`:
+
+1. Build the [schedule](#schedules) with those two Stations, and set the Counter's Count
+   to 2.
+2. Wire Get Array Element's Value into Input A of an **Equal** gate too, and set its Input B
+   to `West`.
+3. Wire Equal's Output into a **Select** gate's Select B. Set Input A to the train's speed,
+   such as 70, and Input B to the same speed below 0, such as -70.
+4. Wire Select's Output into the Speed of every Motor on the train.
+
+At each stop, the train turns around, looks for its way to the next Station, and leaves once
+the track out is free.
 
 ### Level crossings
 
@@ -285,7 +347,7 @@ Front, Backward Branch for its Back). Right click instead for a Chain Signal.
 
 - Shoot the same kind again at that mount and side to remove the signal.
 - Shoot with the other button to switch a Rail Signal to a Chain Signal, or back.
-- A side that already has a signal you wired yourself stays as it is.
+- A side that already has a signal you wired yourself, or one from another mod, stays as it is.
 
 Each shot is one Ctrl+Z, and its shots do no damage. You can only place signals where you
 may build, and they only fit full-size rail mounts.
@@ -293,7 +355,9 @@ may build, and they only fit full-size rail mounts.
 ## Trains and routing
 
 Give each grid of a train one rail follower, and join cars with a ball joint halfway
-between their followers. Rail Follower, Motor, Rigid, and Servo followers all work.
+between their followers. Rail Follower, Motor, Rigid, and Servo followers all work. If a
+stopped train creeps along, a joint is under strain: rebuild it with the cars level and the
+right distance apart.
 
 A train sent to a Station takes the
 [shortest free way](https://wiki.factorio.com/Railway/Train_path_finding) there. Busy
@@ -316,12 +380,12 @@ the train stops at a Station again.
 
 A train that turns around lets go of the track it reserved ahead, reserves track the way
 it now goes, and looks for the way to its Station from there. It turns around once it has
-gone 3 studs back (a fifth of that on micro rails), as when its Speed turns negative or something pushes it, so a train
-rocking as it stops keeps its track. A train standing still turns around as soon as its
-followers' Speed is set to drive it the other way. Going back, it still stops before a
-signal it would pass the wrong way and before track another train holds. A train pushed
-onto track another train holds is stopped there, and its Train Controller's Error says
-so, until the other train leaves that track.
+gone 3 studs back (a fifth of that on micro rails), as when its Speed turns negative or
+something pushes it, so a train rocking as it stops keeps its track. A train standing
+still turns around as soon as its followers' Speed is set to drive it the other way. Going
+back, it still stops before a signal it would pass the wrong way and before track another
+train holds. A train pushed onto track another train holds is stopped there, and its Train
+Controller's Error says so, until the other train leaves that track.
 
 The mod slows a train by lowering its followers' Speed (Top Speed on Servo followers).
 The Train Controller keeps their own speed, so a world saved while a train is slowed gives

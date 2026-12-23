@@ -81,6 +81,23 @@ local function allFull(station: string): string
 end
 Stations.noTrack, Stations.allFull = noTrack, allFull
 
+-- What Waiting For shows when it isn't a train's name
+local FORCE_RED = "a signal with Force Red on"
+local FACING_AWAY = "a signal that faces the other way"
+local RED_SIGNAL = "a red signal"
+Stations.WAITS = {
+	FORCE_RED = FORCE_RED,
+	FACING_AWAY = FACING_AWAY,
+	RED_SIGNAL = RED_SIGNAL,
+}
+local function roomAt(station: string): string
+	return `room at {nameIn(station)}`
+end
+local function wayTo(station: string): string
+	return `a way to {nameIn(station)}`
+end
+Stations.roomAt, Stations.wayTo = roomAt, wayTo
+
 -- The error a Train Controller of the train named trainName shows for err: the name first.
 local function controllerError(trainName: string?, err: string): string
 	if err ~= "" and trainName then
@@ -210,6 +227,7 @@ local function syncStops()
 			return tostring(a.id) < tostring(b.id)
 		end)
 		Control.router:setStops(list)
+		Control.stopsMoved(Network.current())
 	end
 end
 
@@ -407,6 +425,10 @@ local function keepOwnSpeeds(T, head, list, net, now: number)
 				r.ownPending = {}
 			end
 			head.ownPending = Speed.restoreOwn(T, entries, head.grid, net)
+			if #head.ownPending < #entries then
+				-- a saved Speed below 0 drives it backward
+				Control.headAgain(T)
+			end
 			T.ownWritten = nil
 		end
 	end
@@ -465,6 +487,30 @@ local function blockedOf(T): boolean
 		and not T.parked
 		and (T.speed or 0) < 0.3
 		and (k == "block" or k == "red" or k == "train" or k == "against")
+end
+
+-- What a Train Controller's Waiting For shows for train T: nothing while Blocked is off, or
+-- when Error says why the mod stopped the train.
+local function waitingFor(T): string
+	if T.error or not blockedOf(T) then
+		return ""
+	end
+	local what, U = Control.waitOf(T)
+	if what == "train" and U then
+		return Control.trainLabel(U)
+	elseif what == "red" then
+		return FORCE_RED
+	elseif what == "hold" then
+		-- a signal of another mod: what its check says the train waits for
+		return if type(U) == "string" then U else RED_SIGNAL
+	elseif what == "against" then
+		return FACING_AWAY
+	elseif what == "full" and T.station then
+		return roomAt(T.station)
+	elseif what == "route" and T.station then
+		return wayTo(T.station)
+	end
+	return ""
 end
 
 -- The update -------------------------------------------------------------------------------
@@ -560,6 +606,7 @@ Stations.handleQueue = handleQueue
 -- for the tests
 Stations.readStation, Stations.stationError = readStation, stationError
 Stations.trainError, Stations.blockedOf, Stations.chainFrom = errorOf, blockedOf, chainFrom
+Stations.waitingFor = waitingFor
 
 local function bySeq(a, b): boolean
 	return a.seq < b.seq
@@ -633,6 +680,7 @@ function Stations.update()
 		show(r, "SecondsAtStation", 0)
 		show(r, "LastStation", "")
 		show(r, "Blocked", false)
+		show(r, "WaitingFor", "")
 		show(r, "Speed", 0)
 		show(r, "HeldTopSpeed", 0)
 		show(r, "DistanceToStation", -1)
@@ -671,6 +719,7 @@ function Stations.update()
 		keepOwnSpeeds(T, head, list, net, now)
 		local err = errorOf(T)
 		local blocked = blockedOf(T)
+		local waiting = waitingFor(T)
 		if blocked ~= (T.wasBlocked == true) then
 			T.wasBlocked = blocked
 			Control.log("blocked", { train = T.id, name = T.name, on = blocked })
@@ -693,6 +742,7 @@ function Stations.update()
 			show(r, "SecondsAtStation", seconds)
 			show(r, "LastStation", T.lastStation or "")
 			show(r, "Blocked", blocked)
+			show(r, "WaitingFor", waiting)
 			show(r, "Speed", speed)
 			show(r, "HeldTopSpeed", heldTop)
 			show(r, "DistanceToStation", distance)

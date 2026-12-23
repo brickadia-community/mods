@@ -1,0 +1,66 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 800 400" width="800" height="400" role="img" aria-labelledby="title desc" font-family="Segoe UI, Helvetica, Arial, sans-serif">
+  <title id="title">Two Trains in One Junction</title>
+  <desc id="desc">Two tracks run side by side to the right, with a crossover from the lower one to the upper one. A Chain Signal halfway along the crossover splits the junction into two blocks, one for each track. Each track has a Chain Signal before the junction and a Rail Signal after it.</desc>
+  <rect x="1" y="1" width="798" height="398" rx="12" fill="#f5f6f8" stroke="#c4c9d0" stroke-width="2"/>
+
+  <!-- blocks: each colored stretch of track is one block -->
+  <g fill="none" stroke-width="10" stroke-linecap="round">
+    <path d="M40 130 H170" stroke="#3a78c9"/>
+    <path d="M40 270 H170" stroke="#7a8794"/>
+    <path d="M170 130 H630" stroke="#e0a526"/>
+    <path d="M400 200 C450 165 480 130 530 130" stroke="#e0a526"/>
+    <path d="M170 270 H630" stroke="#c8506a"/>
+    <path d="M270 270 C320 270 350 235 400 200" stroke="#c8506a"/>
+    <path d="M630 130 H760" stroke="#3f9e57"/>
+    <path d="M630 270 H760" stroke="#a058c8"/>
+  </g>
+
+  <!-- rail mounts -->
+  <g fill="#1d232b" stroke="#f5f6f8" stroke-width="2">
+    <rect x="163" y="123" width="14" height="14" rx="2"/>
+    <rect x="523" y="123" width="14" height="14" rx="2"/>
+    <rect x="623" y="123" width="14" height="14" rx="2"/>
+    <rect x="163" y="263" width="14" height="14" rx="2"/>
+    <rect x="263" y="263" width="14" height="14" rx="2"/>
+    <rect x="623" y="263" width="14" height="14" rx="2"/>
+    <rect x="393" y="193" width="14" height="14" rx="2"/>
+  </g>
+
+  <!-- signals: a Chain Signal has one light, a Rail Signal three (red, yellow, and green) -->
+  <g stroke="#1d232b" stroke-width="2">
+    <line x1="170" y1="138" x2="170" y2="150"/>
+    <rect x="160" y="150" width="20" height="26" rx="5" fill="#1d232b"/>
+    <circle cx="170" cy="163" r="7" fill="#4cc46a"/>
+    <line x1="170" y1="278" x2="170" y2="290"/>
+    <rect x="160" y="290" width="20" height="26" rx="5" fill="#1d232b"/>
+    <circle cx="170" cy="303" r="7" fill="#4cc46a"/>
+    <line x1="400" y1="208" x2="400" y2="220"/>
+    <rect x="390" y="220" width="20" height="26" rx="5" fill="#1d232b"/>
+    <circle cx="400" cy="233" r="7" fill="#4cc46a"/>
+    <line x1="630" y1="138" x2="630" y2="148"/>
+    <rect x="620" y="148" width="20" height="56" rx="5" fill="#1d232b"/>
+    <circle cx="630" cy="159" r="6" fill="#6b3434"/>
+    <circle cx="630" cy="176" r="6" fill="#6b5a2e"/>
+    <circle cx="630" cy="193" r="6" fill="#4cc46a"/>
+    <line x1="630" y1="278" x2="630" y2="288"/>
+    <rect x="620" y="288" width="20" height="56" rx="5" fill="#1d232b"/>
+    <circle cx="630" cy="299" r="6" fill="#6b3434"/>
+    <circle cx="630" cy="316" r="6" fill="#6b5a2e"/>
+    <circle cx="630" cy="333" r="6" fill="#4cc46a"/>
+  </g>
+
+  <!-- direction of travel -->
+  <g stroke="#1d232b" stroke-width="2" fill="none">
+    <line x1="40" y1="100" x2="110" y2="100"/>
+    <path d="M102 93 L111 100 L102 107"/>
+  </g>
+
+  <g fill="#1d232b" font-size="15">
+    <text x="40" y="90">Train Direction</text>
+    <text x="170" y="334" text-anchor="middle" font-weight="600">Chain Signal</text>
+    <text x="630" y="362" text-anchor="middle" font-weight="600">Rail Signal</text>
+    <text x="424" y="226" font-weight="600">Chain Signal in the Middle</text>
+    <text x="40" y="34" font-size="17" font-weight="600">Two Trains in One Junction</text>
+    <text x="40" y="56">Each color is one block. The signal halfway along the crossover gives each track its own.</text>
+  </g>
+</svg>

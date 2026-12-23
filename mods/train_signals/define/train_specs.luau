@@ -234,6 +234,13 @@ return {
 					.. "each end of the train.",
 				{ label = "Front Offset", optional = true, min = -1, max = FRONT_MAX }
 			),
+			Out.str(
+				"WaitingFor",
+				"",
+				"What the train waits for while Blocked is on: the name of the train in its way, "
+					.. "or what else holds it up. Empty while Blocked is off.",
+				{ label = "Waiting For", optional = true }
+			),
 		},
 	},
 }

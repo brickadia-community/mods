@@ -1,10 +1,10 @@
 --!nonstrict
--- A task that runs a function every tick and can be started again. A content reload
--- that leaves the module holding it unchanged keeps the module's state but ends its
--- tasks, so callers run ensure() from their hook handlers: it starts the task again when
--- it hasn't run for `stale` seconds (and, given a tick count, for more than two ticks of
--- it, so one long tick isn't taken for an ended task). A pure gate's Execute handler can't
--- start a task: ensure() there schedules the start for the next tick instead.
+-- A task that runs a function every tick, or every so many seconds, and can be started
+-- again. A content reload that leaves the module holding it unchanged keeps the module's
+-- state but ends its tasks, so callers run ensure() from their hook handlers: it starts the
+-- task again when it is `stale` seconds late (and, given a tick count, more than two ticks
+-- of it, so one long tick isn't taken for an ended task). A pure gate's Execute handler
+-- can't start a task: ensure() there schedules the start for the next tick instead.
 
 local Handle = require("./handle")
 local Log = require("./log")
@@ -18,10 +18,12 @@ local TICKER_NAMES = { "start", "stop", "ensure", "isStale" }
 local log = Log.logger("lib_helpers")
 
 export type Options = {
-	-- seconds without a tick after which ensure() starts the task again (default 0.25)
+	-- seconds from one call to the next (default 0: every tick)
+	every: number?,
+	-- seconds a call may be late before ensure() starts the task again (default 0.25)
 	stale: number?,
-	-- a tick count (such as Helpers.frame): with it, the task is stale only once it also
-	-- missed more than two ticks of that count
+	-- a tick count (such as Helpers.frame): with it, the task is stale only once its call
+	-- is also more than two ticks of that count late
 	frame: (() -> number)?,
 	-- runs each time the task starts, before its first tick
 	onStart: (() -> ())?,
@@ -34,6 +36,7 @@ function Ticker.new(fn: () -> (), options: Options?)
 	return Handle.of(
 		setmetatable({
 			fn = fn,
+			every = opts.every or 0,
 			stale = opts.stale or 0.25,
 			frame = opts.frame,
 			onStart = opts.onStart,
@@ -53,7 +56,7 @@ end
 
 function Ticker:start()
 	self.last = os.clock()
-	local thread = task.every(0, function()
+	local thread = task.every(self.every, function()
 		self.last = os.clock()
 		if self.frame then
 			self.lastFrame = self.frame()
@@ -76,14 +79,17 @@ function Ticker:start()
 	end
 end
 
--- Whether the task hasn't run for `stale` seconds (and, with a tick count, for more than
--- two ticks): it was ended, or the server hitched.
+-- Whether the task's next call is more than `stale` seconds late (and, with a tick count,
+-- more than two ticks): it was ended, or the server hitched.
 function Ticker:isStale(): boolean
-	if os.clock() - self.last <= self.stale then
+	local since = os.clock() - self.last
+	local late = since - self.every
+	if late <= self.stale then
 		return false
 	end
 	if self.frame and self.lastFrame then
-		return self.frame() > self.lastFrame + 2
+		-- the ticks since the last call, less those that were part of the wait
+		return (self.frame() - self.lastFrame) * late / since > 2
 	end
 	return true
 end

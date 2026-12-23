@@ -12,6 +12,7 @@
 -- that goes past its time limit, or whose mod registers its tests again, stops with a
 -- failure.
 
+local Chat = require("./chat")
 local Text = require("./text")
 
 local TestRunner = {}
@@ -78,11 +79,7 @@ local function tell(opts: Options, text: string, chat: string?)
 		opts.announce(text)
 	elseif chat then
 		print(text)
-		for _, player in Game.Players() do
-			pcall(function()
-				player:Message(chat)
-			end)
-		end
+		pcall(Chat.messageAll, chat)
 	else
 		announce(text)
 	end

@@ -173,6 +173,7 @@ local function trainInfo(T)
 		braking = Control.brakingOf(T),
 		followRate = T.k,
 		blocked = T.blocked == true,
+		waitingFor = Stations.waitingFor(T),
 		error = T.error,
 		station = T.station,
 		route = T.routeStatus,
@@ -300,21 +301,43 @@ function Trains.mounts(): { any }
 	return out
 end
 
--- Every Rail Signal and Chain Signal: { component, mount, side, block, chain }.
+-- Every signal: { component, kind, chain, mount, side, block, light, free, train }, where
+-- kind is its gate's component type, light "green", "yellow", "red", or "blue", free whether
+-- its own block is free and its Force Red off, and train the id of the train coming up to it.
 function Trains.signals(): { any }
-	local n = Network.current()
-	local out = {}
-	for _, s in Signals.list() do
-		local B = n and n.sigBlock[s]
-		table.insert(out, {
-			component = s.c,
-			mount = s.mount,
-			side = s.side,
-			block = B and B.id,
-			chain = s.chain == true,
-		})
+	return Signals.infos(Network.current())
+end
+
+-- The signals trains reach next past signal, a signal gate's component: those at the ends
+-- of its block, over every branch, as Trains.signals() gives them.
+function Trains.signalsAfter(signal): { any }
+	local list = Signals.infosAfter(signal, Network.current())
+	if not list then
+		error("give a signal gate's component", 2)
 	end
-	return out
+	return list
+end
+
+-- Makes gate, the component type of a gate with the ports in define/signal_ports.luau, a
+-- signal like a Rail Signal. options.holds(signal), when given, is asked whether to hold
+-- trains there though the block is free: it returns true, or a text for Waiting For, to
+-- hold them, and false or nil to let them past. It is asked when the signal, or one that
+-- it looked at with Trains.signalsAfter, changes, and about once a second. It can't wait.
+-- Adding a gate again replaces its options. Returns a function that takes the kind away.
+function Trains.addSignalKind(gate: string, options: { holds: ((any) -> any)? }?): () -> ()
+	if type(gate) ~= "string" or not Content.Component.Get(gate) then
+		error(`there is no component {tostring(gate)}`, 2)
+	elseif Signals.isOwn(gate) then
+		error(`{gate} is a signal already`, 2)
+	elseif options ~= nil and type(options) ~= "table" then
+		error("give options as a table", 2)
+	end
+	Signals.notInCheck()
+	local holds = options and options.holds
+	if holds ~= nil and type(holds) ~= "function" then
+		error("options.holds is a function", 2)
+	end
+	return Signals.addKind(gate, holds)
 end
 
 -- Starts a train scan now instead of waiting for the next one.
@@ -324,6 +347,7 @@ end
 
 -- Asks for the network to be built again.
 function Trains.rebuild()
+	Signals.notInCheck()
 	Network.invalidate()
 end
 

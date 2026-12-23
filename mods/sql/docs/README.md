@@ -155,7 +155,8 @@ You get the library's own table, so nothing is copied and calls cost the same as
   and fire **Exec Out** once after every run, worked or failed. Before it fires, the wired
   variables hold the result and **Failed** and **Error** are set, so a gate wired after Exec
   Out sees the final values. **Failed** is true when the run failed, with **Error** saying
-  why, and false after a run that worked.
+  why, and false after a run that worked. The gates that take SQL also say where in it the
+  error is, see [Finding an error](#finding-an-error).
 - On a failed run, the other outputs keep their previous values, and the Array Vars and Map
   Vars the gate writes (Column 1–4 and Row of the query gates and SQL Get Row) are emptied.
   The variables a gate only reads (Parameters, Named Parameters, and Row of SQL Set Row) are
@@ -199,6 +200,32 @@ You get the library's own table, so nothing is copied and calls cost the same as
   `This owner has too many SQL Table gates: the outputs of at most 256 are kept up to date`
   (or SQL Database gates), until one of the owner's others is removed. Statements through
   it still run.
+
+### Finding an error
+
+When a statement fails, **Error** says why, and **Error Position** says where in your SQL to
+look. It is the number of characters before the mistake, so 0 is the very start.
+
+To see the place, wire Error Position into the **Start** of a **Get Substring** gate, give it
+the same SQL text as its Input, and set its Length to 20 or so. For `SELECT nme FROM scores`,
+Error is `no such column: nme`, Error Position is 7, and Get Substring gives
+`nme FROM scores`.
+
+| What went wrong | Where Error Position points |
+|---|---|
+| A word or sign in the wrong place, such as `near "FORM": syntax error` | that word or sign |
+| Something missing at the end (`incomplete input`) | the end of the SQL |
+| A quote or a comment that is never closed | where it opens |
+| A table, column, index, or function that doesn't exist, or a name used twice | the name |
+| A function used wrong, the wrong number of values, or SQL this mod doesn't support | where that part starts |
+| Anything else: a duplicate in a `UNIQUE` column, a value of the wrong type, a limit, a locked database, or a missing wire | nowhere, so it is -1 |
+
+- It is also -1 after a run that worked. Get Substring reads a Start of -1 as the last
+  character, so check that **Failed** is true and Error Position isn't -1 before you use it.
+- On SQL Count Rows it is the place in your Where text.
+- Accented letters count as one character, as they do in the game's text gates. Some emoji
+  are made of several characters, and those gates count them the same way.
+- Long error messages are split over two or three lines, so they fit on a text display.
 
 ## Storage
 
@@ -352,6 +379,7 @@ value and counts.
 | Param 1 | input (text) | Fills the first `?` (or `?1`). Numbers in text become numbers in number columns. Empty is empty text, not NULL. |
 | Param 2–8 | input (text), menu | Fill the next seven `?` (or `?2` to `?8`) in order. A `?` after the eighth is NULL. |
 | Error | output (text) | Why the last run failed. Empty after a run that worked. |
+| Error Position | output (integer), menu | Where in SQL the last error is, as the number of characters before it. -1 when the last run worked, or when the error has no one place. See [Finding an error](#finding-an-error). |
 | Row Count | output (integer), menu | Rows the statement returned. |
 | Changes | output (integer), menu | Rows the statement added, changed, or removed. |
 | Last Insert Id | output (integer), menu | The row id of the newest row added through this database. |
@@ -374,6 +402,7 @@ Runs one SQL statement on a database and writes the result rows to the wired var
 | Column 2–4 | input (Component), menu | Array Var Refs that get the second to fourth result columns, in the same way. |
 | Row | input (Component), menu | A Map Var Ref that gets the first result row as column name to value. NULL columns are left out; mixed types become text. Emptied when no rows return. |
 | Error | output (text) | Why the last run failed. Empty after a run that worked. |
+| Error Position | output (integer), menu | Where in SQL the last error is, as the number of characters before it. -1 when the last run worked, or when the error has no one place. See [Finding an error](#finding-an-error). |
 | Row Count | output (integer) | Rows the statement returned. |
 | Changes | output (integer), menu | Rows the statement added, changed, or removed. |
 | Last Insert Id | output (integer), menu | The row id of the newest row added through this database. |
@@ -394,6 +423,7 @@ many rows changed.
 | Param 1 | input (text) | The same as SQL Query's. |
 | Param 2–8 | input (text), menu | The same as SQL Query's. |
 | Error | output (text) | Why the last run failed. Empty after a run that worked. |
+| Error Position | output (integer), menu | Where in SQL the last error is, as the number of characters before it. -1 when the last run worked, or when the error has no one place. See [Finding an error](#finding-an-error). |
 | Changes | output (integer) | Rows the statement added, changed, or removed. |
 | Last Insert Id | output (integer), menu | The row id of the newest row added through this database. |
 
@@ -416,6 +446,7 @@ result row as text.
 | Param 1 | input (text) | The same as SQL Query's. |
 | Param 2–8 | input (text), menu | The same as SQL Query's. |
 | Error | output (text) | Why the last run failed. Empty after a run that worked. |
+| Error Position | output (integer), menu | Where in SQL the last error is, as the number of characters before it. -1 when the last run worked, or when the error has no one place. See [Finding an error](#finding-an-error). |
 | Found | output (boolean) | Whether the statement returned a row. |
 | Value 1 | output (text) | The first result row's first column, as text. Empty when it is NULL or missing, or when no row returns. |
 | Value 2–8 | output (text), menu | The first result row's second to eighth columns, in the same way. |
@@ -436,6 +467,7 @@ Map Var.
 | Named Parameters | input (Component), menu | A Map Var Ref whose keys fill each `:name`. |
 | Row | input (Component) | A Map Var Ref that gets the first result row as column name to value. NULL columns are left out; mixed types become text. Emptied when no rows return. |
 | Error | output (text) | Why the last run failed. Empty after a run that worked. |
+| Error Position | output (integer), menu | Where in SQL the last error is, as the number of characters before it. -1 when the last run worked, or when the error has no one place. See [Finding an error](#finding-an-error). |
 | Found | output (boolean) | Whether the statement returned a row. |
 | Value | output (text), menu | The first column of the first result row, as text. Empty when there is none. |
 
@@ -484,6 +516,7 @@ Counts the rows of a table, or only those that match a SQL condition.
 | Where | input (text), menu | A SQL condition such as `points > 10`. Empty counts every row. A condition followed by `GROUP BY`, `HAVING`, `LIMIT`, or another `SELECT` fails, as the count would then not be the number of rows that match. |
 | Count | output (integer) | Rows counted. |
 | Error | output (text) | Why the last run failed. Empty after a run that worked. |
+| Error Position | output (integer), menu | Where in the Where text the last error is, as the number of characters before it. -1 when the last run worked, or when the error has no one place. See [Finding an error](#finding-an-error). |
 
 ### SQL Quote Name
 

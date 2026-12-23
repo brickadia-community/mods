@@ -6,6 +6,7 @@
 
 local Geometry = require("../geometry")
 local Control = require("../control")
+local Speed = require("../speed")
 
 local FRONT, BACK = 1, 2
 local STEP = 400
@@ -288,6 +289,12 @@ return function(T)
 				want = nil,
 			},
 			{
+				name = "reserves nothing past a Rail Signal another mod's check holds",
+				from = 1,
+				hold = 7,
+				want = nil,
+			},
+			{
 				name = "counts the blocks it holds itself as free",
 				from = 1,
 				own = 2,
@@ -312,10 +319,16 @@ return function(T)
 					if case.red then
 						ms[case.red].sig[FRONT].forceRed = true
 					end
+					if case.hold then
+						ms[case.hold].sig[FRONT].hold = true
+					end
 					Control.occupancy({ me, other }, n)
 					local steps = Control.planFrom(me, ms[case.from], FRONT)
 					if case.red then
 						ms[case.red].sig[FRONT].forceRed = false
+					end
+					if case.hold then
+						ms[case.hold].sig[FRONT].hold = nil
 					end
 					if case.want == nil then
 						expect(steps).toBeNil()
@@ -415,6 +428,595 @@ return function(T)
 				end)
 			end)
 		end
+	end)
+
+	-- a train on mounts 1 to 6 along +X with its front follower at x: kinds is a letter
+	-- per follower from the front (m motor, f Rail Follower), speed the motors' Speed,
+	-- and flipped the followers whose bricks face the other way. With signals, each rail
+	-- is a block.
+	local function firstSeen(kinds: string, speed: number, flipped, signals: boolean?)
+		local n = newNet()
+		local ms = {}
+		for i = 1, 6 do
+			ms[i] = mount(n, (i - 1) * STEP, 0)
+			if i > 1 then
+				link(n, ms[i - 1], ms[i])
+			end
+			if signals then
+				signal(ms[i])
+			end
+		end
+		finish(n)
+		local spots = {}
+		for i = 1, #kinds do
+			local x = 1500 - (i - 1) * 300
+			table.insert(spots, { n.links[x // STEP + 1], x % STEP })
+		end
+		local T = train(n, spots)
+		for i, F in T.followers do
+			local motor = string.sub(kinds, i, i) == "m"
+			F.kind = if motor then "motor" else "free"
+			F.brick = { orientation = Enum.Orientation.Z_Positive_0 }
+			if flipped and flipped[i] then
+				F.brick.orientation = Enum.Orientation.Z_Positive_180
+			end
+			F.c.attached = true
+			if motor then
+				F.c.speed, F.c.canDecreaseSpeed = speed, true
+			end
+			local at = Vector3(F.x, F.y, 0)
+			F.localPos = Vector3(0, 0, 0)
+			F.grid = {
+				ToWorld = function()
+					return at
+				end,
+				ToWorldVector = function(_, v)
+					return v
+				end,
+			}
+			F.s, F.dir, F.way = nil, nil, nil
+		end
+		return n, T
+	end
+
+	describe("a train first seen on the rails", function()
+		local function ways(T): string
+			local out = {}
+			for _, F in T.followers do
+				table.insert(out, F.way .. (if F.dir == F.way then "" else "!"))
+			end
+			return table.concat(out, " ")
+		end
+		local cases = {
+			{ "runs the way its Motors drive", "mmf", 10, nil, "1 1 1" },
+			{ "runs backward at a Speed below 0, cars and all", "mmf", -10, nil, "-1 -1 -1" },
+			{ "runs one way with a follower built backward", "mff", 10, { [2] = true }, "1 1 1" },
+			{
+				"goes by a Motor at Speed 0, its engine's",
+				"fmf",
+				0,
+				{ true, false, true },
+				"1 1 1",
+			},
+			{ "goes by its first follower with no Motor", "fff", 0, { [3] = true }, "1 1 1" },
+		}
+		for _, case in cases do
+			it(case[1], function()
+				isolated(function()
+					local n, T = firstSeen(case[2], case[3], case[4])
+					Control.placeFollowers(T, n, { now = os.clock() })
+					expect(ways(T)).toBe(case[5])
+				end)
+			end)
+		end
+		it("runs the way of its Motors' own Speed while the mod holds them at 0", function()
+			isolated(function()
+				local n, T = firstSeen("mmf", -10, nil)
+				for _, F in T.followers do
+					Speed.limitFollower(F, 0)
+				end
+				Control.placeFollowers(T, n, { now = os.clock() })
+				expect(ways(T)).toBe("-1 -1 -1")
+			end)
+		end)
+		it("turns around whole once its Motors are set the other way", function()
+			isolated(function()
+				local n, T = firstSeen("mmf", -10, nil)
+				local ctx = { now = os.clock() }
+				Control.placeFollowers(T, n, ctx)
+				for _, F in T.followers do
+					if F.kind == "motor" then
+						F.c.speed = 10
+					end
+				end
+				T.stillSince, T.ramp = ctx.now - 60, 0
+				expect(Control.turnOf(T, ctx)).toBe("set")
+				Control.turnAround(T, ctx, "set")
+				expect(ways(T)).toBe("1 1 1")
+			end)
+		end)
+		it("keeps the way of a train that gets a new car", function()
+			isolated(function()
+				local n, T = firstSeen("mff", 10, { [3] = true })
+				local tail = table.remove(T.followers)
+				Control.placeFollowers(T, n, { now = os.clock() })
+				for _, F in T.followers do
+					F.c.speed = 0
+				end
+				table.insert(T.followers, 1, tail)
+				Control.placeFollowers(T, n, { now = os.clock() })
+				expect(ways(T)).toBe("1 1 1")
+			end)
+		end)
+	end)
+
+	describe("the way of a train's cars", function()
+		local function ways(T): string
+			local out = {}
+			for _, F in T.followers do
+				table.insert(out, tostring(F.way))
+			end
+			return table.concat(out, " ")
+		end
+		local function look(T, n)
+			local ctx = { now = os.clock() }
+			Control.placeFollowers(T, n, ctx)
+			return ctx
+		end
+
+		it("is one way once two trains are joined, whichever keeps its number", function()
+			for _, carKeeps in { false, true } do
+				isolated(function()
+					-- a car built facing +X ahead of two Motors that drive along -X
+					local n, loco = firstSeen("fmm", -10, nil, true)
+					local lone = train(n, {})
+					lone.followers = { table.remove(loco.followers, 1) }
+					look(lone, n)
+					look(loco, n)
+					expect(ways(lone) .. ", " .. ways(loco)).toBe("1, -1 -1")
+					-- each has reserved the block ahead of it
+					local before, past = n.links[2].block, n.links[5].block
+					Control.hold(lone, past, "reserve")
+					Control.hold(loco, before, "reserve")
+					local from, into = lone, loco
+					if carKeeps then
+						from, into = loco, lone
+					end
+					local all = table.clone(into.followers)
+					for _, F in from.followers do
+						table.insert(all, F)
+					end
+					into.followers = all
+					Control.merged(from, into)
+					expect(ways(into)).toBe("-1 -1 -1")
+					expect(Control.holderOf(past)).toBeNil()
+					expect(Control.holderOf(before) == into).toBe(true)
+				end)
+			end
+		end)
+		it("is one way once three trains are joined at once", function()
+			isolated(function()
+				-- the lone car, joined last, is the one headed the other way
+				local n, all = firstSeen("fmm", -10, nil, true)
+				local parts = {}
+				for i, F in all.followers do
+					parts[i] = train(n, {})
+					parts[i].followers = { F }
+					look(parts[i], n)
+				end
+				local lone, back, into = parts[1], parts[2], parts[3]
+				local before, past = n.links[2].block, n.links[5].block
+				Control.hold(lone, past, "reserve")
+				Control.hold(into, before, "reserve")
+				into.followers = all.followers
+				Control.merged(back, into)
+				expect(Control.holderOf(before) == into).toBe(true)
+				Control.merged(lone, into)
+				expect(ways(into)).toBe("-1 -1 -1")
+				expect(Control.holderOf(past)).toBeNil()
+				expect(Control.holderOf(before) == into).toBe(true)
+				expect(look(into, n).realigned).toBe(false)
+			end)
+		end)
+		it("stays that of the train that moves when it picks up a car", function()
+			isolated(function()
+				-- Motors at Speed 0 run by an engine, and a car whose Motor is set backward
+				local n, T = firstSeen("mmm", 0)
+				local all = T.followers
+				all[3].c.speed = -10
+				local lone = train(n, {})
+				lone.followers = { all[3] }
+				look(lone, n)
+				T.followers = { all[1], all[2] }
+				look(T, n)
+				for _, F in T.followers do
+					F.v = 200
+				end
+				T.followers = all
+				Control.merged(lone, T)
+				expect(ways(T)).toBe("1 1 1")
+			end)
+		end)
+		it("is the nearest car's where the track doesn't lead to one", function()
+			isolated(function()
+				-- two branches of a junction side by side, with a car on each
+				local n = newNet()
+				local j = mount(n, 0, 0)
+				local left, right = mount(n, STEP, -5), mount(n, STEP, 5)
+				local a, b = link(n, j, left), link(n, j, right)
+				finish(n)
+				local T = train(n, { { a, 60, -1 }, { b, 40, 1 } })
+				for _, F in T.followers do
+					F.way, F.kind = F.dir, "free"
+				end
+				Control.alignWays(T, n, false)
+				expect(ways(T)).toBe("-1 -1")
+			end)
+		end)
+		it("is its new Motors' once a car on the rails gets them", function()
+			isolated(function()
+				local n, T = firstSeen("fmm", -10)
+				local all = T.followers
+				T.followers = { all[1] }
+				expect(look(T, n).realigned).toBe(false)
+				T.followers = all
+				expect(look(T, n).realigned).toBe(true)
+				expect(ways(T)).toBe("-1 -1 -1")
+				expect(look(T, n).realigned).toBe(false)
+			end)
+		end)
+		it("is its Motors' own once a loaded world gives their Speed back", function()
+			isolated(function()
+				local n, T = firstSeen("mmf", 0)
+				look(T, n)
+				expect(ways(T)).toBe("1 1 1")
+				for _, F in T.followers do
+					F.c.speed = if F.kind == "motor" then -10 else nil
+				end
+				Control.headAgain(T)
+				expect(look(T, n).realigned).toBe(true)
+				expect(ways(T)).toBe("-1 -1 -1")
+			end)
+		end)
+		it("is that of the rest for a car that was off the rails", function()
+			isolated(function()
+				local n, T = firstSeen("mmf", -10)
+				n.cells = setmetatable({}, {
+					__index = function()
+						return n.links
+					end,
+				})
+				look(T, n)
+				local grid = T.followers[3].grid
+				local on = grid.ToWorld
+				grid.ToWorld = function()
+					return Vector3(900, 5000, 0)
+				end
+				expect(look(T, n).offRail).toBe(1)
+				grid.ToWorld = on
+				expect(look(T, n).offRail).toBe(0)
+				expect(ways(T)).toBe("-1 -1 -1")
+			end)
+		end)
+		it("stays the same on a rail that runs from its other end after a rebuild", function()
+			isolated(function()
+				local n, T = firstSeen("mmf", 10)
+				look(T, n)
+				local spots = {}
+				for i, F in T.followers do
+					spots[i] = F.s
+				end
+				-- the same mounts and rails, each rail from its Back end to its Front end
+				local new = newNet()
+				local js = {}
+				for _, M in n.mountList do
+					js[M.id] = mount(new, M.x, M.y, M.c)
+				end
+				for i, L in n.links do
+					local a, b = js[L.b.id], js[L.a.id]
+					local R = { id = i, a = a, as = BACK, b = b, bs = FRONT }
+					R.px, R.py, R.pz, R.cum, R.len =
+						Geometry.curve(a.x, a.y, 0, -1, 0, b.x, b.y, 0, -1, 0, 20)
+					table.insert(new.links, R)
+					table.insert(a.sides[BACK], R)
+					table.insert(b.sides[FRONT], R)
+				end
+				finish(new)
+				Control.replaced(new, { T })
+				for i, F in T.followers do
+					expect(math.abs(F.s - (F.link.len - spots[i])) < 0.01).toBe(true)
+				end
+				expect(look(T, new).realigned).toBe(false)
+				for _, F in T.followers do
+					expect(F.dir).toBe(-1)
+					expect(F.back).toBe(0)
+				end
+				expect(ways(T)).toBe("-1 -1 -1")
+			end)
+		end)
+		it("goes from car to car on a reversing loop", function()
+			isolated(function()
+				-- a stem to a junction whose two branches are the ends of one loop, and a
+				-- train that leaves the loop by the stem: its last car still heads away from
+				-- the junction, on the branch the loop starts with
+				local n = newNet()
+				local p, j, q = mount(n, 0, 0), mount(n, STEP, 0), mount(n, 2 * STEP, 0)
+				local function rail(a, as: number, b, bs: number)
+					local L = { id = #n.links + 1, a = a, as = as, b = b, bs = bs, len = 400 }
+					L.block = { id = 1 }
+					table.insert(n.links, L)
+					table.insert(a.sides[as], L)
+					table.insert(b.sides[bs], L)
+					return L
+				end
+				local stem = rail(p, FRONT, j, BACK)
+				local out, home = rail(j, FRONT, q, BACK), rail(j, FRONT, q, FRONT)
+				local T = { followers = {} }
+				for _, spot in { { stem, 300, -1, "motor" }, { home, 200, 1 }, { out, 300, -1 } } do
+					table.insert(T.followers, {
+						link = spot[1],
+						s = spot[2],
+						dir = spot[3],
+						way = spot[3],
+						kind = spot[4] or "free",
+						net = n,
+						c = { speed = 0 },
+					})
+				end
+				Control.alignWays(T, n, false)
+				expect(ways(T)).toBe("-1 -1 1")
+			end)
+		end)
+	end)
+
+	describe("what a train waits for", function()
+		-- "what id" of Control.waitOf for a train refused the chain past mount 1, after
+		-- setup(n, ms, me, other) with another train held off the line
+		local function waits(setup): string
+			local got = ""
+			isolated(function()
+				local n, ms = chainLine()
+				local me = train(n, { { n.links[9], 10 } })
+				local other = train(n, { { n.links[9], 200 } })
+				other.held, me.limit = {}, { kind = "block" }
+				Control.occupancy({ me, other }, n)
+				setup(n, ms, me, other)
+				expect(Control.planFrom(me, ms[1], FRONT)).toBeNil()
+				local what, U = Control.waitOf(me)
+				got = tostring(what)
+					.. (if U == other then " other" elseif U ~= nil then ` {U}` else "")
+			end)
+			return got
+		end
+		it("is the train holding a block further along the chain", function()
+			expect(waits(function(n, _, _, other)
+				Control.hold(other, n.blocks[3], "reserve")
+			end)).toBe("train other")
+		end)
+		it("is the train standing in a block nobody holds", function()
+			expect(waits(function(n, _, me, other)
+				local F = other.followers[1]
+				F.link, F.s = n.blocks[2].links[1], 10
+				Control.occupancy({ me, other }, n)
+			end)).toBe("train other")
+		end)
+		it("is the train that has waited longer for the block", function()
+			expect(waits(function(n, ms, me, other)
+				local third = train(n, { { n.links[9], 10 } })
+				Control.hold(third, n.blocks[1], "reserve")
+				Control.planFrom(other, ms[1], FRONT)
+				Control.release(third, n.blocks[1])
+			end)).toBe("train other")
+		end)
+		it("is Force Red on a signal further along the chain", function()
+			expect(waits(function(_, ms)
+				ms[3].sig[FRONT].forceRed = true
+			end)).toBe("red")
+		end)
+		it("is what another mod's signal says, or that signal", function()
+			expect(waits(function(_, ms)
+				ms[7].sig[FRONT].hold = "a free exit"
+			end)).toBe("hold a free exit")
+			expect(waits(function(_, ms)
+				ms[7].sig[FRONT].hold = true
+			end)).toBe("hold true")
+			-- Force Red is the player's own, so it is named first
+			expect(waits(function(_, ms)
+				local s = ms[7].sig[FRONT]
+				s.hold, s.forceRed = "a free exit", true
+			end)).toBe("red")
+		end)
+		it("is a signal further along that faces the other way", function()
+			expect(waits(function(_, ms)
+				ms[4].sig[BACK] = { chain = false, forceRed = false }
+			end)).toBe("against")
+		end)
+		it("is room at its Station, or a way there", function()
+			expect(waits(function(_, _, me)
+				me.station, me.routeStatus = "Depot", "full"
+			end)).toBe("full")
+			expect(waits(function(_, _, me)
+				me.station, me.routeStatus = "Depot", "pending"
+			end)).toBe("route")
+		end)
+		it("is the train holding the block it stands in", function()
+			isolated(function()
+				local n = chainLine()
+				local me = train(n, { { n.links[1], 10 } })
+				local other = train(n, { { n.links[9], 10 } })
+				me.limit = { kind = "block" }
+				Control.hold(other, n.blocks[1], "reserve")
+				me.occ = occOf(me)
+				local what, U = Control.waitOf(me)
+				expect(what).toBe("train")
+				expect(U == other).toBe(true)
+			end)
+		end)
+	end)
+
+	describe("a train another mod's signal held", function()
+		-- what looksAgain says at each step, for a train with a Station (or none), where
+		-- searching says whether its route search still runs
+		-- (for more than two seconds with still)
+		local function steps(station: string?, still: boolean?)
+			local out = {}
+			local searching = false
+			local router = Control.router
+			Control.router = {
+				pending = function()
+					return searching
+				end,
+			}
+			local s = { hold = "a free exit" }
+			local T = { id = 1, station = station }
+			local ctx = { now = 5, limit = { kind = "red", signal = s } }
+			local ok, err = pcall(function()
+				local function step()
+					table.insert(out, tostring(Control.looksAgain(T, ctx)))
+				end
+				step()
+				s.hold, ctx.limit.kind = false, "block"
+				step()
+				table.insert(out, tostring(T.chainWait))
+				searching = true
+				step()
+				searching = still == true
+				ctx.now += if still then 3 else 0
+				step()
+				table.insert(out, tostring(T.chainWait))
+				step()
+			end)
+			Control.router = router
+			assert(ok, err)
+			return table.concat(out, " ")
+		end
+		it("looks once for a way that is free now before it goes", function()
+			expect(steps("Depot")).toBe("false true 5 true false nil false")
+		end)
+		it("goes the way it had when the search takes long", function()
+			expect(steps("Depot", true)).toBe("false true 5 true false nil false")
+		end)
+		it("goes at once with no Station to find a way to", function()
+			expect(steps(nil)).toBe("false false nil false false nil false")
+		end)
+	end)
+
+	describe("a Chain Signal's exits", function()
+		-- "free/total" of the Chain Signal at mount M's Front, for approaching train T or nil
+		local function exits(n, M, T): string
+			local s = M.sig[FRONT]
+			s.mount, s.side = M.c, FRONT
+			local total, free = Control.chainExits(s, n, T)
+			return `{free}/{total}`
+		end
+		-- a signal at mount M's Back alone: trains can't leave through its Front
+		local function against(M)
+			M.sig[BACK] = { chain = false, forceRed = false }
+		end
+		-- a Chain Signal at mount 1, a junction at mount 2, and two ways out of it, to
+		-- mounts 3 and 4, each with a rail past it
+		local function fork()
+			local n = newNet()
+			local a, j = mount(n, 0, 0), mount(n, STEP, 0)
+			local up, down = mount(n, 2 * STEP, 200), mount(n, 2 * STEP, -200)
+			link(n, a, j)
+			link(n, j, up)
+			link(n, j, down)
+			link(n, up, mount(n, 3 * STEP, 200))
+			link(n, down, mount(n, 3 * STEP, -200))
+			signal(a, true)
+			return n, a, up, down
+		end
+		-- a ring of Chain Signals at mounts 1 to 3, which no Rail Signal ends, and a mount
+		-- before it that leads in
+		local function ring()
+			local n = newNet()
+			local ms = {}
+			for i = 1, 3 do
+				ms[i] = mount(n, i * STEP, 0)
+				signal(ms[i], true)
+			end
+			for i = 1, 3 do
+				link(n, ms[i], ms[i % 3 + 1])
+			end
+			finish(n)
+			return n, ms
+		end
+
+		it("has none free when the only way faces the back of a signal", function()
+			isolated(function()
+				local n = newNet()
+				local a, b, c = mount(n, 0, 0), mount(n, STEP, 0), mount(n, 2 * STEP, 0)
+				local first = link(n, a, b)
+				link(n, b, c)
+				signal(a, true)
+				against(b)
+				finish(n)
+				expect(exits(n, a, nil)).toBe("0/1")
+				-- and no train can reserve its way there
+				local me = train(n, { { first, 10 } })
+				Control.occupancy({ me }, n)
+				expect(Control.planFrom(me, a, FRONT)).toBeNil()
+			end)
+		end)
+		it("has none free when every way faces the back of a signal", function()
+			isolated(function()
+				local n, a, up, down = fork()
+				against(up)
+				against(down)
+				finish(n)
+				expect(exits(n, a, nil)).toBe("0/1")
+			end)
+		end)
+		it("leaves out a way that faces the back of a signal while another is open", function()
+			isolated(function()
+				local n, a, up, down = fork()
+				against(up)
+				signal(down)
+				finish(n)
+				expect(exits(n, a, nil)).toBe("1/1")
+			end)
+		end)
+		it("counts a Station before the back of a signal while no train approaches", function()
+			isolated(function()
+				local n = newNet()
+				local a, b, c = mount(n, 0, 0), mount(n, STEP, 0), mount(n, 2 * STEP, 0)
+				link(n, a, b)
+				link(n, b, c)
+				link(n, c, mount(n, 3 * STEP, 0))
+				signal(a, true)
+				against(c)
+				finish(n)
+				local real = Control.router
+				Control.router = {
+					stopAt = function(_, M, side)
+						return M == b and side == FRONT
+					end,
+				}
+				local ok, got = pcall(exits, n, a, nil)
+				Control.router = real
+				expect(ok).toBe(true)
+				expect(got).toBe("1/1")
+			end)
+		end)
+		it("counts a ring of Chain Signals as free while every block of it is", function()
+			isolated(function()
+				local n, ms = ring()
+				local free, total = string.match(exits(n, ms[1], nil), "(%d+)/(%d+)")
+				expect(tonumber(total) > 0).toBe(true)
+				expect(free).toBe(total)
+			end)
+		end)
+		it("has none free on a ring of Chain Signals with a train in it", function()
+			isolated(function()
+				local n, ms = ring()
+				local other = train(n, { { n.links[3], 10 } })
+				Control.occupancy({ other }, n)
+				local free, total = string.match(exits(n, ms[1], nil), "(%d+)/(%d+)")
+				expect(tonumber(total) > 0).toBe(true)
+				expect(free).toBe("0")
+			end)
+		end)
 	end)
 
 	describe("a Station the train can't brake for", function()
@@ -1682,6 +2284,7 @@ return function(T)
 				local n, ms, me, ctx = setup(4, 30)
 				local F1, F2 = me.followers[1], me.followers[2]
 				me.stopFirst = { name = "B", M = ms[4], side = FRONT, at = ctx.now }
+				F1.way, F2.way = 1, 1
 				-- still rolling: it stops where it is
 				me.stillSince, me.ramp = nil, 1
 				Control.stopFirst(me, ctx)

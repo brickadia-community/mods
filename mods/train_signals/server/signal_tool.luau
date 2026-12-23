@@ -16,6 +16,7 @@ local Geometry = require("./geometry")
 local ColorTool = require("./color_tool")
 local Util = require("./util")
 local Prefabs = require("./signal_prefabs")
+local Signals = require("./signals")
 
 local report = Helpers.logger()
 
@@ -200,7 +201,11 @@ local function signalAt(c, side: number)
 	local branch = Network.BRANCH_FIELD[side]
 	for _, w in c.inputWires do
 		local s = w.source
-		if s and w.input.name == branch and GATE_KIND[Helpers.typeName(s)] then
+		if
+			s
+			and w.input.name == branch
+			and (GATE_KIND[Helpers.typeName(s)] or Signals.isSignal(s))
+		then
 			return s
 		end
 	end
@@ -251,8 +256,11 @@ function SignalTool.survey(c, side: number)
 		existing = nil,
 	}
 	local sig = signalAt(c, side)
-	if sig then
-		local kind = GATE_KIND[Helpers.typeName(sig)]
+	local kind = sig and GATE_KIND[Helpers.typeName(sig)]
+	if sig and not kind then
+		-- another mod's signal, which the tool leaves alone
+		s.existing = { ours = false }
+	elseif sig then
 		local p = brick.position
 		local L = SignalTool.layout(Prefabs[kind], { p.x, p.y, p.z }, quarter, side)
 		local gb = sig.brick

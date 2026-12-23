@@ -17,7 +17,7 @@ require("./db_stamp").loaded = os.clock()
 local M = {}
 
 function M.make(P)
-	local NULL, fail, run = P.NULL, P.fail, P.run
+	local NULL, fail, failAt, run = P.NULL, P.fail, P.failAt, P.run
 	local V = P.values
 	local asReal, numeric, toInt = V.asReal, V.numeric, V.toInt
 	local F = P.functions
@@ -46,9 +46,9 @@ function M.make(P)
 		current_timestamp = true,
 	}
 
-	local function needDatetime(name: string)
+	local function needDatetime(name: string, at: number?)
 		if not Time then
-			fail("%s needs the lib_datetime mod", name)
+			failAt(at, "%s needs the lib_datetime mod", name)
 		end
 	end
 

@@ -8,12 +8,16 @@ my_mod/
   server/server.luau    the server stage: hooks, game logic, component handlers
   server/*.luau         modules required from server.luau
   shared/*.luau         modules both stages can require
-  assets/               prefabs (.brz) only
+  assets/               prefabs (.brz) and terrain scripts (.luau)
   gamemode/             optional game mode: manifest.json, settings.json, rules/, teams/
+  icon.jpg              optional icon, shown with the mod
+  screenshot.jpg        optional picture, shown with the mod
 ```
 
-Anything else in the folder (a `docs/` folder, a README, tests) is ignored by the game and left
-out when the mod is packed.
+A mod with a `gamemode/` folder has more to it: see [Make a game mode](gamemodes.md).
+
+Anything else in the folder (a `docs/` folder, a README, tests, or a `tools/` folder with scripts that
+make your assets) is ignored by the game and left out when the mod is packed.
 
 ## bundle.json
 

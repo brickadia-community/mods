@@ -4,11 +4,13 @@
 
 local Budget = require("./budget")
 local Cache = require("./cache")
+local Chat = require("./chat")
 local Codec = require("./codec")
 local Coerce = require("./coerce")
 local Components = require("./components")
 local Config = require("./config")
 local Freeze = require("./freeze")
+local Hooks = require("./hooks")
 local Keep = require("./keep")
 local Kit = require("./kit")
 local Log = require("./log")
@@ -43,6 +45,7 @@ Helpers.snippet = Text.snippet
 Helpers.trim = Text.trim
 Helpers.percentEncode = Text.percentEncode
 Helpers.percentDecode = Text.percentDecode
+Helpers.escapeMarkup = Text.escapeMarkup
 
 Helpers.hex = Codec.hex
 Helpers.unhex = Codec.unhex
@@ -61,6 +64,14 @@ Helpers.typeName = Components.typeName
 function Helpers.componentMap(options: Components.Options?)
 	return Components.map(options)
 end
+
+-- A list of hooks that can be disconnected together.
+function Helpers.hooks()
+	return Hooks.new()
+end
+
+-- Sends text to every player's chat, with its markup, which announce shows as plain text.
+Helpers.messageAll = Chat.messageAll
 
 -- The API of an optional dependency: pass it pcall(require, path), called in your own
 -- module (require resolves the path against the module that calls it). Gives the API, or

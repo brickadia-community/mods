@@ -15,7 +15,10 @@ For every mod:
   Applicator Limits permission) for lower limits on servers that enforce building limits;
 - memory quotas per owner;
 - stats of the time each mod and each owner used over the last 60 ticks;
-- a tick task that starts again after a content reload ends it;
+- a task, every tick or every so many seconds, that starts again after a content reload ends
+  it and doesn't fill the log when it fails;
+- a list of hooks to disconnect together;
+- colored chat for every player, with player names that can't change how it looks;
 - safe text for string fields: the 32,768-byte limit as one constant, a cleaner that
   replaces bytes a field refuses, and a check that also catches the encoded surrogates
   `utf8.len` lets through;

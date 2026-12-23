@@ -80,6 +80,7 @@ end)
 
 Require it once, at the top of the file, and keep it. The same works in your define scripts
 for the modules a library offers to the define stage, such as `require("@my_lib/define/gates")`.
+If your editor says `Unknown require`, see [Require another mod](luau-setup.md#require-another-mod).
 The table you get is the library's own, so calls into it cost the same as calls inside your
 mod. The game freezes it: you can read it and call its functions, but a write to it raises
 `attempt to modify a readonly table`. To change what one of its functions does, see `Wrap` in

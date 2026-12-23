@@ -7,7 +7,7 @@ require("./db_stamp").loaded = os.clock()
 local M = {}
 
 function M.make(Parts)
-	local NULL, fail, LIMITS = Parts.NULL, Parts.fail, Parts.LIMITS
+	local NULL, fail, failAt, LIMITS = Parts.NULL, Parts.fail, Parts.failAt, Parts.LIMITS
 	local V = Parts.values
 	local I0, I1, I4, INT_MIN = V.I0, V.I1, V.I4, V.INT_MIN
 	local intFromText, isInt, overTime, TYPE_NAMES =
@@ -59,10 +59,10 @@ function M.make(Parts)
 		-- the number of each named parameter, by its spelling with the sign: SQLite gives a name
 		-- used again the number it got the first time
 		local named = {}
-		-- the number of a parameter that has none of its own: one past the highest so far
-		local function newParam(): number
+		-- the number of the parameter at s, which has none of its own: one past the highest so far
+		local function newParam(s: number): number
 			if nextParam >= MAX_PARAM then
-				fail("too many SQL variables")
+				failAt(s, "too many SQL variables")
 			end
 			nextParam += 1
 			return nextParam
@@ -72,7 +72,7 @@ function M.make(Parts)
 		local function notNumber(s: number, e: number)
 			local _, last = string.find(src, "^[%w_%$\128-\255]+", e + 1)
 			if last then
-				fail("unrecognized token: %q", string.sub(src, s, last))
+				failAt(s, "unrecognized token: %q", string.sub(src, s, last))
 			end
 		end
 		while i <= n do
@@ -92,11 +92,11 @@ function M.make(Parts)
 			elseif c == "/" and string.sub(src, i + 1, i + 1) == "*" then
 				local e = string.find(src, "*/", i + 2, true)
 				if not e then
-					fail("unfinished comment at %d", i)
+					failAt(i, "unfinished comment")
 				end
 				i = e + 2
 			elseif (c == "x" or c == "X") and string.sub(src, i + 1, i + 1) == "'" then
-				fail("blob literals such as x'41' are not supported: write the text instead")
+				failAt(i, "blob literals such as x'41' are not supported: write the text instead")
 			elseif string.find(c, "^[%a_\128-\255]") then
 				local s, e = string.find(src, "^[%w_%$\128-\255]+", i)
 				local word = string.sub(src, s, e)
@@ -121,7 +121,7 @@ function M.make(Parts)
 					notNumber(s, e)
 					local digits = string.match(hex, "^0*(.*)$") :: string
 					if #digits > 16 then
-						fail("hex literal too big: %s", string.sub(src, s, e))
+						failAt(s, "hex literal too big: %s", string.sub(src, s, e))
 					end
 					local v = I0
 					for j = 1, #digits do
@@ -169,7 +169,7 @@ function M.make(Parts)
 				while true do
 					local e = string.find(src, "'", i, true)
 					if not e then
-						fail("unrecognized token: unfinished string at %d", s)
+						failAt(s, "unrecognized token: unfinished string")
 					end
 					table.insert(parts, string.sub(src, i, e - 1))
 					if string.sub(src, e + 1, e + 1) == "'" then
@@ -184,7 +184,7 @@ function M.make(Parts)
 			elseif c == "[" then
 				local e = string.find(src, "]", i + 1, true)
 				if not e then
-					fail("unrecognized token: unfinished name at %d", i)
+					failAt(i, "unrecognized token: unfinished name")
 				end
 				table.insert(
 					toks,
@@ -199,7 +199,7 @@ function M.make(Parts)
 				while true do
 					local e = string.find(src, c, i, true)
 					if not e then
-						fail("unrecognized token: unfinished name at %d", s)
+						failAt(s, "unrecognized token: unfinished name")
 					end
 					table.insert(parts, string.sub(src, i, e - 1))
 					if string.sub(src, e + 1, e + 1) == c then
@@ -222,13 +222,13 @@ function M.make(Parts)
 					idx = tonumber(digits)
 					i += 1 + #digits
 					if idx < 1 or idx > MAX_PARAM then
-						fail("variable number must be between ?1 and ?%d", MAX_PARAM)
+						failAt(s, "variable number must be between ?1 and ?%d", MAX_PARAM)
 					end
 				else
 					i += 1
 				end
 				if not idx then
-					idx = newParam()
+					idx = newParam(s)
 				elseif idx > nextParam then
 					nextParam = idx
 				end
@@ -237,11 +237,11 @@ function M.make(Parts)
 				local s = i
 				local name = string.match(src, "^[%w_%$\128-\255]+", i + 1)
 				if not name then
-					fail("unrecognized token: %q", c)
+					failAt(i, "unrecognized token: %q", c)
 				end
 				local pos = named[c .. name]
 				if not pos then
-					pos = newParam()
+					pos = newParam(s)
 					named[c .. name] = pos
 				end
 				table.insert(toks, { t = "param", v = name, s = s, e = i + #name, pos = pos })
@@ -259,7 +259,7 @@ function M.make(Parts)
 					table.insert(toks, { t = "op", v = c, s = i, e = i })
 					i += 1
 				else
-					fail("unrecognized token: %q", c)
+					failAt(i, "unrecognized token: %q", c)
 				end
 			end
 		end
@@ -317,6 +317,16 @@ function M.make(Parts)
 		return string.format('near "%s": syntax error', string.sub(self.src, t.s, t.e))
 	end
 
+	-- Fails at the next token: near its text, or for the end of the text "incomplete input".
+	function P:syntaxError()
+		failAt(self:peek().s, "%s", self:near())
+	end
+
+	-- Fails at the next token with a message of its own.
+	function P:failHere(msg: string, ...)
+		failAt(self:peek().s, msg, ...)
+	end
+
 	function P:isKw(k: string, off: number?)
 		local t = self:peek(off)
 		return t.t == "kw" and t.v == k
@@ -348,7 +358,7 @@ function M.make(Parts)
 
 	function P:expectKw(k: string)
 		if not self:acceptKw(k) then
-			fail("%s", self:near())
+			self:syntaxError()
 		end
 	end
 
@@ -367,7 +377,7 @@ function M.make(Parts)
 
 	function P:expectOp(o: string)
 		if not self:acceptOp(o) then
-			fail("%s", self:near())
+			self:syntaxError()
 		end
 	end
 
@@ -392,7 +402,7 @@ function M.make(Parts)
 			self.i += 1
 			return t.v
 		end
-		fail("%s", self:near())
+		self:syntaxError()
 	end
 
 	-- A node of an expression tree. h is its height: one more than its tallest child's, where
@@ -665,7 +675,7 @@ function M.make(Parts)
 				if inner.k == "lit" and inner.big == "9223372036854775808" then
 					return node("lit", t.s, a.e, { v = INT_MIN })
 				elseif inner.k == "lit" and inner.hex and inner.v == INT_MIN then
-					fail("hex literal too big: -%s", string.sub(self.src, inner.s, inner.e))
+					failAt(t.s, "hex literal too big: -%s", string.sub(self.src, inner.s, inner.e))
 				end
 			end
 			if
@@ -689,9 +699,13 @@ function M.make(Parts)
 			local t = self:peek()
 			local name = string.upper(self:name())
 			if name == "NOCASE" or name == "RTRIM" then
-				fail("COLLATE %s is not supported: compare lower(x) or rtrim(x) instead", name)
+				failAt(
+					t.s,
+					"COLLATE %s is not supported: compare lower(x) or rtrim(x) instead",
+					name
+				)
 			elseif name ~= "BINARY" then
-				fail("no such collation sequence: %s", name)
+				failAt(t.s, "no such collation sequence: %s", name)
 			end
 			a = node("collate", a.s, t.e, { a = a, coll = name })
 		end
@@ -703,11 +717,11 @@ function M.make(Parts)
 		local name = string.upper(self:name())
 		local ty = TYPE_NAMES[name]
 		if not ty then
-			fail("unknown datatype for column: %q", name)
+			failAt(t.s, "unknown datatype for column: %q", name)
 		end
 		-- sizes such as VARCHAR(20) are not supported; INTEGER(n) neither
 		if self:isOp("(") then
-			fail("%s", self:near())
+			self:syntaxError()
 		end
 		return ty, t
 	end
@@ -745,7 +759,7 @@ function M.make(Parts)
 			end
 			local a = self:expr()
 			if self:isOp(",") then
-				fail("row values are not supported")
+				failAt(t.s, "row values are not supported")
 			end
 			local close = self:peek()
 			self:expectOp(")")
@@ -772,7 +786,7 @@ function M.make(Parts)
 					table.insert(whens, { w, th })
 				end
 				if #whens == 0 then
-					fail("%s", self:near())
+					self:syntaxError()
 				end
 				local els
 				if self:acceptKw("ELSE") then
@@ -803,7 +817,7 @@ function M.make(Parts)
 				self:next()
 				self:expectOp("(")
 				if not self:isSelect() then
-					fail("%s", self:near())
+					self:syntaxError()
 				end
 				local sel = self:subSelect()
 				local close = self:peek()
@@ -816,7 +830,7 @@ function M.make(Parts)
 					return self:call(t, string.lower(t.v))
 				end
 			end
-			fail("%s", self:near())
+			self:syntaxError()
 		elseif t.t == "id" then
 			self:next()
 			if self:isOp("(") and not t.quoted then
@@ -844,7 +858,7 @@ function M.make(Parts)
 			end
 			return node("col", t.s, t.e, { name = t.v })
 		end
-		fail("%s", self:near())
+		self:syntaxError()
 	end
 
 	function P:call(t, name: string)
@@ -857,7 +871,7 @@ function M.make(Parts)
 			distinct = self:acceptKw("DISTINCT")
 			repeat
 				if #args >= LIMITS.args then
-					fail("too many arguments on function %s", name)
+					failAt(t.s, "too many arguments on function %s", name)
 				end
 				table.insert(args, self:expr())
 			until not self:acceptOp(",")
@@ -867,7 +881,7 @@ function M.make(Parts)
 		if
 			self:isKw("OVER") or (self:peek().t == "id" and string.upper(self:peek().v) == "FILTER")
 		then
-			fail("window functions are not supported")
+			self:failHere("window functions are not supported")
 		end
 		return node("call", t.s, close.e, {
 			name = name,
@@ -896,11 +910,11 @@ function M.make(Parts)
 			local t = self:peek()
 			if t.t == "op" and t.v == "*" then
 				self:next()
-				table.insert(cols, { star = true })
+				table.insert(cols, { star = true, at = t.s })
 			else
 				local e = self:expr()
 				if e.k == "star" then
-					table.insert(cols, { star = true, tbl = e.tbl })
+					table.insert(cols, { star = true, tbl = e.tbl, at = e.s })
 				else
 					local alias
 					if self:acceptKw("AS") then
@@ -1015,10 +1029,11 @@ function M.make(Parts)
 		end
 		local list, byName = {}, {}
 		repeat
+			local at = self:peek().s
 			local name = self:name()
 			local lname = string.lower(name)
 			if byName[lname] then
-				fail("duplicate WITH table name: %s", name)
+				failAt(at, "duplicate WITH table name: %s", name)
 			end
 			local cols
 			if self:acceptOp("(") then
@@ -1031,7 +1046,7 @@ function M.make(Parts)
 			self:expectKw("AS")
 			if self:acceptKw("NOT") then
 				if not self:isWord("MATERIALIZED") then
-					fail("%s", self:near())
+					self:syntaxError()
 				end
 				self:next()
 			elseif self:isWord("MATERIALIZED") then
@@ -1039,7 +1054,7 @@ function M.make(Parts)
 			end
 			self:expectOp("(")
 			if not self:isSelect() then
-				fail("%s", self:near())
+				self:syntaxError()
 			end
 			local body = self:withBody(name)
 			self:expectOp(")")
@@ -1130,11 +1145,11 @@ function M.make(Parts)
 				local nulls
 				if self:peek().t == "id" and string.upper(self:peek().v) == "NULLS" then
 					self:next()
-					local w = string.upper(self:name())
-					nulls = if w == "FIRST"
+					nulls = if self:isWord("FIRST")
 						then "first"
-						elseif w == "LAST" then "last"
-						else fail("%s", self:near())
+						elseif self:isWord("LAST") then "last"
+						else self:syntaxError()
+					self:next()
 				end
 				table.insert(st.order, { e = e, desc = desc, nulls = nulls })
 			until not self:acceptOp(",")
@@ -1261,7 +1276,7 @@ function M.make(Parts)
 					self:expectKw("JOIN")
 					kind = "left"
 				elseif self:isKw("RIGHT") or self:isWord("FULL") then
-					fail("RIGHT and FULL joins are not supported")
+					self:failHere("RIGHT and FULL joins are not supported")
 				else
 					break
 				end
@@ -1269,7 +1284,7 @@ function M.make(Parts)
 				if self:acceptKw("ON") then
 					s.on = self:expr()
 				elseif self:acceptKw("USING") then
-					fail("JOIN ... USING is not supported; use ON")
+					failAt(self:peek(-1).s, "JOIN ... USING is not supported; use ON")
 				end
 				P.addSource(st, s)
 			end
@@ -1278,10 +1293,11 @@ function M.make(Parts)
 
 	function P:source(join: string)
 		local name, sel
+		local at = self:peek().s
 		if self:isOp("(") then
 			self:next()
 			if not self:isSelect() then
-				fail("only a SELECT can be in parentheses in FROM")
+				self:failHere("only a SELECT can be in parentheses in FROM")
 			end
 			sel = self:subSelect()
 			self:expectOp(")")
@@ -1300,6 +1316,7 @@ function M.make(Parts)
 			-- NATURAL and FULL aren't keywords, so "t NATURAL JOIN u" and "t FULL JOIN u" would
 			-- otherwise read as joins of t, given that name, and u
 			local natural = self:isWord("NATURAL")
+			local aliasAt = self:peek().s
 			alias = self:name()
 			if
 				natural
@@ -1313,10 +1330,10 @@ function M.make(Parts)
 					or self:isWord("FULL")
 				)
 			then
-				fail("NATURAL joins are not supported; use JOIN ... ON")
+				failAt(aliasAt, "NATURAL joins are not supported; use JOIN ... ON")
 			end
 		end
-		return { table = name, sel = sel, alias = alias, join = join }
+		return { table = name, sel = sel, alias = alias, join = join, at = at }
 	end
 
 	-- other statements ----------------------------------------------------------------------
@@ -1341,7 +1358,7 @@ function M.make(Parts)
 			self:next()
 			return if t.v == "NULL" then NULL elseif t.v == "TRUE" then I1 else I0
 		end
-		fail("%s", self:near())
+		self:syntaxError()
 	end
 
 	local AUTOINCREMENT_ONLY = "AUTOINCREMENT is only allowed on an INTEGER PRIMARY KEY"
@@ -1368,7 +1385,8 @@ function M.make(Parts)
 	end
 
 	function P:columnDef()
-		local col = { name = self:name() }
+		local at = self:peek().s
+		local col = { name = self:name(), at = at }
 		local ty, tt = self:typeName()
 		col.type = ty
 		-- only the type name INTEGER makes a row id that AUTOINCREMENT can take, as in SQLite
@@ -1381,9 +1399,9 @@ function M.make(Parts)
 					desc = self:acceptKw("DESC")
 				end
 				if self:isWord("AUTOINCREMENT") then
-					self:next()
+					local auto = self:next()
 					if desc or not col.integerWord then
-						fail(AUTOINCREMENT_ONLY)
+						failAt(auto.s, AUTOINCREMENT_ONLY)
 					end
 					col.autoinc = true
 				end
@@ -1398,7 +1416,7 @@ function M.make(Parts)
 				if self:acceptOp("(") then
 					local e = self:expr()
 					if notConstant(e) then
-						fail("default value of column [%s] is not constant", col.name)
+						failAt(e.s, "default value of column [%s] is not constant", col.name)
 					end
 					self:expectOp(")")
 					col.defaultExpr = e
@@ -1422,9 +1440,9 @@ function M.make(Parts)
 					or string.upper(self:peek().v) == "REFERENCES"
 				)
 			then
-				fail("%s constraints are not supported", string.upper(self:peek().v))
+				self:failHere("%s constraints are not supported", string.upper(self:peek().v))
 			elseif self:isKw("COLLATE") then
-				fail("COLLATE on columns is not supported")
+				self:failHere("COLLATE on columns is not supported")
 			else
 				break
 			end
@@ -1433,12 +1451,14 @@ function M.make(Parts)
 	end
 
 	-- A list of names in parentheses, each with ASC or DESC. With autoinc set (a table's
-	-- PRIMARY KEY), a name can take AUTOINCREMENT, and the second result says whether one did.
+	-- PRIMARY KEY), a name can take AUTOINCREMENT. Returns the names, where each is in the text,
+	-- and whether one has AUTOINCREMENT.
 	function P:nameList(autoinc: boolean?)
 		self:expectOp("(")
-		local list = {}
+		local list, at = {}, {}
 		local auto = false
 		repeat
+			table.insert(at, self:peek().s)
 			table.insert(list, self:name())
 			if not self:acceptKw("ASC") then
 				self:acceptKw("DESC")
@@ -1449,7 +1469,7 @@ function M.make(Parts)
 			end
 		until not self:acceptOp(",")
 		self:expectOp(")")
-		return list, auto
+		return list, at, auto
 	end
 
 	function P:createStmt()
@@ -1462,17 +1482,19 @@ function M.make(Parts)
 				self:expectKw("EXISTS")
 				st.ifNotExists = true
 			end
+			st.nameAt = self:peek().s
 			st.name = self:name()
 			self:expectKw("ON")
+			st.tableAt = self:peek().s
 			st.table = self:name()
-			st.cols = self:nameList()
+			st.cols, st.colsAt = self:nameList()
 			if self:isKw("WHERE") then
-				fail("partial indexes are not supported")
+				self:failHere("partial indexes are not supported")
 			end
 			return st
 		end
 		if unique then
-			fail("%s", self:near())
+			self:syntaxError()
 		end
 		if
 			self:peek().t == "id"
@@ -1483,19 +1505,20 @@ function M.make(Parts)
 				or string.upper(self:peek().v) == "TRIGGER"
 			)
 		then
-			fail("%s is not supported", string.upper(self:peek().v))
+			self:failHere("%s is not supported", string.upper(self:peek().v))
 		end
 		self:expectKw("TABLE")
-		local st = { k = "createTable", cols = {}, uniques = {} }
+		local st = { k = "createTable", cols = {}, uniques = {}, uniquesAt = {} }
 		if self:acceptKw("IF") then
 			self:expectKw("NOT")
 			self:expectKw("EXISTS")
 			st.ifNotExists = true
 		end
+		st.nameAt = self:peek().s
 		st.name = self:name()
 		if self:acceptKw("AS") then
 			if not self:isSelect() then
-				fail("%s", self:near())
+				self:syntaxError()
 			end
 			st.as = self:selectStmt()
 			return st
@@ -1505,10 +1528,12 @@ function M.make(Parts)
 			if self:isKw("PRIMARY") then
 				self:next()
 				self:expectKw("KEY")
-				st.pk, st.pkAutoinc = self:nameList(true)
+				st.pk, st.pkAt, st.pkAutoinc = self:nameList(true)
 			elseif self:isKw("UNIQUE") then
 				self:next()
-				table.insert(st.uniques, (self:nameList()))
+				local names, at = self:nameList()
+				table.insert(st.uniques, names)
+				table.insert(st.uniquesAt, at)
 			elseif
 				self:peek().t == "id"
 				and (
@@ -1517,7 +1542,7 @@ function M.make(Parts)
 					or string.upper(self:peek().v) == "CONSTRAINT"
 				)
 			then
-				fail("%s constraints are not supported", string.upper(self:peek().v))
+				self:failHere("%s constraints are not supported", string.upper(self:peek().v))
 			else
 				table.insert(st.cols, self:columnDef())
 			end
@@ -1525,7 +1550,7 @@ function M.make(Parts)
 		self:expectOp(")")
 		while self:acceptKw("STRICT") or self:acceptKw("WITHOUT") do
 			if self:peek(-1).v == "WITHOUT" then
-				fail("WITHOUT ROWID tables are not supported")
+				failAt(self:peek(-1).s, "WITHOUT ROWID tables are not supported")
 			end
 			self:acceptOp(",")
 		end
@@ -1540,14 +1565,28 @@ function M.make(Parts)
 		elseif self:acceptKw("INDEX") then
 			st = { k = "dropIndex" }
 		else
-			fail("%s", self:near())
+			self:syntaxError()
 		end
 		if self:acceptKw("IF") then
 			self:expectKw("EXISTS")
 			st.ifExists = true
 		end
+		st.nameAt = self:peek().s
 		st.name = self:name()
 		return st
+	end
+
+	local OR_ACTIONS = { IGNORE = true, REPLACE = true, ABORT = true, FAIL = true, ROLLBACK = true }
+
+	-- What comes after INSERT OR and UPDATE OR, in lowercase.
+	function P:orAction(): string
+		local t = self:peek()
+		local w = if t.t == "kw" or t.t == "id" then string.upper(t.v) else ""
+		if not OR_ACTIONS[w] then
+			self:syntaxError()
+		end
+		self:next()
+		return string.lower(w)
 	end
 
 	function P:insertStmt()
@@ -1557,28 +1596,17 @@ function M.make(Parts)
 		else
 			self:expectKw("INSERT")
 			if self:acceptKw("OR") then
-				local a = self:next()
-				local w = string.upper(a.v)
-				if
-					w == "IGNORE"
-					or w == "REPLACE"
-					or w == "ABORT"
-					or w == "FAIL"
-					or w == "ROLLBACK"
-				then
-					st.orAction = string.lower(w)
-				else
-					fail('near "%s": syntax error', a.v)
-				end
+				st.orAction = self:orAction()
 			end
 		end
 		self:expectKw("INTO")
+		st.tableAt = self:peek().s
 		st.table = self:name()
 		if self:acceptKw("AS") then
 			st.alias = self:name()
 		end
 		if self:isOp("(") then
-			st.cols = self:nameList()
+			st.cols, st.colsAt = self:nameList()
 		end
 		if self:acceptKw("DEFAULT") then
 			self:expectKw("VALUES")
@@ -1597,7 +1625,15 @@ function M.make(Parts)
 				and not (tail.where or tail.group or tail.having or sel.limit)
 				and #sel.order == 0
 			then
-				fail('near "DO": syntax error')
+				-- the DO of its ON CONFLICT is what SQLite stops at
+				local i = self.i
+				while
+					self.toks[i].t ~= "eof"
+					and not (self.toks[i].t == "kw" and self.toks[i].v == "DO")
+				do
+					i += 1
+				end
+				failAt(self.toks[i].s, 'near "DO": syntax error')
 			end
 			st.select = sel
 		else
@@ -1621,7 +1657,7 @@ function M.make(Parts)
 			self:expectKw("CONFLICT")
 			local up = {}
 			if self:isOp("(") then
-				up.target = self:nameList()
+				up.target, up.targetAt = self:nameList()
 				if self:acceptKw("WHERE") then
 					up.targetWhere = self:expr()
 				end
@@ -1639,7 +1675,7 @@ function M.make(Parts)
 			end
 			st.upsert = up
 			if self:isKw("ON") then
-				fail("only one ON CONFLICT clause is supported")
+				self:failHere("only one ON CONFLICT clause is supported")
 			end
 		end
 		self:returning(st)
@@ -1655,7 +1691,7 @@ function M.make(Parts)
 		local cols = self:resultColumns()
 		for _, c in cols do
 			if c.tbl then
-				fail('RETURNING may not use "TABLE.*" wildcards')
+				failAt(c.at, 'RETURNING may not use "TABLE.*" wildcards')
 			end
 		end
 		st.returning = cols
@@ -1665,11 +1701,12 @@ function M.make(Parts)
 		local sets = {}
 		repeat
 			if self:isOp("(") then
-				fail("row values are not supported")
+				self:failHere("row values are not supported")
 			end
+			local at = self:peek().s
 			local col = self:name()
 			self:expectOp("=")
-			table.insert(sets, { col = col, e = self:expr() })
+			table.insert(sets, { col = col, at = at, e = self:expr() })
 		until not self:acceptOp(",")
 		return sets
 	end
@@ -1678,20 +1715,9 @@ function M.make(Parts)
 		self:expectKw("UPDATE")
 		local st = { k = "update" }
 		if self:acceptKw("OR") then
-			local a = self:next()
-			local w = string.upper(a.v)
-			if
-				w == "IGNORE"
-				or w == "REPLACE"
-				or w == "ABORT"
-				or w == "FAIL"
-				or w == "ROLLBACK"
-			then
-				st.orAction = string.lower(w)
-			else
-				fail('near "%s": syntax error', a.v)
-			end
+			st.orAction = self:orAction()
 		end
+		st.tableAt = self:peek().s
 		st.table = self:name()
 		if self:acceptKw("AS") then
 			st.alias = self:name()
@@ -1715,7 +1741,8 @@ function M.make(Parts)
 	function P:deleteStmt()
 		self:expectKw("DELETE")
 		self:expectKw("FROM")
-		local st = { k = "delete", table = self:name() }
+		local at = self:peek().s
+		local st = { k = "delete", table = self:name(), tableAt = at }
 		if self:acceptKw("AS") then
 			st.alias = self:name()
 		end
@@ -1729,7 +1756,8 @@ function M.make(Parts)
 	function P:alterStmt()
 		self:expectKw("ALTER")
 		self:expectKw("TABLE")
-		local st = { k = "alter", table = self:name() }
+		local at = self:peek().s
+		local st = { k = "alter", table = self:name(), tableAt = at }
 		if self:acceptKw("ADD") then
 			self:acceptKw("COLUMN")
 			st.action = "addColumn"
@@ -1739,23 +1767,27 @@ function M.make(Parts)
 			self:next()
 			if self:isWord("TO") then
 				self:next()
+				st.newNameAt = self:peek().s
 				st.action, st.newName = "renameTable", self:name()
 				return st
 			end
 			self:acceptKw("COLUMN")
+			st.colAt = self:peek().s
 			st.action, st.colName = "renameColumn", self:name()
 			if not self:isWord("TO") then
-				fail("%s", self:near())
+				self:syntaxError()
 			end
 			self:next()
+			st.newNameAt = self:peek().s
 			st.newName = self:name()
 			return st
 		elseif self:acceptKw("DROP") then
 			self:acceptKw("COLUMN")
+			st.colAt = self:peek().s
 			st.action, st.colName = "dropColumn", self:name()
 			return st
 		end
-		fail("only ALTER TABLE ... ADD COLUMN, RENAME, and DROP COLUMN are supported")
+		self:failHere("only ALTER TABLE ... ADD COLUMN, RENAME, and DROP COLUMN are supported")
 	end
 
 	-- The words that start a transaction statement (END is a keyword).
@@ -1789,7 +1821,7 @@ function M.make(Parts)
 
 	function P:savepointName(): string
 		if not self:atSavepointName() then
-			fail("%s", self:near())
+			self:syntaxError()
 		end
 		local t = self:next()
 		return if t.t == "kw" then string.sub(self.src, t.s, t.e) else t.v
@@ -1855,7 +1887,7 @@ function M.make(Parts)
 				)
 			)
 		then
-			fail("%s", self:near())
+			self:syntaxError()
 		end
 		if t.t == "kw" and t.v == "SELECT" then
 			st = self:selectStmt(with)
@@ -1880,18 +1912,17 @@ function M.make(Parts)
 		elseif t.t == "eof" then
 			fail("empty statement")
 		else
-			fail("%s", self:near())
+			self:syntaxError()
 		end
 		if with then
 			st.with = with
 		end
 		self:acceptOp(";")
 		if self:peek().t ~= "eof" then
-			local nt = self:peek()
 			if self:peek(-1).t == "op" and self:peek(-1).v == ";" then
-				fail("only one statement at a time")
+				self:failHere("only one statement at a time")
 			end
-			fail('near "%s": syntax error', string.sub(self.src, nt.s, nt.e))
+			self:syntaxError()
 		end
 		return st
 	end
@@ -1936,16 +1967,16 @@ function M.make(Parts)
 	-- comments, as SQLite reads them; a piece of only spaces and comments is left out. An
 	-- unfinished string or name runs to the end, where parsing it reports it. With a clock,
 	-- every 256 steps check its time limit. The splits of at most 256 texts and 1 MiB of text
-	-- are kept.
+	-- are kept. Also returns where each statement's text starts.
 	local SPLIT_COUNT, SPLIT_BYTES = 256, 1024 * 1024
 	local splitCache, splitCount, splitBytes = {}, 0, 0
 
-	local function split(src: string, ck): { string }
-		local out = splitCache[src]
-		if out then
-			return out
+	local function split(src: string, ck): ({ string }, { number })
+		local known = splitCache[src]
+		if known then
+			return known[1], known[2]
 		end
-		out = {}
+		local out, starts = {}, {}
 		local n = #src
 		local start, i, seen, steps = 1, 1, false, 0
 		while true do
@@ -1967,6 +1998,7 @@ function M.make(Parts)
 			if c == ";" then
 				if seen then
 					table.insert(out, string.sub(src, start, s - 1))
+					table.insert(starts, start)
 				end
 				start, i, seen = s + 1, s + 1, false
 			elseif c == "-" or c == "/" then
@@ -1988,16 +2020,17 @@ function M.make(Parts)
 		end
 		if seen then
 			table.insert(out, string.sub(src, start))
+			table.insert(starts, start)
 		end
 		if #src <= SPLIT_BYTES then
 			if splitCount >= SPLIT_COUNT or splitBytes + #src > SPLIT_BYTES then
 				splitCache, splitCount, splitBytes = {}, 0, 0
 			end
-			splitCache[src] = out
+			splitCache[src] = { out, starts }
 			splitCount += 1
 			splitBytes += #src
 		end
-		return out
+		return out, starts
 	end
 
 	return {

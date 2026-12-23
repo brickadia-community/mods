@@ -67,7 +67,8 @@ server; clients never run mod Luau.
 
 Top-level code runs before the world's save has loaded, so no saved bricks or entities exist yet
 and no player has joined. Connect hooks at the top level, and wait for `Game.Loaded` before you
-look at the world:
+look at the world or change it. That includes adding a component, and placing a logic gate or any
+other brick with a component on it:
 
 ```lua
 --!strict
@@ -123,6 +124,8 @@ reload. See [Console commands](commands.md).
 - Setting a global in `define.luau` and expecting `server.luau` to see it: they run in different
   VMs.
 - Reading saved bricks at the top of `server.luau`: the save hasn't loaded yet. Use `Game.Loaded`.
+- Placing logic gates or adding components at the top of `server.luau`: it works on a hot reload, when
+  the world is already there, but not when a world loads. Use `Game.Loaded`.
 - Calling `task.wait` inside a hook handler: handlers can't yield. Start a task instead.
 - Editing another mod's content in `define.luau`: the other mod may not have defined it yet if
   it doesn't load first. Use `updates.luau`, which runs after every mod's `define.luau`.

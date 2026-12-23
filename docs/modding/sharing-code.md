@@ -47,8 +47,8 @@ library can't change it any more either:
 
 - Don't put state that changes in the table you export, or in a table it holds. Keep it in
   locals of the module (`local count = 0`) or in tables the export doesn't reach, and give
-  consumers functions that read it (`Lib.count()`).
-- Settings that consumers want to change go in per-call options
+  other mods functions that read it (`Lib.count()`).
+- Settings that other mods want to change go in per-call options
   (`Lib.run(text, { maxSteps = 1000 })`), not in a shared table.
 - A table you have to keep writable but still hand out can go out as a read-only view, such
   as Luau Helpers' `Helpers.freeze(t)`: the view is frozen already and its metatable is
@@ -100,7 +100,7 @@ end)
   `__index` metamethod. A library should export every function as a real key (see
   [Recommended pattern for a library mod](#recommended-pattern-for-a-library-mod)).
 
-## A library and a consumer
+## A library and a mod that uses it
 
 `my_lib/server/text.luau` is an ordinary module:
 
@@ -115,7 +115,7 @@ end
 return Text
 ```
 
-`my_lib/server/api.luau` is the one module consumers require:
+`my_lib/server/api.luau` is the one module other mods require:
 
 ```lua
 --!strict
@@ -130,7 +130,7 @@ return require("./text")
 require("./api")
 ```
 
-The consumer's `bundle.json` depends on the library:
+The `bundle.json` of `my_mod`, which uses it, depends on the library:
 
 ```json
 "dependencies": [
@@ -175,25 +175,25 @@ place.").
 
 - **A mod that others depend on:** it runs all of its modules again, and so does every
   loaded mod that depends on it. Their state starts over, and the dependents require the new
-  tables. Their tasks and hooks are replaced too, so a consumer that starts a task or
+  tables. Their tasks and hooks are replaced too, so a mod that starts a task or
   registers a callback at startup does it again by itself.
 - **A mod that no loaded mod depends on:** a changed module is updated in place (code that
   holds its table sees the new functions), unchanged modules keep their state, and
   `server.luau` runs again. Tasks end with the reload, so start them from `server.luau`.
 - A table kept from before a reload (in the console, say) still works, with the old code.
 
-## The console REPL
+## Try things in the console
 
-The remote console's eval, `br.Lua.Execute` and `br.Lua.ExecuteScript` (files in
-`Saved/Luau/`) run in the server VM. They share one environment, so their globals carry over
-from one command to the next. They can't see a mod's globals, but they can require the API of
+You can call a mod's functions from the console while the game runs, with `br.Lua.Execute`,
+`br.Lua.ExecuteScript` (files in `Saved/Luau/`), or `eval` in the [remote console](remote-console.md).
+They share their globals, so what you set in one command is there in the next. They can't see a mod's globals, but they can require the API of
 any mod the world loads, such as `require("@my_lib/server/api")`, which freezes it as it does
 for a mod.
 
 ## Recommended pattern for a library mod
 
 - Keep the code in ordinary modules, and export one API module, `server/api.luau`, that
-  returns the table consumers use. Define-stage helpers go in a module under `define/` (or
+  returns the table other mods use. Define-stage helpers go in a module under `define/` (or
   `shared/`, when both stages use them).
 - Load the API module from `server.luau`, so its tasks belong to the library from the start.
 - Keep state out of the exported tables: the game freezes them.
@@ -217,8 +217,8 @@ for a mod.
 
   Its values are functions, not tables, so the game's freeze of `Api` doesn't reach `Text`.
 - Document the `modId`, the require path and the API in a "Use it from your mod" section.
-- Tell consumers to depend on the library with `"type": "Required", "order": "After"`, and
-  to require it at the top of their scripts. If the library is optional for them, they
-  should use `pcall` and handle `nil`.
+- Tell people who use the library to depend on it with `"type": "Required", "order": "After"`, and
+  to require it at the top of their scripts. If their mod also works without the
+  library, they should use `pcall` and handle `nil`.
 - Library mods that only offer gates or components need none of this: other mods use them
   through `Content.Component.Get("my_lib:...")` and wires.

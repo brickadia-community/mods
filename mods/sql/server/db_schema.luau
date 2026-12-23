@@ -7,7 +7,7 @@ require("./db_stamp").loaded = os.clock()
 local M = {}
 
 function M.make(P)
-	local NULL, fail, LIMITS, run = P.NULL, P.fail, P.LIMITS, P.run
+	local NULL, fail, failAt, LIMITS, run = P.NULL, P.fail, P.failAt, P.LIMITS, P.run
 	local PAGE_LIMIT = P.PAGE_LIMIT
 	local V = P.values
 	local convert, INT, KIND_TYPE, kindOf = V.convert, V.INT, V.KIND_TYPE, V.kindOf
@@ -81,8 +81,8 @@ function M.make(P)
 		local tbl = db:emptySlot(name)
 		if not tbl then
 			fail(
-				"no empty storage for table %s: wire a SQL Table gate named %s to an empty Map Var "
-					.. "or SQL Table Storage brick",
+				"no empty storage for table %s:\nwire a SQL Table gate named %s to an empty Map "
+					.. "Var or SQL Table Storage brick",
 				name,
 				name
 			)
@@ -147,7 +147,7 @@ function M.make(P)
 				if st.ifNotExists then
 					return
 				end
-				fail("table %s already exists", st.name)
+				failAt(st.nameAt, "table %s already exists", st.name)
 			end
 			createAs(db, st, ctx, maxWrite)
 			return
@@ -157,14 +157,14 @@ function M.make(P)
 		end
 		for _, c in st.cols do
 			if c.name == "" then
-				fail("a column name can't be empty")
+				failAt(c.at, "a column name can't be empty")
 			end
 		end
 		if db:findTable(st.name) then
 			if st.ifNotExists then
 				return
 			end
-			fail("table %s already exists", st.name)
+			failAt(st.nameAt, "table %s already exists", st.name)
 		end
 		local tbl = emptySlotFor(db, st.name)
 		local schema = { cols = {}, uniques = {}, indexes = {} }
@@ -173,13 +173,13 @@ function M.make(P)
 		for _, c in st.cols do
 			local lname = string.lower(c.name)
 			if names[lname] then
-				fail("duplicate column name: %s", c.name)
+				failAt(c.at, "duplicate column name: %s", c.name)
 			end
 			names[lname] = true
 			local col = { name = c.name, type = c.type, notnull = c.notnull, unique = c.unique }
 			if c.pk then
 				if pkSeen then
-					fail("table %s has more than one primary key", st.name)
+					failAt(c.at, "table %s has more than one primary key", st.name)
 				end
 				pkSeen = true
 				if c.type == INT then
@@ -199,11 +199,11 @@ function M.make(P)
 		end
 		if st.pk then
 			if pkSeen then
-				fail("table %s has more than one primary key", st.name)
+				failAt(st.pkAt[1], "table %s has more than one primary key", st.name)
 			end
-			for _, n in st.pk do
+			for i, n in st.pk do
 				if not names[string.lower(n)] then
-					fail("no such column: %s", n)
+					failAt(st.pkAt[i], "no such column: %s", n)
 				end
 			end
 			local first
@@ -220,7 +220,7 @@ function M.make(P)
 					end
 				end
 				if #st.pk ~= 1 or not def.integerWord then
-					fail(AUTOINCREMENT_ONLY)
+					failAt(st.pkAt[1], AUTOINCREMENT_ONLY)
 				end
 			end
 			if #st.pk == 1 and first.type == INT then
@@ -236,10 +236,10 @@ function M.make(P)
 				table.insert(schema.uniques, st.pk)
 			end
 		end
-		for _, u in st.uniques do
-			for _, n in u do
+		for i, u in st.uniques do
+			for j, n in u do
 				if not names[string.lower(n)] then
-					fail("no such column: %s", n)
+					failAt(st.uniquesAt[i][j], "no such column: %s", n)
 				end
 			end
 			table.insert(schema.uniques, u)
@@ -336,18 +336,18 @@ function M.make(P)
 
 	local function runCreateIndex(db, st)
 		if st.name == "" then
-			fail("an index name can't be empty")
+			failAt(st.nameAt, "an index name can't be empty")
 		end
 		if findIndex(db, st.name) then
 			if st.ifNotExists then
 				return
 			end
-			fail("index %s already exists", st.name)
+			failAt(st.nameAt, "index %s already exists", st.name)
 		end
-		local tbl = db:findTable(st.table) or fail("no such table: %s", st.table)
-		for _, n in st.cols do
+		local tbl = db:findTable(st.table) or failAt(st.tableAt, "no such table: %s", st.table)
+		for i, n in st.cols do
 			if not tbl.colIdx[string.lower(n)] then
-				fail("no such column: %s", n)
+				failAt(st.colsAt[i], "no such column: %s", n)
 			end
 		end
 		if #tbl.indexes >= LIMITS.indexes then
@@ -374,7 +374,7 @@ function M.make(P)
 			if st.ifExists then
 				return
 			end
-			fail("no such index: %s", st.name)
+			failAt(st.nameAt, "no such index: %s", st.name)
 		end
 		tbl:change(function()
 			table.remove(tbl.userIndexes, i)
@@ -389,7 +389,7 @@ function M.make(P)
 			if st.ifExists then
 				return
 			end
-			fail("no such table: %s", st.name)
+			failAt(st.nameAt, "no such table: %s", st.name)
 		end
 		tbl:clearStorage()
 		db:forgetNames()
@@ -398,27 +398,27 @@ function M.make(P)
 	local function addColumn(db, tbl, st)
 		local c = st.col
 		if c.name == "" then
-			fail("a column name can't be empty")
+			failAt(c.at, "a column name can't be empty")
 		end
 		if tbl.colIdx[string.lower(c.name)] then
-			fail("duplicate column name: %s", c.name)
+			failAt(c.at, "duplicate column name: %s", c.name)
 		end
 		if c.pk then
-			fail("Cannot add a PRIMARY KEY column")
+			failAt(c.at, "Cannot add a PRIMARY KEY column")
 		end
 		if c.unique then
-			fail("Cannot add a UNIQUE column")
+			failAt(c.at, "Cannot add a UNIQUE column")
 		end
 		local default, defaultSql = NULL, nil
 		if c.hasDefault then
 			-- as in SQLite, a table with rows takes only a value as written
 			if c.defaultExpr and tbl.count > 0 and not plainValue(c.defaultExpr) then
-				fail("Cannot add a column with non-constant default")
+				failAt(c.at, "Cannot add a column with non-constant default")
 			end
 			default, defaultSql = defaultFor(c, tbl.name)
 		end
 		if c.notnull and default == NULL then
-			fail("Cannot add a NOT NULL column with default value NULL")
+			failAt(c.at, "Cannot add a NOT NULL column with default value NULL")
 		end
 		if #tbl.cols >= LIMITS.columns then
 			fail("too many columns on %s: the most is %d", tbl.name, LIMITS.columns)
@@ -451,10 +451,10 @@ function M.make(P)
 	local function renameTable(db, tbl, st)
 		local name = st.newName
 		if name == "" then
-			fail("a table name can't be empty")
+			failAt(st.newNameAt, "a table name can't be empty")
 		end
 		if db:findTable(name) or findIndex(db, name) then
-			fail("there is already another table or index with this name: %s", name)
+			failAt(st.newNameAt, "there is already another table or index with this name: %s", name)
 		end
 		tbl:change(function()
 			tbl.name = name
@@ -477,15 +477,20 @@ function M.make(P)
 		local lold = string.lower(st.colName)
 		local ci = tbl.colIdx[lold]
 		if not ci then
-			fail('no such column: "%s"', st.colName)
+			failAt(st.colAt, 'no such column: "%s"', st.colName)
 		end
 		local name = st.newName
 		if name == "" then
-			fail("a column name can't be empty")
+			failAt(st.newNameAt, "a column name can't be empty")
 		end
 		local other = tbl.colIdx[string.lower(name)]
 		if other and other ~= ci then
-			fail("error in table %s after rename: duplicate column name: %s", tbl.name, name)
+			failAt(
+				st.newNameAt,
+				"error in table %s after rename: duplicate column name: %s",
+				tbl.name,
+				name
+			)
 		end
 		-- new lists, as the old ones can be a cached statement's
 		local function renamed(list)
@@ -523,24 +528,34 @@ function M.make(P)
 		local lname = string.lower(st.colName)
 		local ci = tbl.colIdx[lname]
 		if not ci then
-			fail('no such column: "%s"', st.colName)
+			failAt(st.colAt, 'no such column: "%s"', st.colName)
 		end
 		local col = tbl.cols[ci]
 		if ci == tbl.pkCol then
-			fail('cannot drop PRIMARY KEY column: "%s"', col.name)
+			failAt(st.colAt, 'cannot drop PRIMARY KEY column: "%s"', col.name)
 		elseif col.unique then
-			fail('cannot drop UNIQUE column: "%s"', col.name)
+			failAt(st.colAt, 'cannot drop UNIQUE column: "%s"', col.name)
 		elseif #tbl.cols == 1 then
-			fail('cannot drop column "%s": no other columns exist', col.name)
+			failAt(st.colAt, 'cannot drop column "%s": no other columns exist', col.name)
 		end
 		for _, u in tbl.uniques do
 			if listHas(u, lname) then
-				fail("error in table %s after drop column: no such column: %s", tbl.name, col.name)
+				failAt(
+					st.colAt,
+					"error in table %s after drop column: no such column: %s",
+					tbl.name,
+					col.name
+				)
 			end
 		end
 		for _, ix in tbl.userIndexes do
 			if listHas(ix.cols, lname) then
-				fail("error in index %s after drop column: no such column: %s", ix.name, col.name)
+				failAt(
+					st.colAt,
+					"error in index %s after drop column: no such column: %s",
+					ix.name,
+					col.name
+				)
 			end
 		end
 		local ck = run.clock
@@ -579,7 +594,7 @@ function M.make(P)
 	}
 
 	local function runAlter(db, st)
-		local tbl = db:findTable(st.table) or fail("no such table: %s", st.table)
+		local tbl = db:findTable(st.table) or failAt(st.tableAt, "no such table: %s", st.table)
 		ALTER[st.action](db, tbl, st)
 	end
 

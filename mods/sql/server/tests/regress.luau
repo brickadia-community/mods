@@ -114,6 +114,41 @@ return function(
 			not ok and r.data[1][1] == integer.create(6),
 			tostring(r.data[1][1])
 		)
+		-- what goes wrong in a handle's method reads as SQL's message: Set Row's Error has no
+		-- script path, and a script's error has the line that called the method
+		assert(db:try("CREATE TABLE u (id INTEGER PRIMARY KEY, v TEXT UNIQUE)"))
+		local u = db:table("u")
+		u:set(nil, { v = "a" })
+		local saved, text = u:trySet(nil, { v = "a" })
+		check(
+			"3 Set Row's error has no script path",
+			saved == false and text == "UNIQUE constraint failed: u.v",
+			text
+		)
+		local calls = {
+			set = function()
+				u:set(nil, { v = "a" })
+			end,
+			get = function()
+				db:table("none"):get(1)
+			end,
+			delete = function()
+				db:table("none"):delete(1)
+			end,
+			count = function()
+				u:count("nope = 1")
+			end,
+		}
+		for name, call in calls do
+			local raised, err = pcall(call)
+			check(
+				`3 {name}'s error names the line that called it`,
+				not raised
+					and string.find(tostring(err), "regress.luau:%d+: ") ~= nil
+					and not string.find(tostring(err), "database.luau", 1, true),
+				tostring(err)
+			)
+		end
 	end)
 
 	-- 4. Empty names are refused
