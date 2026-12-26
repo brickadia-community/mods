@@ -187,6 +187,7 @@ function M.make(P)
 						st.size += #s
 					end
 					local s = textArg(v)
+					charge(#s)
 					table.insert(st.parts, s)
 					st.size += #s
 					checkSize(st.size)
@@ -207,6 +208,7 @@ function M.make(P)
 			end,
 			step = function(st, v, _, agg)
 				local part = J.toJsonIn(v, agg.flags[1])
+				charge(#part)
 				st.size += #part + 1
 				checkSize(st.size)
 				table.insert(st.parts, part)
@@ -223,6 +225,7 @@ function M.make(P)
 			step = function(st, label, v, agg)
 				local key = if label == NULL then "" else J.quoteKey(textArg(label))
 				local part = key .. ":" .. J.toJsonIn(v, agg.flags[2])
+				charge(#part)
 				st.size += #part + 1
 				checkSize(st.size)
 				table.insert(st.parts, part)
@@ -351,6 +354,15 @@ function M.make(P)
 				end
 				return si, ci, src
 			elseif si == nil then
+				-- the new row of an upsert, in the SET and WHERE of its DO UPDATE: its values
+				-- are env.excluded
+				local new = scope.excluded
+				if new and string.lower(tblName) == "excluded" then
+					local ci = new.tbl.colIdx[lname] or (if ROWID_NAMES[lname] then 0 else nil)
+					if ci then
+						return "excluded", ci, new
+					end
+				end
 				return nil
 			end
 		end
@@ -605,17 +617,19 @@ function M.make(P)
 		return first or other
 	end
 
-	local function colAffinity(src, ci: number): string?
+	-- The affinity of column ci of src, as affinityOf gives it.
+	local function colAffinity(src, ci: number): (string?, boolean?, boolean?)
 		if ci == 0 then
 			return "num"
 		end
-		local ty = src.tbl.cols[ci].type
+		local col = src.tbl.cols[ci]
+		local ty = col.type
 		if ty == INT or ty == REAL or ty == BOOL then
-			return "num"
+			return "num", col.mixed, ty == REAL or col.real
 		elseif ty == TEXT then
-			return "text"
+			return "text", col.mixed
 		end
-		return nil
+		return if col.blob then "blob" else nil
 	end
 
 	local function numAff(v)
@@ -639,23 +653,26 @@ function M.make(P)
 
 	local compile
 
-	-- What compiling a subquery node found, by node: the affinity of its first result column
-	-- (aff), whether it reads columns of the queries around it (correlated), and the clock of
-	-- the statement that compiled it.
-	local SUBS = setmetatable({}, { __mode = "k" })
+	-- What the running statement found compiling subquery node n: its compiled SELECT (sel) and
+	-- whether that reads columns of the queries around it (correlated), or nil.
+	local function subInfo(n)
+		local ctx = run.ctx
+		local subs = ctx and ctx.subs
+		return subs and subs[n]
+	end
 
-	-- aliases: the result columns' expressions by alias, where an alias stands for its
-	-- expression (which reads table columns only)
-	local function affinityOf(n, scope, aliases): string?
+	-- The affinity of n: "num", "text", nil for none, or "blob" for a column of a subquery in
+	-- FROM or a WITH table whose SELECTs give numbers and text, which takes no other side's
+	-- text affinity. Then whether n's values can have other types than that says, as a
+	-- subquery's can when it is a compound select, and whether the affinity is SQLite's REAL,
+	-- which a subquery in FROM turns its column's integers into REALs for. aliases: the result
+	-- columns' expressions by alias, where an alias stands for its expression (which reads
+	-- table columns only)
+	local function affinityOf(n, scope, aliases): (string?, boolean?, boolean?)
 		if n.k == "col" then
 			local a = aliases and not n.tbl and aliases[string.lower(n.name)]
 			if a and not hasLocal(scope, n.name) then
 				return affinityOf(a, scope)
-			end
-			if n.tbl and scope.excluded and string.lower(n.tbl) == "excluded" then
-				local lname = string.lower(n.name)
-				local ci = scope.excluded.colIdx[lname] or (ROWID_NAMES[lname] and 0)
-				return if ci then colAffinity({ tbl = scope.excluded }, ci) else nil
 			end
 			local _, ci, src, _, as = findColumn(scope, n.tbl, n.name, true, n.s)
 			if as then
@@ -663,13 +680,17 @@ function M.make(P)
 			end
 			return colAffinity(src, ci)
 		elseif n.k == "subq" then
-			local info = SUBS[n]
-			return info and info.aff
+			-- worked out anew each time, as the columns of a recursive WITH table that it reads
+			-- get their types one by one
+			local info = subInfo(n)
+			if info then
+				return P.exec.subAffinity(info.sel)
+			end
 		elseif n.k == "paren" or n.k == "collate" then
 			return affinityOf(n.a, scope, aliases)
 		elseif n.k == "cast" then
 			if n.type == INT or n.type == REAL or n.type == BOOL then
-				return "num"
+				return "num", nil, n.type == REAL
 			elseif n.type == TEXT then
 				return "text"
 			end
@@ -677,32 +698,125 @@ function M.make(P)
 		return nil
 	end
 
-	-- Compiles both sides of a comparison with SQLite's affinity rules applied.
-	local function comparePair(a, b, ctx)
-		local fa, fb = compile(a, ctx), compile(b, ctx)
-		local aa, ab = affinityOf(a, ctx.scope, ctx.aliases), affinityOf(b, ctx.scope, ctx.aliases)
-		if aa == "num" and ab ~= "num" then
-			local g = fb
-			fb = function(e)
-				return numAff(g(e))
-			end
-		elseif ab == "num" and aa ~= "num" then
-			local g = fa
-			fa = function(e)
-				return numAff(g(e))
-			end
-		elseif aa == "text" and ab == nil then
-			local g = fb
-			fb = function(e)
-				return textAff(g(e))
-			end
-		elseif ab == "text" and aa == nil then
-			local g = fa
-			fa = function(e)
-				return textAff(g(e))
-			end
+	-- The affinity SQLite compares two sides with whose own are aa and ab: "num" or "text", or
+	-- nil when it converts neither.
+	local function pairAffinity(aa: string?, ab: string?): string?
+		if aa and ab then
+			return if aa == "num" or ab == "num" then "num" else nil
 		end
-		return fa, fb
+		local aff = aa or ab
+		return if aff == "blob" then nil else aff
+	end
+
+	-- What converts a side with affinity own, and mixed as affinityOf gives it, to the
+	-- affinity aff of a comparison, or nil when its values need none.
+	local function sideConv(aff: string?, own: string?, mixed: boolean?)
+		if not aff or (own == aff and not mixed) then
+			return nil
+		end
+		return if aff == "num" then numAff else textAff
+	end
+
+	-- compare() for two values with text affinity that can both be numbers, which SQLite then
+	-- compares as numbers.
+	local function compareText(a, b): number
+		if type(a) == "string" or type(b) == "string" then
+			return compare(textAff(a), textAff(b))
+		end
+		return compare(a, b)
+	end
+
+	-- What SQLite's affinity rules convert the values of a and of b with before it compares
+	-- them: a function for each side that needs it, or nil, and what compares them then. Call it
+	-- once both are compiled: a subquery's affinity is only known then.
+	local function conversions(a, b, ctx)
+		local aa, ma = affinityOf(a, ctx.scope, ctx.aliases)
+		local ab, mb = affinityOf(b, ctx.scope, ctx.aliases)
+		local aff = pairAffinity(aa, ab)
+		if aff == "text" and (ma or mb) then
+			return nil, nil, compareText
+		end
+		return sideConv(aff, aa, ma), sideConv(aff, ab, mb), compare
+	end
+
+	-- The compiled expression f with its value converted by conv, if there is one.
+	local function converted(f, conv)
+		if not conv then
+			return f
+		end
+		return function(e)
+			return conv(f(e))
+		end
+	end
+
+	-- Whether n is the same for every row: literals and parameters, and operators on them.
+	local function constNode(n): boolean
+		local k = n.k
+		if k == "lit" or k == "param" then
+			return true
+		elseif k == "paren" or k == "collate" or k == "cast" or k == "un" then
+			return constNode(n.a)
+		elseif k == "bin" then
+			return constNode(n.a) and constNode(n.b)
+		end
+		return false
+	end
+
+	-- The AND term that compileTerms is compiling, whose sides shareTerm looks after.
+	local term = nil
+
+	-- f, the compiled form of x, which node n compares with other as its part side. When n is an
+	-- AND term that a lookup may use (see termValue), the check of each row reads x's value where
+	-- the lookup left it: a subquery runs once, and random() gives the lookup and the check the
+	-- same number.
+	local function shareTerm(n, side: any, x, f, other, ctx)
+		local t = term
+		if not t or t.n ~= n or constNode(x) then
+			return f
+		end
+		while other.k == "paren" do
+			other = other.a
+		end
+		if other.k ~= "col" then
+			return f
+		elseif x.k == "col" and findColumn(ctx.scope, x.tbl, x.name, true, x.s) then
+			return f
+		end
+		local cell = { on = false, v = nil, fn = f }
+		t.cells = t.cells or {}
+		t.cells[side] = cell
+		return function(e)
+			if cell.on then
+				return cell.v
+			end
+			return f(e)
+		end
+	end
+
+	-- The value of x, part side of AND term t, for a lookup of rows: a function that works it out
+	-- once for all the rows it finds, and the cell it leaves the value in for their check, or nil
+	-- when the check works it out by itself.
+	local function termValue(t, side: any, x, ctx)
+		local cell = t.cells and t.cells[side]
+		if not cell then
+			return compile(x, ctx), nil
+		end
+		local f = cell.fn
+		return function(e)
+			local v = f(e)
+			cell.v, cell.on = v, true
+			return v
+		end, cell
+	end
+
+	-- Compiles both sides of comparison n with SQLite's affinity rules applied, and returns them
+	-- and what compares their values.
+	local function comparePair(n, ctx)
+		local a, b = n.a, n.b
+		local fa, fb = compile(a, ctx), compile(b, ctx)
+		fa, fb = shareTerm(n, "a", a, fa, b, ctx), shareTerm(n, "b", b, fb, a, ctx)
+		local ca, cb, comp = conversions(a, b, ctx)
+		return converted(fa, ca), converted(fb, cb), comp
 	end
 
 	local CMP = {
@@ -745,19 +859,6 @@ function M.make(P)
 			fail("can't convert a %s value to %s", string.upper(kindOf(v)), ty)
 		end
 		return c
-	end
-
-	-- Whether n is the same for every row: literals and parameters, and operators on them.
-	local function constNode(n): boolean
-		local k = n.k
-		if k == "lit" or k == "param" then
-			return true
-		elseif k == "paren" or k == "collate" or k == "cast" or k == "un" then
-			return constNode(n.a)
-		elseif k == "bin" then
-			return constNode(n.a) and constNode(n.b)
-		end
-		return false
 	end
 
 	-- A hash key that values comparing equal share: numbers (and booleans) by their REAL
@@ -891,20 +992,6 @@ function M.make(P)
 		elseif k == "paren" or k == "collate" then
 			return compile(n.a, ctx)
 		elseif k == "col" then
-			if n.tbl and ctx.excluded and string.lower(n.tbl) == "excluded" then
-				local tbl = ctx.excluded
-				local lname = string.lower(n.name)
-				local ci = tbl.colIdx[lname]
-				if ci == nil and ROWID_NAMES[lname] then
-					ci = 0
-				end
-				if ci == nil then
-					failAt(n.s, "no such column: excluded.%s", n.name)
-				end
-				return function(e)
-					return e.excluded[ci]
-				end
-			end
 			-- a result column's alias, where no column of the tables has the name: its compiled
 			-- form (made once, without the aliases, as an alias stands for its expression)
 			if ctx.aliases and not n.tbl then
@@ -1079,17 +1166,25 @@ function M.make(P)
 				return arith(op, fa(e), fb(e))
 			end
 		elseif k == "cmp" then
-			local fa, fb = comparePair(n.a, n.b, ctx)
+			local fa, fb, comp = comparePair(n, ctx)
 			local test = CMP[n.op]
 			return function(e)
 				local a, b = fa(e), fb(e)
 				if a == NULL or b == NULL then
 					return NULL
 				end
-				return if test(compare(a, b)) then I1 else I0
+				return if test(comp(a, b)) then I1 else I0
+			end
+		elseif k == "is" and n.truth ~= nil then
+			-- IS TRUE and IS FALSE test for truth, as WHERE does, and never give NULL
+			local f = compile(n.a, ctx)
+			local want, neg = n.truth, n.neg
+			return function(e)
+				local v = f(e)
+				return if (v ~= NULL and truthy(v) == want) ~= neg then I1 else I0
 			end
 		elseif k == "is" then
-			local fa, fb = comparePair(n.a, n.b, ctx)
+			local fa, fb, comp = comparePair(n, ctx)
 			local neg = n.neg
 			return function(e)
 				local a, b = fa(e), fb(e)
@@ -1097,7 +1192,7 @@ function M.make(P)
 				if a == NULL or b == NULL then
 					same = a == b
 				else
-					same = compare(a, b) == 0
+					same = comp(a, b) == 0
 				end
 				return if same ~= neg then I1 else I0
 			end
@@ -1150,30 +1245,27 @@ function M.make(P)
 			end
 		elseif k == "in" then
 			local fa = compile(n.a, ctx)
-			local aff = affinityOf(n.a, ctx.scope, ctx.aliases)
-			local fs = {}
-			for i, x in n.list do
-				local f = compile(x, ctx)
-				if aff == "num" and affinityOf(x, ctx.scope, ctx.aliases) ~= "num" then
-					local g = f
-					f = function(e)
-						return numAff(g(e))
-					end
-				elseif aff == "text" and affinityOf(x, ctx.scope, ctx.aliases) == nil then
-					local g = f
-					f = function(e)
-						return textAff(g(e))
-					end
-				end
-				fs[i] = f
-			end
 			local neg = n.neg
 			local ck = ctx.clock or newClock()
-			local allConst = #fs > 0
+			local allConst = #n.list > 0
 			for _, x in n.list do
 				if not constNode(x) then
 					allConst = false
 				end
+			end
+			-- the left side alone decides how each value is converted
+			local own, mixed = affinityOf(n.a, ctx.scope, ctx.aliases)
+			local aff = pairAffinity(own, nil)
+			local comp = compare
+			if aff == "text" and mixed and (#n.list < 3 or not allConst) then
+				-- SQLite compares with each value of such a list, and looks others up as text
+				aff, comp, allConst = nil, compareText, false
+			end
+			fa = converted(fa, sideConv(aff, own, mixed))
+			local fs = {}
+			for i, x in n.list do
+				local f = shareTerm(n, i, x, compile(x, ctx), n.a, ctx)
+				fs[i] = converted(f, sideConv(aff, affinityOf(x, ctx.scope, ctx.aliases)))
 			end
 			-- a list of constants becomes a hash set, built on the first row
 			local buckets, listNull, listNaN = nil, false, false
@@ -1232,7 +1324,7 @@ function M.make(P)
 					local v = f(e)
 					if v == NULL then
 						sawNull = true
-					elseif compare(a, v) == 0 then
+					elseif comp(a, v) == 0 then
 						return if neg then I0 else I1
 					end
 				end
@@ -1242,18 +1334,23 @@ function M.make(P)
 				return if neg then I1 else I0
 			end
 		elseif k == "between" then
-			local fa, flo = comparePair(n.a, n.lo, ctx)
-			local _, fhi = comparePair(n.a, n.hi, ctx)
+			-- each bound may convert the value in its own way
+			local fa, flo, fhi = compile(n.a, ctx), compile(n.lo, ctx), compile(n.hi, ctx)
+			flo = shareTerm(n, "lo", n.lo, flo, n.a, ctx)
+			fhi = shareTerm(n, "hi", n.hi, fhi, n.a, ctx)
+			local low, clo, compLow = conversions(n.a, n.lo, ctx)
+			local high, chi, compHigh = conversions(n.a, n.hi, ctx)
+			flo, fhi = converted(flo, clo), converted(fhi, chi)
 			local neg = n.neg
 			return function(e)
 				local a, lo, hi = fa(e), flo(e), fhi(e)
 				local r1 = if a == NULL or lo == NULL
 					then NULL
-					elseif compare(a, lo) >= 0 then I1
+					elseif compLow(if low then low(a) else a, lo) >= 0 then I1
 					else I0
 				local r2 = if a == NULL or hi == NULL
 					then NULL
-					elseif compare(a, hi) <= 0 then I1
+					elseif compHigh(if high then high(a) else a, hi) <= 0 then I1
 					else I0
 				local r
 				if r1 == I0 or r2 == I0 then
@@ -1316,9 +1413,9 @@ function M.make(P)
 					tokList = likeTokens(pat, es, glob) or false
 				end
 				local m = false
-				charge(#pat)
+				local s = textArg(a)
+				charge(#s + #pat)
 				if tokList then
-					local s = textArg(a)
 					if not glob then
 						s = string.lower(s)
 					end
@@ -1335,13 +1432,21 @@ function M.make(P)
 				if a == NULL or p == NULL then
 					return NULL
 				end
-				return if regexTest(textArg(a), textArg(p), "") ~= neg then I1 else I0
+				local s, pat = textArg(a), textArg(p)
+				-- a match reads the whole text first, which the step budget doesn't count
+				charge(#s + #pat)
+				return if regexTest(s, pat, "") ~= neg then I1 else I0
 			end
 		elseif k == "case" then
 			local base = n.base and compile(n.base, ctx)
 			local ws = {}
 			for i, w in n.whens do
-				ws[i] = { compile(w[1], ctx), compile(w[2], ctx) }
+				local fw, ft = compile(w[1], ctx), compile(w[2], ctx)
+				local cb, cw, comp = nil, nil, nil
+				if base then
+					cb, cw, comp = conversions(n.base, w[1], ctx)
+				end
+				ws[i] = { converted(fw, cw), ft, cb, comp }
 			end
 			local els = if n.els then compile(n.els, ctx) else nil
 			return function(e)
@@ -1349,7 +1454,12 @@ function M.make(P)
 				for _, w in ws do
 					local v = w[1](e)
 					if base then
-						if b ~= NULL and v ~= NULL and compare(b, v) == 0 then
+						local conv = w[3]
+						if
+							b ~= NULL
+							and v ~= NULL
+							and w[4](if conv then conv(b) else b, v) == 0
+						then
 							return w[2](e)
 						end
 					elseif truthy(v) then
@@ -1570,8 +1680,8 @@ function M.make(P)
 		end
 		if n.k == "subq" or n.k == "exists" or n.k == "insel" then
 			-- only a subquery that reads no outer query, compiled by this statement
-			local info = SUBS[n]
-			if not info or info.clock ~= run.clock or info.correlated then
+			local info = subInfo(n)
+			if not info or info.correlated then
 				return false
 			end
 			return n.k ~= "insel" or independent(n.a, scope, from)
@@ -1626,12 +1736,31 @@ function M.make(P)
 		return out
 	end
 
+	-- The AND terms of n, a WHERE or ON (nil for none), compiled in ctx: a list of { n (its node),
+	-- f (its compiled form), cells (see shareTerm) }.
+	local function compileTerms(n, ctx)
+		local terms = conjuncts(n, {})
+		local outer = term
+		for i, c in terms do
+			local t = { n = c, f = nil, cells = nil }
+			local k = c.k
+			local shared = (k == "cmp" and c.op ~= "!=")
+				or ((k == "between" or k == "in") and not c.neg)
+			term = if shared then t else nil
+			t.f = compile(c, ctx)
+			terms[i] = t
+		end
+		term = outer
+		return terms
+	end
+
 	return {
 		affinityOf = affinityOf,
 		AGGS = AGGS,
 		aliasAgg = aliasAgg,
 		colAffinity = colAffinity,
 		compile = compile,
+		compileTerms = compileTerms,
 		conjuncts = conjuncts,
 		findColumn = findColumn,
 		FRESH = FRESH,
@@ -1640,8 +1769,9 @@ function M.make(P)
 		independent = independent,
 		misusedCall = misusedCall,
 		numAff = numAff,
-		SUBS = SUBS,
-		textAff = textAff,
+		pairAffinity = pairAffinity,
+		sideConv = sideConv,
+		termValue = termValue,
 		withAliases = withAliases,
 	}
 end

@@ -374,4 +374,20 @@ return function(check: (string, any, any?) -> any)
 		)
 		same("and nothing was added", rows(db, "SELECT count(*) FROM a"), "0")
 	end
+
+	do
+		-- a check's text is trimmed in time that grows with its length alone
+		local db = Database.memory()
+		local began = os.clock()
+		local ok, e = db:try(
+			"CREATE TABLE a (n INTEGER CHECK (n > 1" .. string.rep(" ", 30000) .. "+ 1))",
+			nil,
+			{ maxTime = 1000 }
+		)
+		check(
+			"a long run of spaces in a check takes no time",
+			ok and os.clock() - began < 0.1,
+			string.format("%.1f ms %s", (os.clock() - began) * 1000, tostring(e))
+		)
+	end
 end

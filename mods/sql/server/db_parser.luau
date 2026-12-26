@@ -4,6 +4,8 @@
 -- tells database.luau that this part has loaded again
 require("./db_stamp").loaded = os.clock()
 
+local Helpers = require("@lib_helpers/server/api")
+
 local M = {}
 
 function M.make(Parts)
@@ -51,7 +53,8 @@ function M.make(Parts)
 	-- The highest parameter number, as in SQLite.
 	local MAX_PARAM = 32766
 
-	-- With a clock, every token counts one unit against it.
+	-- With a clock, every token counts one unit against it. The tokens' field params lists the
+	-- parameters, a name used again only once, or is nil when there are none.
 	local function tokenize(src: string, ck)
 		local toks = {}
 		local i, n = 1, #src
@@ -66,6 +69,15 @@ function M.make(Parts)
 			end
 			nextParam += 1
 			return nextParam
+		end
+		local params = nil
+		local function addParam(tok, first: boolean)
+			table.insert(toks, tok)
+			if first then
+				params = params or {}
+				table.insert(params, tok)
+				toks.params = params
+			end
 		end
 		-- a number ends at e: name characters (letters, digits, _, $, and bytes of 128 and up)
 		-- right after it make it, with all of them, a token that is no number, as in SQLite
@@ -232,7 +244,7 @@ function M.make(Parts)
 				elseif idx > nextParam then
 					nextParam = idx
 				end
-				table.insert(toks, { t = "param", v = idx, s = s, e = i - 1 })
+				addParam({ t = "param", v = idx, s = s, e = i - 1 }, true)
 			elseif c == ":" or c == "@" or c == "$" then
 				local s = i
 				local name = string.match(src, "^[%w_%$\128-\255]+", i + 1)
@@ -240,11 +252,12 @@ function M.make(Parts)
 					failAt(i, "unrecognized token: %q", c)
 				end
 				local pos = named[c .. name]
-				if not pos then
+				local first = not pos
+				if first then
 					pos = newParam(s)
 					named[c .. name] = pos
 				end
-				table.insert(toks, { t = "param", v = name, s = s, e = i + #name, pos = pos })
+				addParam({ t = "param", v = name, s = s, e = i + #name, pos = pos }, first)
 				i += 1 + #name
 			else
 				local three = string.sub(src, i, i + 2)
@@ -332,9 +345,10 @@ function M.make(Parts)
 		return t.t == "kw" and t.v == k
 	end
 
-	-- Whether the next token is this word, which isn't a keyword (k in capitals).
-	function P:isWord(k: string): boolean
-		local t = self:peek()
+	-- Whether the next token (or the one off after it) is this word, which isn't a keyword (k in
+	-- capitals).
+	function P:isWord(k: string, off: number?): boolean
+		local t = self:peek(off)
 		return t.t == "id" and not t.quoted and string.upper(t.v) == k
 	end
 
@@ -362,8 +376,8 @@ function M.make(Parts)
 		end
 	end
 
-	function P:isOp(o: string)
-		local t = self:peek()
+	function P:isOp(o: string, off: number?)
+		local t = self:peek(off)
 		return t.t == "op" and t.v == o
 	end
 
@@ -505,7 +519,13 @@ function M.make(Parts)
 					neg = not neg
 				end
 				local b = self:comparison()
-				a = node("is", a.s, b.e, { neg = neg, a = a, b = b })
+				local right = b
+				while right.k == "paren" or right.k == "collate" do
+					right = right.a
+				end
+				-- truth: x IS TRUE and x IS FALSE ask for the truth of x
+				local truth = if right.k == "lit" and right.bool then right.v == I1 else nil
+				a = node("is", a.s, b.e, { neg = neg, a = a, b = b, truth = truth })
 			elseif self:isKw("ISNULL") or self:isKw("NOTNULL") then
 				local tk = self:next()
 				a = node("isnull", a.s, tk.e, { neg = tk.v == "NOTNULL", a = a })
@@ -532,6 +552,16 @@ function M.make(Parts)
 				end
 				local close = self:peek()
 				self:expectOp(")")
+				local only = list[1]
+				while only and only.k == "paren" do
+					only = only.a
+				end
+				if #list == 1 and only.k == "subq" then
+					-- as SQLite, x IN ((SELECT ...)) is x IN (SELECT ...)
+					local sel = only.sel
+					a = node("insel", a.s, close.e, { neg = neg, a = a, sel = sel, kids = sel.h })
+					continue
+				end
 				a = node(
 					"in",
 					a.s,
@@ -884,8 +914,10 @@ function M.make(Parts)
 		end
 		local close = self:peek()
 		self:expectOp(")")
+		-- either word is a name for the column when nothing that belongs to it follows
 		if
-			self:isKw("OVER") or (self:peek().t == "id" and string.upper(self:peek().v) == "FILTER")
+			(self:isWord("OVER") and (self:isOp("(", 1) or self:peek(1).t == "id"))
+			or (self:isWord("FILTER") and self:isOp("(", 1))
 		then
 			self:failHere("window functions are not supported")
 		end
@@ -1435,14 +1467,121 @@ function M.make(Parts)
 		local e = self:expr()
 		local close = self:peek()
 		self:expectOp(")")
-		local sql = string.match(string.sub(self.src, open.e + 1, close.s - 1), "^%s*(.-)%s*$")
+		local sql = Helpers.trim(string.sub(self.src, open.e + 1, close.s - 1))
 		return { name = self.constraint, sql = sql, e = e }
+	end
+
+	-- What to do with the rows that point at a row that goes away or changes its key: nil for
+	-- NO ACTION, "restrict", "cascade", or for SET, "null" or "default". NO ACTION and RESTRICT
+	-- both refuse it: NO ACTION once the statement is done, and RESTRICT at once.
+	function P:foreignAction(): string?
+		local action
+		if self:isWord("NO") then
+			self:next()
+			if not self:isWord("ACTION") then
+				self:syntaxError()
+			end
+		elseif self:isWord("RESTRICT") then
+			action = "restrict"
+		elseif self:isWord("CASCADE") then
+			action = "cascade"
+		elseif self:acceptKw("SET") then
+			if self:isKw("NULL") then
+				action = "null"
+			elseif self:isKw("DEFAULT") then
+				action = "default"
+			else
+				self:syntaxError()
+			end
+		else
+			self:syntaxError()
+		end
+		self:next()
+		return action
+	end
+
+	-- [NOT] DEFERRABLE and when the key is checked, when they come next. Every key is checked
+	-- at the end of its statement, so only DEFERRABLE INITIALLY DEFERRED would change that.
+	function P:deferrable(): boolean
+		local at = self:peek().s
+		local isNot = self:isKw("NOT")
+		if not self:isWord("DEFERRABLE", if isNot then 1 else 0) then
+			return false
+		end
+		if isNot then
+			self:next()
+		end
+		self:next()
+		if self:isWord("INITIALLY") then
+			self:next()
+			if self:isWord("DEFERRED") then
+				if not isNot then
+					failAt(at, "DEFERRABLE INITIALLY DEFERRED is not supported")
+				end
+			elseif not self:isWord("IMMEDIATE") then
+				self:syntaxError()
+			end
+			self:next()
+		end
+		return true
+	end
+
+	-- REFERENCES and what follows it: { parent, to (the parent's columns, nil when none are
+	-- named), toAt (where those are in the text), del, upd (see foreignAction) }.
+	function P:references()
+		self:next()
+		local fk = { parent = self:name() }
+		if self:isOp("(") then
+			fk.to, fk.toAt = self:plainNames()
+		end
+		while true do
+			if self:acceptKw("ON") then
+				if self:acceptKw("DELETE") then
+					fk.del = self:foreignAction()
+				else
+					self:expectKw("UPDATE")
+					fk.upd = self:foreignAction()
+				end
+			elseif self:isWord("MATCH") then
+				self:next()
+				if not self:isWord("SIMPLE") then
+					self:failHere("only MATCH SIMPLE is supported")
+				end
+				self:next()
+			else
+				return fk
+			end
+		end
+	end
+
+	-- Fails when a key has more columns than a table can; at is where each is in the text.
+	local function checkKey(at)
+		if #at > LIMITS.columns then
+			failAt(
+				at[LIMITS.columns + 1],
+				"too many columns in a key: the most is %d",
+				LIMITS.columns
+			)
+		end
+	end
+
+	-- A list of names in parentheses, and where each is in the text.
+	function P:plainNames()
+		self:expectOp("(")
+		local list, at = {}, {}
+		repeat
+			table.insert(at, self:peek().s)
+			table.insert(list, self:name())
+		until not self:acceptOp(",")
+		self:expectOp(")")
+		checkKey(at)
+		return list, at
 	end
 
 	function P:columnDef()
 		self.constraint = nil
 		local at = self:peek().s
-		local col = { name = self:name(), at = at, checks = {} }
+		local col = { name = self:name(), at = at, checks = {}, fkeys = {} }
 		local ty, tt = self:typeName()
 		col.type = ty
 		-- only the type name INTEGER makes a row id that AUTOINCREMENT can take, as in SQLite
@@ -1462,6 +1601,7 @@ function M.make(Parts)
 					col.autoinc = true
 				end
 				col.pk = true
+			elseif self:deferrable() then
 			elseif self:acceptKw("NOT") then
 				self:expectKw("NULL")
 				col.notnull = true
@@ -1490,7 +1630,16 @@ function M.make(Parts)
 				end
 				col.hasDefault = true
 			elseif self:isWord("REFERENCES") then
-				self:failHere("REFERENCES constraints are not supported")
+				local fk = self:references()
+				if fk.to and #fk.to ~= 1 then
+					failAt(
+						fk.toAt[2],
+						"foreign key on %s should reference only one column of table %s",
+						col.name,
+						fk.parent
+					)
+				end
+				table.insert(col.fkeys, fk)
 			elseif self:isKw("COLLATE") then
 				self:failHere("COLLATE on columns is not supported")
 			elseif not self:constraintName() then
@@ -1523,6 +1672,7 @@ function M.make(Parts)
 			end
 		until not self:acceptOp(",")
 		self:expectOp(")")
+		checkKey(at)
 		return list, at, auto
 	end
 
@@ -1530,7 +1680,12 @@ function M.make(Parts)
 	function P:tableConstraint(st): boolean
 		if self:acceptKw("PRIMARY") then
 			self:expectKw("KEY")
+			if st.pk then
+				self:failHere("table %s has more than one primary key", st.name)
+			end
 			st.pk, st.pkAt, st.pkAutoinc = self:nameList(true)
+			-- its place among the UNIQUE constraints
+			st.pkPlace = #st.uniques + 1
 			return true
 		elseif self:acceptKw("UNIQUE") then
 			local names, at = self:nameList()
@@ -1538,7 +1693,24 @@ function M.make(Parts)
 			table.insert(st.uniquesAt, at)
 			return true
 		elseif self:isWord("FOREIGN") then
-			self:failHere("FOREIGN KEY constraints are not supported")
+			self:next()
+			self:expectKw("KEY")
+			local names, at = self:plainNames()
+			if not self:isWord("REFERENCES") then
+				self:syntaxError()
+			end
+			local fk = self:references()
+			self:deferrable()
+			fk.cols, fk.colsAt = names, at
+			if fk.to and #fk.to ~= #names then
+				failAt(
+					fk.toAt[1],
+					"number of columns in foreign key does not match the number of columns in "
+						.. "the referenced table"
+				)
+			end
+			table.insert(st.fkeys, fk)
+			return true
 		elseif self:constraintName() then
 			return true
 		end
@@ -1579,13 +1751,19 @@ function M.make(Parts)
 				string.upper(self:peek().v) == "TEMP"
 				or string.upper(self:peek().v) == "TEMPORARY"
 				or string.upper(self:peek().v) == "VIEW"
-				or string.upper(self:peek().v) == "TRIGGER"
 			)
 		then
 			self:failHere("%s is not supported", string.upper(self:peek().v))
 		end
+		if self:peek().t == "id" and string.upper(self:peek().v) == "TRIGGER" then
+			self:failHere(
+				"CREATE TRIGGER is not supported:\n"
+					.. "use a SQL Trigger gate, or table:onChange in Lua"
+			)
+		end
 		self:expectKw("TABLE")
 		local st = { k = "createTable", cols = {}, uniques = {}, uniquesAt = {}, checks = {} }
+		st.fkeys = {}
 		if self:acceptKw("IF") then
 			self:expectKw("NOT")
 			self:expectKw("EXISTS")
@@ -1823,7 +2001,15 @@ function M.make(Parts)
 		local at = self:peek().s
 		local st = { k = "alter", table = self:name(), tableAt = at }
 		if self:acceptKw("ADD") then
-			self:acceptKw("COLUMN")
+			if
+				not self:acceptKw("COLUMN")
+				and (self:isWord("CONSTRAINT") or self:isWord("FOREIGN") or self:isWord("CHECK"))
+			then
+				self:failHere(
+					"a constraint can't be added to a table that exists:\n"
+						.. "make a new table with it, and copy the rows"
+				)
+			end
 			st.action = "addColumn"
 			st.col = self:columnDef()
 			return st
@@ -2006,7 +2192,7 @@ function M.make(Parts)
 		end
 		local p = newParser(sql, ck)
 		st = p:statement()
-		st.src = sql
+		st.src, st.params = sql, p.toks.params
 		-- whether it can call regex: only a statement whose text has REGEXP in it can
 		st.usesRegex = string.find(sql, "[Rr][Ee][Gg][Ee][Xx][Pp]") ~= nil
 		local nodes = nodeCount

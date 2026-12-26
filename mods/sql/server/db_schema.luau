@@ -10,13 +10,17 @@ function M.make(P)
 	local NULL, fail, failAt, LIMITS, run = P.NULL, P.fail, P.failAt, P.LIMITS, P.run
 	local PAGE_LIMIT = P.PAGE_LIMIT
 	local V = P.values
-	local convert, INT, KIND_TYPE, kindOf = V.convert, V.INT, V.KIND_TYPE, V.kindOf
+	local charge, convert, INT = V.charge, V.convert, V.INT
+	local KIND_TYPE, kindOf = V.KIND_TYPE, V.kindOf
 	local store, tick = V.store, V.tick
 	local St = P.storage
-	local indexKey, Tbl = St.indexKey, St.Tbl
-	local evalConst, selectForTable = P.exec.evalConst, P.exec.selectForTable
+	local chargeKeys, indexKey, Tbl = St.chargeKeys, St.indexKey, St.Tbl
+	local dropTable, evalConst, selectForTable =
+		P.exec.dropTable, P.exec.evalConst, P.exec.selectForTable
 	local brokenCheck, checkExpr, compileCheck, prepareChecks =
 		P.exec.brokenCheck, P.exec.checkExpr, P.exec.compileCheck, P.exec.prepareChecks
+	local changeSchemas = St.changeSchemas
+	local childrenOf, parentsOf, settle = P.keys.childrenOf, P.keys.parentsOf, P.keys.settle
 	local columnRefs, plainName = P.parser.columnRefs, P.parser.plainName
 
 	local AUTOINCREMENT_ONLY = "AUTOINCREMENT is only allowed on an INTEGER PRIMARY KEY"
@@ -133,6 +137,42 @@ function M.make(P)
 		return out
 	end
 
+	-- Foreign keys ---------------------------------------------------------------------------
+
+	-- Foreign key fk (a statement's, from the parser) of columns cols as a table keeps it; own is
+	-- whether it is a FOREIGN KEY of the table, not a column's REFERENCES.
+	local function newKey(fk, cols, own: boolean)
+		return {
+			parent = fk.parent,
+			cols = table.clone(cols),
+			to = if fk.to then table.clone(fk.to) else nil,
+			pk = fk.to == nil,
+			own = own,
+			del = fk.del,
+			upd = fk.upd,
+		}
+	end
+
+	local function countKeys(name: string, fkeys)
+		if #fkeys > LIMITS.foreignKeys then
+			fail("too many foreign keys on %s: the most is %d", name, LIMITS.foreignKeys)
+		end
+	end
+
+	-- The list fkeys, with those that point at the table of lowercase name lparent changed by
+	-- edit, each a copy.
+	local function editKeys(fkeys, lparent: string, edit)
+		local out = {}
+		for i, fk in fkeys do
+			if string.lower(fk.parent) == lparent then
+				fk = table.clone(fk)
+				edit(fk)
+			end
+			out[i] = fk
+		end
+		return out
+	end
+
 	-- Schema statements --------------------------------------------------------------------
 
 	local findIndex
@@ -188,6 +228,7 @@ function M.make(P)
 				end
 				tbl:addRow(i, vals)
 				local text = tbl:encodeRow(i, vals)
+				charge(#text)
 				if #text > PAGE_LIMIT - 1 then
 					fail("row too large: %d bytes, the most is %d", #text, PAGE_LIMIT - 1)
 				end
@@ -228,7 +269,7 @@ function M.make(P)
 			failAt(st.nameAt, "table %s already exists", st.name)
 		end
 		local tbl = emptySlotFor(db, st.name)
-		local schema = { cols = {}, uniques = {}, indexes = {}, checks = {} }
+		local schema = { cols = {}, uniques = {}, indexes = {}, checks = {}, fkeys = {} }
 		local names = {}
 		local pkSeen = false
 		local checks = {}
@@ -263,7 +304,19 @@ function M.make(P)
 				table.insert(checks, check)
 				table.insert(schema.checks, newCheck(check, #schema.cols))
 			end
+			for _, fk in c.fkeys do
+				table.insert(schema.fkeys, newKey(fk, { c.name }, false))
+			end
 		end
+		for _, fk in st.fkeys do
+			for i, n in fk.cols do
+				if not names[string.lower(n)] then
+					failAt(fk.colsAt[i], 'unknown column "%s" in foreign key definition', n)
+				end
+			end
+			table.insert(schema.fkeys, newKey(fk, fk.cols, true))
+		end
+		countKeys(st.name, schema.fkeys)
 		for _, check in st.checks do
 			table.insert(checks, check)
 			table.insert(schema.checks, newCheck(check, 0))
@@ -304,7 +357,6 @@ function M.make(P)
 						end
 					end
 				end
-				table.insert(schema.uniques, st.pk)
 				schema.pkNames = st.pk
 			end
 		end
@@ -316,6 +368,9 @@ function M.make(P)
 			end
 			table.insert(schema.uniques, u)
 		end
+		if schema.pkNames and schema.pkNames == st.pk then
+			table.insert(schema.uniques, st.pkPlace, st.pk)
+		end
 		local indexes = #schema.uniques
 		for _, c in schema.cols do
 			if c.unique and not c.pk then
@@ -326,12 +381,16 @@ function M.make(P)
 			fail(Tbl.TOO_MANY_INDEXES, st.name, LIMITS.indexes)
 		end
 		validateChecks(st.name, schema.cols, checks)
-		tbl:reset()
-		local ok, why = tbl:applySchema(st.name, schema)
-		if not ok then
-			fail("%s", why)
-		end
-		tbl.status = "ok"
+		local parents = parentsOf(db, tbl, st.name, schema.fkeys)
+		tbl:change(function()
+			tbl:reset()
+			local ok, why = tbl:applySchema(st.name, schema)
+			if not ok then
+				fail("%s", why)
+			end
+			tbl.status = "ok"
+			settle(tbl, tbl.fkeys, parents)
+		end)
 		tbl:writeSchema()
 		db:forgetNames()
 	end
@@ -365,27 +424,39 @@ function M.make(P)
 		return nil
 	end
 
-	-- Fills the index just added, the last of tbl.indexes, and keeps the others as they are, so
-	-- an index costs the same however many the table has. Returns a constraint error or nil.
+	-- Fills the index just added, the last of tbl.indexes but for those of foreign keys, and
+	-- keeps the others as they are, so an index costs the same however many the table has.
+	-- Returns a constraint error or nil.
 	local function fillNewIndex(tbl)
-		local old = tbl.indexes
+		local old, count = tbl.indexes, tbl:countedIndexes()
 		tbl:buildIndexes()
-		if #tbl.indexes ~= #old + 1 then
+		if tbl:countedIndexes() ~= count + 1 then
 			return fillIndexes(tbl)
 		end
-		for i, ix in old do
-			local new = tbl.indexes[i]
-			if new.name ~= ix.name then
+		for i, new in tbl.indexes do
+			if i == count + 1 then
+				continue
+			end
+			local from = if i <= count then old[i] else nil
+			if i > count then
+				for j = count + 1, #old do
+					if table.concat(old[j].cols, ",") == table.concat(new.cols, ",") then
+						from = old[j]
+					end
+				end
+			end
+			if not from or from.name ~= new.name then
 				return fillIndexes(tbl)
 			end
-			new.map, new.ids = ix.map, ix.ids
+			new.map, new.ids, new.sizes = from.map, from.ids, from.sizes
 		end
-		local ix = tbl.indexes[#tbl.indexes]
+		local ix = tbl.indexes[count + 1]
 		local ck = run.clock
 		for _, id in tbl:ordered() do
 			if ck then
 				tick(ck)
 			end
+			chargeKeys()
 			local vals = tbl.rows[id]
 			local k = indexKey(ix, vals)
 			if k ~= nil then
@@ -396,7 +467,9 @@ function M.make(P)
 					ix.map[k] = id
 				else
 					local set = ix.map[k]
-					if not set then
+					if set then
+						ix.sizes[k] = (ix.sizes[k] or 1) + 1
+					else
 						set = {}
 						ix.map[k] = set
 					end
@@ -423,7 +496,7 @@ function M.make(P)
 				failAt(st.colsAt[i], "no such column: %s", n)
 			end
 		end
-		if #tbl.indexes >= LIMITS.indexes then
+		if tbl:countedIndexes() >= LIMITS.indexes then
 			fail(Tbl.TOO_MANY_INDEXES, tbl.name, LIMITS.indexes)
 		end
 		local msg = tbl:change(function()
@@ -456,7 +529,7 @@ function M.make(P)
 		tbl:writeSchema()
 	end
 
-	local function runDropTable(db, st)
+	local function runDropTable(db, st, ctx, tx)
 		local tbl = db:findTable(st.name)
 		if not tbl then
 			if st.ifExists then
@@ -464,7 +537,7 @@ function M.make(P)
 			end
 			failAt(st.nameAt, "no such table: %s", st.name)
 		end
-		tbl:clearStorage()
+		dropTable(db, ctx, tx, tbl)
 		db:forgetNames()
 	end
 
@@ -490,12 +563,22 @@ function M.make(P)
 			end
 			default, defaultSql = defaultFor(c, tbl.name)
 		end
-		if c.notnull and default == NULL then
+		if c.notnull and default == NULL and tbl.count > 0 then
 			failAt(c.at, "Cannot add a NOT NULL column with default value NULL")
 		end
 		if #tbl.cols >= LIMITS.columns then
 			fail("too many columns on %s: the most is %d", tbl.name, LIMITS.columns)
 		end
+		if #c.fkeys > 0 and default ~= NULL and tbl.count > 0 then
+			failAt(c.at, "Cannot add a REFERENCES column with non-NULL default value")
+		end
+		local fkeys, added = table.clone(tbl.fkeys), {}
+		for i, fk in c.fkeys do
+			added[i] = newKey(fk, { c.name }, false)
+			table.insert(fkeys, added[i])
+		end
+		countKeys(tbl.name, fkeys)
+		local parents = parentsOf(db, tbl, tbl.name, added)
 		local col = {
 			name = c.name,
 			type = c.type,
@@ -547,8 +630,9 @@ function M.make(P)
 				tbl.rows[id] = nv
 			end
 			tbl.nullRow = nil
-			tbl:buildIndexes()
+			tbl.fkeys = fkeys
 			fillIndexes(tbl)
+			settle(tbl, added, parents)
 		end)
 		tbl:writeSchema()
 	end
@@ -558,19 +642,39 @@ function M.make(P)
 		if name == "" then
 			failAt(st.newNameAt, "a table name can't be empty")
 		end
-		if db:findTable(name) or findIndex(db, name) then
+		local taken = db:findTable(name) or findIndex(db, name)
+		-- a database of one table also looks at the ones its foreign keys can reach, as the keys
+		-- that point at either would then mean both
+		local lname = string.lower(name)
+		for _, list in db:keyLists() do
+			for _, other in list do
+				if other ~= tbl then
+					other:sync()
+					taken = taken or other:lastName() == lname
+				end
+			end
+		end
+		if taken then
 			failAt(st.newNameAt, "there is already another table or index with this name: %s", name)
 		end
-		tbl:change(function()
+		-- the tables that point at it change with it, or nothing does
+		local lold = string.lower(tbl.name)
+		local tables = childrenOf(db, tbl)
+		table.insert(tables, 1, tbl)
+		changeSchemas(tables, function()
 			tbl.checks = rewriteChecks(tbl, name, nil, function(n)
 				if n.tbl then
 					return n.s, n.te
 				end
 				return nil
 			end)
+			for _, t in tables do
+				t:setKeys(editKeys(t.fkeys, lold, function(fk)
+					fk.parent = name
+				end))
+			end
 			tbl.name = name
 		end)
-		tbl:writeSchema()
 		db:forgetNames()
 	end
 
@@ -614,7 +718,32 @@ function M.make(P)
 			return out
 		end
 		local bare = if st.newNameQuoted or not plainName(name) then nil else name
-		tbl:change(function()
+		-- the foreign keys that point at the column, and the tables that have one
+		local lname = string.lower(tbl.name)
+		local tables, edited = { tbl }, {}
+		local function pointed(fk)
+			if fk.to then
+				fk.to = renamed(fk.to)
+			end
+		end
+		for _, t in childrenOf(db, tbl) do
+			for _, fk in t.fkeys do
+				if string.lower(fk.parent) == lname and fk.to and listHas(fk.to, lold) then
+					table.insert(tables, t)
+					edited[t] = editKeys(t.fkeys, lname, pointed)
+					break
+				end
+			end
+		end
+		changeSchemas(tables, function()
+			for t, fkeys in edited do
+				t:setKeys(fkeys)
+			end
+			tbl.fkeys = editKeys(tbl.fkeys, lname, pointed)
+			for i, fk in tbl.fkeys do
+				tbl.fkeys[i] = table.clone(fk)
+				tbl.fkeys[i].cols = renamed(fk.cols)
+			end
 			tbl.checks = rewriteChecks(tbl, name, bare, function(n)
 				if string.lower(n.name) == lold then
 					return n.cs or n.s, n.e
@@ -640,7 +769,6 @@ function M.make(P)
 			tbl.uniques, tbl.userIndexes = uniques, indexes
 			fillIndexes(tbl)
 		end)
-		tbl:writeSchema()
 	end
 
 	-- DROP COLUMN, refused as SQLite refuses it: for the row id, a UNIQUE column, a column of a
@@ -669,7 +797,21 @@ function M.make(P)
 				)
 			end
 		end
-		-- the column's own CHECK constraints go with it
+		-- the column's own REFERENCES and CHECK constraints go with it
+		local fkeys = {}
+		for _, fk in tbl.fkeys do
+			if not listHas(fk.cols, lname) then
+				table.insert(fkeys, fk)
+			elseif fk.own then
+				failAt(
+					st.colAt,
+					'error in table %s after drop column: unknown column "%s" in foreign key '
+						.. "definition",
+					tbl.name,
+					col.name
+				)
+			end
+		end
 		local checks = {}
 		for _, c in tbl.checks do
 			if c.col ~= ci then
@@ -707,7 +849,7 @@ function M.make(P)
 			if tbl.pkCol and tbl.pkCol > ci then
 				tbl.pkCol -= 1
 			end
-			tbl.checks = checks
+			tbl.checks, tbl.fkeys = checks, fkeys
 			local texts = {}
 			for id, vals in tbl.rows do
 				if ck then
@@ -716,7 +858,9 @@ function M.make(P)
 				local nv = table.clone(vals)
 				table.remove(nv, ci)
 				tbl.rows[id] = nv
-				texts[id] = tbl:encodeRow(id, nv)
+				local text = tbl:encodeRow(id, nv)
+				charge(#text)
+				texts[id] = text
 			end
 			tbl.nullRow = nil
 			fillIndexes(tbl)

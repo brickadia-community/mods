@@ -1,9 +1,22 @@
 -- Hand-written cases for the query gates: NULLs, missing columns, more than 8 columns,
 -- more ? than parameters, the smallest and largest integers, statements that return no
 -- rows, RETURNING, subqueries, compound selects, result column aliases in WHERE and ON,
--- CHECK constraints, errors, and the transaction statements and statement lists only Lua runs.
+-- CHECK constraints, foreign keys and their actions, a table that joins two others, errors, and
+-- the transaction statements and statement lists only Lua runs.
 return {
-	tables = { "wide", "small", "checked" },
+	tables = {
+		"wide",
+		"small",
+		"checked",
+		"teams",
+		"members",
+		"clubs",
+		"players",
+		"items",
+		"students",
+		"courses",
+		"enrollments",
+	},
 	stmts = {
 		{
 			"CREATE TABLE wide (id INTEGER PRIMARY KEY, c2 TEXT, c3 INTEGER, c4 REAL, "
@@ -137,6 +150,115 @@ return {
 		{ "INSERT OR IGNORE INTO checked (n, t) VALUES (?, ?), (3, 'c')", { "0", "a" } },
 		{ "UPDATE checked SET t = ? WHERE n = 1", { "too long" } },
 		{ "SELECT * FROM checked ORDER BY id", nil },
+		{
+			"CREATE TABLE members (id INTEGER PRIMARY KEY, team INTEGER REFERENCES teams, "
+				.. "captain INTEGER REFERENCES members ON DELETE RESTRICT)",
+			nil,
+		},
+		{ "INSERT INTO members (team) VALUES (?)", { "1" } },
+		{ "INSERT INTO members (team) VALUES (NULL) RETURNING *", nil },
+		{ "CREATE TABLE teams (id INTEGER PRIMARY KEY, name TEXT)", nil },
+		{ "INSERT INTO teams (name) VALUES (?), ('blue')", { "red" } },
+		{ "INSERT INTO members (team, captain) VALUES (?, ?)", { "1", "2" } },
+		{ "INSERT INTO members (team, captain) VALUES (?, ?)", { "3", "2" } },
+		{ "INSERT OR IGNORE INTO members (team, captain) VALUES (?, ?)", { "1", "9" } },
+		{ "UPDATE members SET team = ? WHERE id = 1", { "5" } },
+		{ "UPDATE teams SET id = id + 5 RETURNING id", nil },
+		{ "DELETE FROM teams WHERE name = ?", { "red" } },
+		{ "DELETE FROM teams WHERE name = ?", { "blue" } },
+		{ "DELETE FROM members WHERE id = 2", nil },
+		{ "SELECT * FROM members ORDER BY id", nil },
+		{ "ALTER TABLE teams RENAME COLUMN id TO nr", nil },
+		{ "INSERT INTO members (team) VALUES (7)", nil },
+		{ "DROP TABLE teams", nil },
+		{ "CREATE TABLE clubs (id INTEGER PRIMARY KEY, name TEXT UNIQUE)", nil },
+		{
+			"CREATE TABLE players (id INTEGER PRIMARY KEY, club INTEGER REFERENCES clubs "
+				.. "ON DELETE CASCADE ON UPDATE CASCADE, fan TEXT DEFAULT 'red' "
+				.. "CHECK (length(fan) < 9) REFERENCES clubs (name) "
+				.. "ON DELETE SET DEFAULT ON UPDATE CASCADE)",
+			nil,
+		},
+		{
+			"CREATE TABLE items (id INTEGER PRIMARY KEY, player INTEGER REFERENCES players "
+				.. "ON DELETE SET NULL)",
+			nil,
+		},
+		{ "INSERT INTO clubs VALUES (1, ?), (2, ?), (3, 'green')", { "red", "blue" } },
+		{ "INSERT INTO players VALUES (1, 1, ?), (2, 2, ?), (3, 2, 'red')", { "blue", "red" } },
+		{ "INSERT INTO items (player) VALUES (1), (2), (3), (NULL)", nil },
+		{ "UPDATE clubs SET id = id + ? RETURNING *", { "5" } },
+		{ "SELECT * FROM players ORDER BY id", nil },
+		{ "UPDATE clubs SET name = ? WHERE id = 7", { "navy" } },
+		{ "UPDATE OR IGNORE clubs SET name = ? WHERE id = 7", { "much too long" } },
+		{ "SELECT * FROM players ORDER BY id", nil },
+		{ "DELETE FROM clubs WHERE id = ? RETURNING name", { "7" } },
+		{ "SELECT * FROM players ORDER BY id", nil },
+		{ "SELECT * FROM items ORDER BY id", nil },
+		{ "INSERT OR REPLACE INTO clubs VALUES (?, 'black')", { "6" } },
+		{ "INSERT OR REPLACE INTO clubs VALUES (8, 'red')", nil },
+		{ "DROP TABLE clubs", nil },
+		{ "SELECT count(*) FROM players", nil },
+		{ "SELECT * FROM items ORDER BY id", nil },
+		{ "CREATE TABLE late (n INTEGER REFERENCES teams ON DELETE SET)", nil },
+		{ "CREATE TABLE students (id INTEGER PRIMARY KEY, name TEXT)", nil },
+		{ "CREATE TABLE courses (id INTEGER PRIMARY KEY, title TEXT)", nil },
+		{
+			"CREATE TABLE enrollments ("
+				.. "student_id INTEGER NOT NULL REFERENCES students ON DELETE CASCADE, "
+				.. "course_id INTEGER NOT NULL REFERENCES courses ON DELETE CASCADE, "
+				.. "grade INTEGER, PRIMARY KEY (student_id, course_id))",
+			nil,
+		},
+		{
+			"WITH RECURSIVE k(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM k WHERE i < 40) "
+				.. "INSERT INTO students SELECT i, 's' || i FROM k",
+			nil,
+		},
+		{ "INSERT INTO courses VALUES (1, ?), (2, ?), (3, 'Flying')", { "Masonry", "Wiring" } },
+		{
+			"INSERT INTO enrollments SELECT id, 1 + id % 7, NULL FROM students WHERE id % 7 < 3",
+			nil,
+		},
+		{
+			"SELECT name FROM students "
+				.. "WHERE id IN (SELECT student_id FROM enrollments WHERE course_id = ?)",
+			{ "2" },
+		},
+		{
+			"SELECT c.title FROM enrollments e JOIN courses c ON c.id = e.course_id "
+				.. "WHERE e.student_id = ?",
+			{ "8" },
+		},
+		{
+			"SELECT c.title, count(e.student_id) AS students FROM courses c "
+				.. "LEFT JOIN enrollments e ON e.course_id = c.id GROUP BY c.id",
+			nil,
+		},
+		{
+			"INSERT OR IGNORE INTO enrollments (student_id, course_id) VALUES (?, ?)",
+			{ "8", "2" },
+		},
+		{
+			"INSERT OR IGNORE INTO enrollments (student_id, course_id) VALUES (?, ?)",
+			{ "8", "3" },
+		},
+		{
+			"INSERT OR IGNORE INTO enrollments (student_id, course_id) VALUES (?, ?)",
+			{ "8", "9" },
+		},
+		{
+			"INSERT INTO enrollments VALUES (?, ?, ?) "
+				.. "ON CONFLICT (student_id, course_id) DO UPDATE SET grade = excluded.grade",
+			{ "8", "3", "5" },
+		},
+		{ "DELETE FROM students WHERE id = ?", { "8" } },
+		{
+			"DELETE FROM students "
+				.. "WHERE id IN (SELECT student_id FROM enrollments WHERE course_id = ?)",
+			{ "1" },
+		},
+		{ "SELECT * FROM enrollments ORDER BY student_id", nil },
 		{ "BEGIN", nil },
 		{ "BEGIN IMMEDIATE TRANSACTION", nil },
 		{ "COMMIT", nil },

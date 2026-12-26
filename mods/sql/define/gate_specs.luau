@@ -5,7 +5,7 @@
 -- fires = true (SQL Trigger), which runs by itself, gets those two without the Exec input.
 --
 -- Each port is an In.*, Out.*, or Setting.* call from lib_helpers' define/spec module. A
--- component port takes a Component wire: the Database, Table or Storage output of these
+-- component port takes a Component wire: the Database, Table, or Storage output of these
 -- gates. An
 -- array or map port takes an Array Var Ref or Map Var Ref wire, and readOnly = true marks
 -- one the gate only reads. A Setting is a details-panel setting with no wire. An output's
@@ -239,7 +239,7 @@ local gates: { Gate } = {
 			In.array(
 				"Column1",
 				"An Array Var Ref that gets the first result column. NULL becomes 0, "
-					.. "empty text, false or a zero vector or color. Emptied when no rows return."
+					.. "empty text, false, or a zero vector or color. Emptied when no rows return."
 			),
 			In.array("Column2", "An Array Var Ref that gets the second result column.", OPTIONAL),
 			In.array("Column3", "An Array Var Ref that gets the third result column.", OPTIONAL),
@@ -515,7 +515,7 @@ local gates: { Gate } = {
 			In.str(
 				"Identifier",
 				"",
-				"A table, column or index name. Values belong in Parameters instead."
+				"A table, column, or index name. Values belong in Parameters instead."
 			),
 			Out.str(
 				"Quoted",

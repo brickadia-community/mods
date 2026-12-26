@@ -54,6 +54,18 @@ local FIELDS = {
 		"Param8",
 	},
 	["sql:query_one_advanced"] = { "SQL", "Database", "Parameters", "NamedParameters", "Row" },
+	["sql:trigger"] = {
+		"Database",
+		"Table",
+		"OnInsert",
+		"OnUpdate",
+		"OnDelete",
+		"Columns",
+		"Statement",
+		"Event",
+		"Rows",
+		"Error",
+	},
 	["sql:execute"] = {
 		"SQL",
 		"Database",
@@ -78,7 +90,13 @@ for _, b in bricks do
 			local parts = { t, posOf(c) }
 			for _, name in f do
 				local v = c[name]
-				if typeof(v) == "string" or typeof(v) == "integer" or typeof(v) == "number" then
+				local kind = typeof(v)
+				if
+					kind == "string"
+					or kind == "integer"
+					or kind == "number"
+					or kind == "boolean"
+				then
 					table.insert(parts, name .. "=" .. tostring(v))
 				else
 					if v ~= nil then

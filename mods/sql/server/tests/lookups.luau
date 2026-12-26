@@ -294,4 +294,72 @@ return function(check: (string, any, any?) -> any)
 	local ok, r = db:try(`SELECT id FROM t WHERE n < 0 AND id IN {TWICE}`, nil, { maxScan = 120 })
 	check("a row limit that no row comes to", ok and r.scanned == 100, tostring(r))
 	fails(db, `SELECT id FROM t WHERE id IN {TWICE}`, MANY, { maxScan = 120 })
+
+	-- a value that a lookup works out isn't worked out again for the rows it finds
+	run(
+		db,
+		"CREATE TABLE e (id INTEGER PRIMARY KEY, team INTEGER, n INTEGER)",
+		"CREATE INDEX e_team ON e (team)",
+		count(100) .. "INSERT INTO e SELECT i, i % 10, i FROM k"
+	)
+	local TOP = "(SELECT max(n) FROM e)"
+	visits(db, `SELECT id FROM e WHERE id = {TOP}`, 100 + 1, "100")
+	visits(db, `SELECT id FROM e WHERE {TOP} = id AND n > 5`, 100 + 1, "100")
+	visits(db, `SELECT id FROM e WHERE id IN ({TOP}, 3)`, 100 + 2, "3;100")
+	visits(db, `SELECT id FROM e WHERE team = (SELECT min(n) FROM e) AND id < 20`, 100 + 10, "1;11")
+	visits(db, `SELECT id FROM e WHERE id >= {TOP}`, 100 + 1, "100")
+	visits(db, `SELECT id FROM e WHERE id BETWEEN {TOP} - 1 AND {TOP}`, 200 + 2, "99;100")
+	visits(db, `SELECT id FROM e WHERE id BETWEEN 'x' AND {TOP}`, 100 + 100, "")
+	visits(db, `SELECT id FROM (SELECT id, {TOP} AS m FROM e WHERE id = m)`, 100 + 1 + 1, "100")
+	visits(db, `UPDATE e SET team = team WHERE id = {TOP}`, 100 + 1, 1)
+	visits(db, `DELETE FROM e WHERE id = {TOP} + 1`, 100, 0)
+	visits(db, `SELECT a.id, b.id FROM e a JOIN e b ON b.id = {TOP} WHERE a.id < 3`, 102 + 2, 2)
+	-- one in another: each is worked out once
+	local inner = TOP
+	for level = 2, 4 do
+		inner = `(SELECT max(n) FROM e WHERE id <= {inner})`
+		visits(db, `SELECT id FROM e WHERE id = {inner}`, 100 * level + 1, "100")
+	end
+
+	-- random() gives the lookup and the check of the row one number: always one row
+	for _, sql in
+		{
+			"SELECT id FROM e WHERE id = abs(random()) % 100 + 1",
+			"SELECT id FROM e WHERE id IN (abs(random()) % 100 + 1)",
+			"SELECT id FROM e WHERE id = (SELECT abs(random()) % 100 + 1)",
+			"SELECT id, abs(random()) % 100 + 1 AS r FROM e WHERE id = r",
+			"SELECT id, id = abs(random()) % 100 + 1 AS hit FROM e WHERE hit",
+			"UPDATE e SET n = n WHERE id = abs(random()) % 100 + 1",
+		}
+	do
+		for _ = 1, 20 do
+			visits(db, sql, 1, 1)
+		end
+	end
+	local seen, kinds = {}, 0
+	for _ = 1, 60 do
+		local _, one = db:try("SELECT id FROM e WHERE id = abs(random()) % 100 + 1")
+		local id = one.data[1] and one.data[1][1] or 0
+		if not seen[id] then
+			seen[id] = true
+			kinds += 1
+		end
+	end
+	check("random() finds many different rows", kinds > 10, tostring(kinds))
+
+	-- ORDER BY the row id stops at the LIMIT, from either end
+	visits(db, "SELECT id FROM e ORDER BY id LIMIT 3", 3, "1;2;3")
+	visits(db, "SELECT id FROM e ORDER BY id DESC LIMIT 3", 3, "100;99;98")
+	visits(db, "SELECT id FROM e ORDER BY rowid DESC LIMIT 2 OFFSET 3", 5, "97;96")
+	visits(db, "SELECT id AS k, n FROM e ORDER BY k DESC, n LIMIT 1", 1, "100,100")
+	visits(db, "SELECT n, id FROM e ORDER BY 2 DESC LIMIT 1", 1, "100,100")
+	visits(db, "SELECT id FROM e WHERE n % 10 = 0 ORDER BY id DESC LIMIT 2", 11, "100;90")
+	visits(db, "SELECT id FROM e WHERE team = 3 ORDER BY id DESC LIMIT 2", 2, "93;83")
+	visits(db, "SELECT id FROM e WHERE id < 50 ORDER BY id DESC LIMIT 2", 2, "49;48")
+	visits(db, "SELECT id FROM e ORDER BY id DESC LIMIT 0", 0, "")
+	visits(db, "SELECT id FROM e WHERE id > 97 ORDER BY id DESC", 3, "100;99;98")
+	visits(db, "SELECT (SELECT n FROM e ORDER BY id DESC LIMIT 1)", 1, "100")
+	visits(db, "SELECT id FROM e ORDER BY n DESC LIMIT 2", 100, "100;99")
+	visits(db, "SELECT id, team FROM e ORDER BY team DESC LIMIT 3", 100, "9,9;19,9;29,9")
+	visits(db, "SELECT DISTINCT team FROM e ORDER BY id DESC LIMIT 2", 100, 2)
 end

@@ -104,4 +104,16 @@ ex.Param1 = "1"
 ex.Param2 = "ExamplePlayer9"
 wire(hub, "database", ex, "Database")
 trigger(ex, 780, Y)
+local tr = compOf(place("sql:trigger_gate", 100, Y + 100), "sql:trigger")
+tr.Table = "scores"
+tr.OnDelete = false
+tr.Columns = "points, name"
+tr.Statement = "INSERT INTO notes VALUES (:event || ' ' || :new_name, :new_points)"
+wire(hub, "database", tr, "Database")
+local ev = compOf(place("B_1x1_Gate_Variable_Array", 140, Y + 100), "Array")
+ev.value = { "" }
+local push = compOf(place("B_1x1_Gate_Exec_ArrayVar_Push", 120, Y + 100), "ArrayVarPush")
+wire(tr, "ExecOut", push, "exec")
+wire(tr, "Event", push, "value")
+wire(ev, "arrayVarRef", push, "arrayVarRef")
 return "built"

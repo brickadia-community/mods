@@ -125,7 +125,7 @@ Other mods run SQL with the same engine, on the same tables, through the [Lua AP
    end)
    ```
 
-   `Sql.attach` also takes a SQL Table gate, a Map Var or a SQL Table Storage brick. The rows
+   `Sql.attach` also takes a SQL Table gate, a Map Var, or a SQL Table Storage brick. The rows
    stay in those bricks, so your mod's writes show up in sql's gates, and theirs in yours.
 
 You get the library's own table, so nothing is copied and calls cost the same as local calls.
@@ -133,7 +133,7 @@ You get the library's own table, so nothing is copied and calls cost the same as
 ## How it fits together
 
 - One **SQL Table** gate and one storage brick (a **Map Var** or a **SQL Table Storage**
-  brick) per table. The storage holds the table's name, columns and indexes as well as its
+  brick) per table. The storage holds the table's name, columns, and indexes as well as its
   rows, so a SQL Table gate wired to it later picks the table back up.
 - `CREATE TABLE` fills an empty storage behind a SQL Table gate whose Table Name matches. It
   fails if no empty storage is wired. `DROP TABLE` empties the storage and keeps the brick.
@@ -329,7 +329,7 @@ Exec gates also have these ports:
 | SQL Delete Row | exec | Removes a row by row id. |
 | SQL Count Rows | exec | Counts rows, all or those matching a condition. |
 | SQL Trigger | fires by itself | Fires when rows of a table are added, changed, or removed, and can run a SQL statement for each of them. |
-| SQL Quote Name | pure | Quotes a table, column or index name for SQL text. For names only: values, such as text a player typed, belong in Parameters, never in quoted SQL. |
+| SQL Quote Name | pure | Quotes a table, column, or index name for SQL text. For names only: values, such as text a player typed, belong in Parameters, never in quoted SQL. |
 
 Each gate run is one statement, and its own transaction. A gate's SQL with more than one
 statement fails with "a logic gate runs one statement at a time", and `BEGIN`, `COMMIT`,
@@ -361,7 +361,7 @@ and copies with the build.
 | Storage | input (Component) | The Storage output of a SQL Table Storage brick, or the Map Var Ref of a Map Var with Integer keys and String values, which holds the rows. Use an empty one for a new table. |
 | Table Name | setting (text) | The name CREATE TABLE gives an empty Storage. A filled Storage keeps the name it was created with, or the one `ALTER TABLE ... RENAME TO` gave it. |
 | Compress | setting (boolean) | Whether the table's pages are stored compressed, from its next write on. Needs the lib_pack mod. |
-| Table | output (Component) | Plugs into the Table input of SQL Get Row, SQL Set Row, SQL Delete Row and SQL Count Rows gates. |
+| Table | output (Component) | Plugs into the Table input of SQL Get Row, SQL Set Row, SQL Delete Row, and SQL Count Rows gates. |
 | Row Count | output (integer), menu | Rows in the table. |
 | Ready | output (boolean), menu | Whether Storage holds a table that can be read. |
 | Error | output (text) | Why Storage can't be read, or how many rows in it are unreadable. Empty when all is well. |
@@ -409,7 +409,7 @@ Runs one SQL statement on a database and writes the result rows to the wired var
 | SQL | input (text) | One statement, such as `SELECT name FROM scores WHERE points > ?`. |
 | Parameters | input (Component) | An Array Var Ref whose elements fill each `?` in order. Numbers in text become numbers in number columns. |
 | Named Parameters | input (Component), menu | A Map Var Ref whose keys fill each `:name`. |
-| Column 1 | input (Component) | An Array Var Ref that gets the first result column. NULL becomes 0, empty text, false or a zero vector or color. Emptied when no rows return. |
+| Column 1 | input (Component) | An Array Var Ref that gets the first result column. NULL becomes 0, empty text, false, or a zero vector or color. Emptied when no rows return. |
 | Column 2–4 | input (Component), menu | Array Var Refs that get the second to fourth result columns, in the same way. |
 | Row | input (Component), menu | A Map Var Ref that gets the first result row as column name to value. NULL columns are left out; mixed types become text. Emptied when no rows return. |
 | Error | output (text) | Why the last run failed. Empty after a run that worked. |
@@ -642,7 +642,7 @@ changes.
 
 | Port | Kind | Description |
 |---|---|---|
-| Identifier | input (text) | A table, column or index name. Values belong in Parameters instead. |
+| Identifier | input (text) | A table, column, or index name. Values belong in Parameters instead. |
 | Quoted | output (text) | Identifier ready to join into SQL text. Empty when the result would pass 32,768 bytes. |
 | Error | output (text) | Why Identifier can't be quoted. Empty when it can. |
 
@@ -664,10 +664,10 @@ and the sections of the [Lua API](api.md#sql) give the differences.
 | Compound selects | 100% | |
 | Window functions and `FILTER` | 0% | All |
 | Writing: `INSERT`, `UPDATE`, `DELETE`, upserts, and `RETURNING` | 92% | More than one `ON CONFLICT` per statement |
-| Tables, indexes, and `ALTER TABLE` | 76% | `WITHOUT ROWID`, `TEMP`, and expression and partial indexes |
-| Views, `CREATE TRIGGER`, and virtual tables | 0% | All. The [SQL Trigger](#sql-trigger) gate does what most triggers are for. |
+| Tables, indexes, and `ALTER TABLE` | 76% | `WITHOUT ROWID`, `TEMP`, expression and partial indexes, and adding a constraint to a table that exists or removing one |
+| Views, `CREATE TRIGGER`, and virtual tables | 0% | All. The [SQL Trigger](#sql-trigger) gate, or [`table:onChange`](api.md#tableonchangecallback) in Lua, does what most triggers are for. |
 | Transactions and several statements per call (Lua only) | 88% | `CREATE`, `DROP`, and `ALTER` inside a transaction |
-| Constraints | 82% | `DEFERRABLE INITIALLY DEFERRED`, generated columns, `COLLATE`, and `ON CONFLICT` in a constraint |
+| Constraints: `PRIMARY KEY`, `UNIQUE`, `NOT NULL`, `DEFAULT`, `CHECK`, and foreign keys | 82% | `DEFERRABLE INITIALLY DEFERRED`, generated columns, `COLLATE`, and `ON CONFLICT` in a constraint |
 | Types | 50% | `BLOB`, `ANY`, type affinity (tables are strict), and sizes such as `VARCHAR(20)` |
 | Collations | 33% | `NOCASE` and `RTRIM` |
 | Operators | 90% | Row values and blob literals |

@@ -13,6 +13,7 @@ function M.make(P)
 	local MAX_ROWID, MAX_TABLE_BYTES, MAX_TABLE_ROWS =
 		P.MAX_ROWID, P.MAX_TABLE_BYTES, P.MAX_TABLE_ROWS
 	local V = P.values
+	local charge = V.charge
 	local asReal, compare, convert, encodeValue = V.asReal, V.compare, V.convert, V.encodeValue
 	local I0, I1, INT, isInt = V.I0, V.I1, V.INT, V.isInt
 	local BOOL, REAL = V.BOOL, V.REAL
@@ -25,8 +26,9 @@ function M.make(P)
 	local normKey, ROWID_NAMES = St.normKey, St.ROWID_NAMES
 	local C = P.compile
 	local affinityOf, AGGS, colAffinity, compile = C.affinityOf, C.AGGS, C.colAffinity, C.compile
+	local compileTerms, pairAffinity, sideConv = C.compileTerms, C.pairAffinity, C.sideConv
 	local conjuncts, findColumn, hashKey, hasAgg = C.conjuncts, C.findColumn, C.hashKey, C.hasAgg
-	local independent, numAff, SUBS, textAff = C.independent, C.numAff, C.SUBS, C.textAff
+	local independent, numAff, termValue = C.independent, C.numAff, C.termValue
 	local misusedCall, withAliases = C.misusedCall, C.withAliases
 	local aliasAgg, FRESH = C.aliasAgg, C.FRESH
 	local K = P.keys
@@ -249,16 +251,18 @@ function M.make(P)
 		return lo
 	end
 
-	-- Returns a function(env) -> sorted row ids (nil for a full scan), or nil for a full scan.
+	-- How to find the rows of source si that the AND terms conj (see compileTerms) can be true
+	-- for: returns a function(env) -> sorted row ids (nil for a full scan), or nil for a full scan.
 	local function planSource(tbl, si: number, conj, ctx)
 		local scope = ctx.scope
 		local ck = ctx.clock
 		local best, bestRank = nil, math.huge
 		-- an IN (SELECT ...), for when nothing else narrows the rows
 		local inList, listRank = nil, math.huge
-		local lo, hi -- row id range bounds: { fn, strict }
-		for _, c in conj do
+		local lo, hi -- row id range bounds: { term, side, node, strict }
+		for _, term in conj do
 			tick(ck)
+			local c = term.n
 			if c.k == "cmp" and c.op == "=" then
 				for side = 1, 2 do
 					local col, other = c.a, c.b
@@ -273,7 +277,8 @@ function M.make(P)
 						if ix then
 							local rank = if ix == "rowid" then 1 elseif ix.unique then 2 else 4
 							if rank < bestRank then
-								local f = compile(other, ctx)
+								local f =
+									termValue(term, if side == 1 then "b" else "a", other, ctx)
 								-- a text column is compared with a number column as numbers, so
 								-- '05' equals 5: the index, by text, can't find those rows
 								local asNumbers = ix ~= "rowid"
@@ -306,7 +311,7 @@ function M.make(P)
 						if rank < bestRank then
 							local fs = {}
 							for i, x in c.list do
-								fs[i] = compile(x, ctx)
+								fs[i] = termValue(term, i, x, ctx)
 							end
 							local cc = ci
 							-- each key once, however often the list has it; every value and id
@@ -342,48 +347,68 @@ function M.make(P)
 			then
 				local parts = {}
 				if c.k == "between" then
-					table.insert(parts, { c.a, c.lo, ">=" })
-					table.insert(parts, { c.a, c.hi, "<=" })
+					table.insert(parts, { c.a, c.lo, ">=", "lo" })
+					table.insert(parts, { c.a, c.hi, "<=", "hi" })
 				else
 					local flip = { ["<"] = ">", ["<="] = ">=", [">"] = "<", [">="] = "<=" }
-					table.insert(parts, { c.a, c.b, c.op })
-					table.insert(parts, { c.b, c.a, flip[c.op] })
+					table.insert(parts, { c.a, c.b, c.op, "b" })
+					table.insert(parts, { c.b, c.a, flip[c.op], "a" })
 				end
 				for _, p in parts do
 					local ci = colOf(p[1], scope, si)
 					if ci and (ci == 0 or ci == tbl.pkCol) and independent(p[2], scope, si) then
-						local f = compile(p[2], ctx)
 						local op = p[3]
 						if op == ">" or op == ">=" then
-							lo = lo or { f, op == ">" }
+							lo = lo or { term, p[4], p[2], op == ">" }
 						else
-							hi = hi or { f, op == "<" }
+							hi = hi or { term, p[4], p[2], op == "<" }
 						end
 					end
 				end
 			end
 		end
 		if not best and (lo or hi) then
+			local loFn, loCell, hiFn, hiCell
+			if lo then
+				loFn, loCell = termValue(lo[1], lo[2], lo[3], ctx)
+			end
+			if hi then
+				hiFn, hiCell = termValue(hi[1], hi[2], hi[3], ctx)
+			end
+			-- the bound f gives: nil for one that isn't a number
+			local function limitOf(f, env)
+				local v = numAff(f(env))
+				if v == NULL then
+					return NULL
+				end
+				return if isInt(v) or typeof(v) == "number" then asReal(v) else nil
+			end
 			return function(env)
+				if loCell then
+					loCell.on = false
+				end
+				if hiCell then
+					hiCell.on = false
+				end
 				local ids = tbl:ordered()
 				local a, b = 1, #ids
-				for _, part in { lo or false, hi or false } do
-					if part then
-						local v = numAff(part[1](env))
-						if v == NULL then
-							return {}
-						end
-						local t = typeof(v)
-						if t ~= "integer" and t ~= "number" then
-							return nil
-						end
-						local x = asReal(v)
-						if part == lo then
-							a = math.max(a, lowerBound(ids, x, part[2]))
-						else
-							b = math.min(b, lowerBound(ids, x, not part[2]) - 1)
-						end
+				if loFn then
+					local x = limitOf(loFn, env)
+					if x == NULL then
+						return {}
+					elseif x == nil then
+						return nil
 					end
+					a = lowerBound(ids, x, lo[4])
+				end
+				if hiFn then
+					local x = limitOf(hiFn, env)
+					if x == NULL then
+						return {}
+					elseif x == nil then
+						return nil
+					end
+					b = lowerBound(ids, x, not hi[4]) - 1
 				end
 				if b < a then
 					return {}
@@ -392,6 +417,30 @@ function M.make(P)
 			end
 		end
 		return best or inList
+	end
+
+	-- Whether every check is true for env.
+	local function allTrue(checks, env): boolean
+		for _, f in checks do
+			if not truthy(f(env)) then
+				return false
+			end
+		end
+		return true
+	end
+
+	-- The check of all of terms (see compileTerms): their compiled form, or nil for no terms.
+	local function whereOf(terms)
+		if #terms < 2 then
+			return terms[1] and terms[1].f
+		end
+		local fns = table.create(#terms)
+		for i, t in terms do
+			fns[i] = t.f
+		end
+		return function(env)
+			return if allTrue(fns, env) then I1 else I0
+		end
 	end
 
 	------------------------------------------------------------------------------
@@ -406,6 +455,13 @@ function M.make(P)
 		if n % 256 == 0 and os.clock() > ctx.clock.deadline then
 			overTime(ctx.clock)
 		end
+	end
+
+	-- Fails a statement or COMMIT of root's transaction whose table tbl was changed from outside,
+	-- naming it as it was when the transaction first changed it if its storage was emptied.
+	local function changedOutside(root, tbl)
+		local name = tbl.name or root.names[tbl]
+		fail("%s changed outside the transaction", if name then "table " .. name else "a table")
 	end
 
 	local function touch(tx, tbl, rowid: number)
@@ -504,7 +560,6 @@ function M.make(P)
 				count += 1
 				logTick(ck, count)
 			end
-			tbl.orderDirty = true
 			tbl.maxRowid, tbl.wasMax = nil, nil
 		end
 		if tx.seqs then
@@ -786,7 +841,7 @@ function M.make(P)
 			if not sizes then
 				sizes = {}
 				root.sizes[tbl] = sizes
-				root.versions[tbl] = tbl.version
+				root.versions[tbl], root.names[tbl] = tbl.version, tbl.name
 				tbl.lockedBy = root.owner
 			end
 			local mine = newSizes[tbl]
@@ -898,7 +953,7 @@ function M.make(P)
 			for tbl in level.t do
 				tbl:sync()
 				if tbl.version ~= root.versions[tbl] then
-					fail("table %s changed outside the transaction", tbl.name or "?")
+					changedOutside(root, tbl)
 				end
 			end
 			commit(level)
@@ -1632,9 +1687,11 @@ function M.make(P)
 			if not up.nothing then
 				local alias = string.lower(st.alias or tbl.name)
 				local uctx = {
-					scope = { sources = { { tbl = tbl, alias = alias } }, excluded = tbl },
+					scope = {
+						sources = { { tbl = tbl, alias = alias } },
+						excluded = { tbl = tbl },
+					},
 					params = ctx.params,
-					excluded = tbl,
 					clock = ctx.clock,
 				}
 				usets = compileSets(tbl, up.sets, uctx)
@@ -1902,8 +1959,8 @@ function M.make(P)
 	end
 
 	local function matchingIds(tbl, where, ctx)
-		local conj = conjuncts(where, {})
-		local wf = where and compile(where, ctx)
+		local conj = compileTerms(where, ctx)
+		local wf = whereOf(conj)
 		local plan = planSource(tbl, 1, conj, ctx)
 		local ids = plan and plan({}) or nil
 		if ids == nil then
@@ -2108,12 +2165,20 @@ function M.make(P)
 
 	-- SELECT ------------------------------------------------------------------------------
 
+	-- s, for a key, counted as work by its length when it is long, as a key copies it.
+	local function chargeText(s: string): string
+		if #s > 256 then
+			charge(#s)
+		end
+		return s
+	end
+
 	-- A value as a part of a group key: values that SQLite groups together, and only those,
 	-- have the same part.
 	local function keyPart(v): string
 		local t = typeof(v)
 		if t == "string" then
-			return "s" .. v
+			return "s" .. chargeText(v)
 		end
 		-- a whole REAL in the 64-bit range keys as the INTEGER it equals, so 2^53 and 2^53.0
 		-- share a group
@@ -2125,7 +2190,7 @@ function M.make(P)
 		then
 			return "i" .. string.format("%d", v)
 		end
-		return encodeValue(v)
+		return chargeText(encodeValue(v))
 	end
 
 	local function groupKey(vals): string
@@ -2202,6 +2267,51 @@ function M.make(P)
 		return if e.k == "col" and not e.tbl then e else nil
 	end
 
+	-- Whether n calls no function and runs no subquery, so that leaving it out changes nothing.
+	local PLAIN = { lit = true, param = true, col = true }
+	local PLAIN_ONE = { paren = true, collate = true, un = true, isnull = true, cast = true }
+	PLAIN_ONE["not"] = true
+	local function isPlain(n): boolean
+		local k = n.k
+		if PLAIN[k] then
+			return true
+		elseif PLAIN_ONE[k] then
+			return isPlain(n.a)
+		elseif k == "bin" then
+			return (n.op == "+" or n.op == "-" or n.op == "*" or n.op == "/" or n.op == "%")
+				and isPlain(n.a)
+				and isPlain(n.b)
+		end
+		return (k == "cmp" or k == "is" or k == "and" or k == "or")
+			and isPlain(n.a)
+			and isPlain(n.b)
+	end
+
+	-- Whether ORDER BY term e, compiled as t, is the row id of the first source of a SELECT, itself
+	-- or through the result column it names.
+	local function isRowid(e, t, outCols, scope): boolean
+		local src = scope.sources[1]
+		local ci
+		if t.col then
+			local oc = outCols[t.col]
+			e, ci = oc.e, oc.ci
+		end
+		if e then
+			while e.k == "paren" or e.k == "collate" do
+				e = e.a
+			end
+			if e.k ~= "col" then
+				return false
+			end
+			local _, c, _, depth = findColumn(scope, e.tbl, e.name, true, e.s)
+			if depth ~= 0 then
+				return false
+			end
+			ci = c
+		end
+		return ci == 0 or (ci ~= nil and ci == src.tbl.pkCol)
+	end
+
 	-- The result column an ORDER BY or GROUP BY term names by number, as SQLite reads one: an
 	-- integer of at most 32 bits, inside any parentheses, COLLATE, and unary + and -. Nil for
 	-- any other term, which is an expression (a constant one sorts nothing).
@@ -2231,21 +2341,24 @@ function M.make(P)
 
 	-- The affinity of result column i of a prepared SELECT, which only subqueries ask for: for a
 	-- compound select, that of its last SELECT, as SQLite gives IN and scalar subqueries.
-	local resultAffinity
-	resultAffinity = function(sel, i: number): string?
+	-- The other results are as affinityOf's, for one SELECT.
+	local function resultAffinity(sel, i: number): (string?, boolean?, boolean?)
 		local parts = sel.scope.parts
 		if parts then
 			return resultAffinity(parts[#parts], i)
 		end
-		local affs = sel.affs
-		if not affs then
-			affs = {}
-			for j, oc in sel.outCols do
-				affs[j] = if oc.e then affinityOf(oc.e, sel.scope) else colAffinity(oc.src, oc.ci)
-			end
-			sel.affs = affs
+		local oc = sel.outCols[i]
+		if oc.e then
+			return affinityOf(oc.e, sel.scope)
 		end
-		return affs[i]
+		return colAffinity(oc.src, oc.ci)
+	end
+
+	-- The affinity of a scalar subquery or of IN (SELECT ...), sel its prepared SELECT, as
+	-- affinityOf gives it. A compound select's rows come from several SELECTs.
+	local function subAffinity(sel): (string?, boolean?, boolean?)
+		local aff, mixed, real = resultAffinity(sel, 1)
+		return aff, mixed or sel.scope.parts ~= nil, real
 	end
 
 	-- Result column names made unique as SQLite makes the columns of a subquery in FROM, a
@@ -2299,22 +2412,29 @@ function M.make(P)
 		return 1
 	end
 
-	-- The affinity of column i of a subquery in FROM or a WITH table. For a compound select
-	-- it is the first SELECT's, as in SQLite, but none when a later SELECT's column can give
-	-- text where the first's is numeric, or numbers where it is text.
-	local function derivedAffinity(sub, i: number): string?
-		local parts = sub.scope.parts
-		if not parts then
-			return resultAffinity(sub, i)
+	-- The affinity of column i of a subquery in FROM or a WITH table made by the SELECTs parts,
+	-- and whether it is mixed and real, as affinityOf gives them. It is the first SELECT's, as in
+	-- SQLite, but "blob" when a later SELECT's column can give text where the first's is
+	-- numeric, or numbers where it is text. In a compound select, a first CAST as REAL makes no
+	-- real column.
+	local function derivedAffinity(parts, i: number): (string?, boolean?, boolean?)
+		local aff, mixed, real = resultAffinity(parts[1], i)
+		if aff == nil or #parts == 1 then
+			return aff, mixed, real
 		end
-		local aff = resultAffinity(parts[1], i)
-		if aff == nil then
-			return nil
+		local first = parts[1].outCols[i].e
+		while first and first.k == "paren" do
+			first = first.a
+		end
+		if first and first.k == "cast" then
+			real = false
 		end
 		local m = 0
 		for j = 2, #parts do
 			local p = parts[j]
 			local oc = p.outCols[i]
+			local _, also = resultAffinity(p, i)
+			mixed = mixed or also
 			if oc.e then
 				m = bit32.bor(m, dataType(oc.e, p.scope))
 			else
@@ -2325,23 +2445,66 @@ function M.make(P)
 		if
 			(aff == "text" and bit32.band(m, 1) ~= 0) or (aff == "num" and bit32.band(m, 2) ~= 0)
 		then
-			return nil
+			return "blob"
 		end
-		return aff
+		return aff, mixed, real
+	end
+
+	-- Gives a derived table's column an affinity, as colAffinity reads it.
+	local function setAffinity(col, aff: string?, mixed: boolean?, real: boolean?)
+		col.type = if aff == "num" then INT elseif aff == "text" then TEXT else nil
+		col.blob = aff == "blob"
+		col.mixed = mixed
+		col.real = real
+	end
+
+	-- Rows (a list) of a derived table with the integers in its real columns turned into REALs,
+	-- as SQLite reads them. A row that changes is copied.
+	local function withReals(cols, rows, ck)
+		local reals = nil
+		for i, col in cols do
+			if col.real then
+				reals = reals or {}
+				table.insert(reals, i)
+			end
+		end
+		if not reals then
+			return rows
+		end
+		local out = rows
+		for j, r in rows do
+			tickN(ck, #reals)
+			local own = r
+			for _, i in reals do
+				local v = r[i]
+				if isInt(v) then
+					if own == r then
+						own = table.clone(r)
+					end
+					own[i] = asReal(v)
+				end
+			end
+			if own ~= r then
+				if out == rows then
+					out = table.clone(rows)
+				end
+				out[j] = own
+			end
+		end
+		return out
 	end
 
 	-- A subquery in FROM as a table: its rows are the subquery's result, filled each time the
 	-- query around it runs (once, when it reads no outer query). Its column names are made
-	-- unique by uniqueNames.
-	local function derivedTable(sub, names)
+	-- unique by uniqueNames, and ck is the statement's clock.
+	local function derivedTable(sub, names, ck)
 		local cols = {}
 		local unique, colIdx = uniqueNames(names or sub.names)
+		local parts = sub.scope.parts or { sub }
 		for i, n in unique do
-			local aff = derivedAffinity(sub, i)
-			cols[i] = {
-				name = n,
-				type = if aff == "num" then INT elseif aff == "text" then TEXT else nil,
-			}
+			local col = { name = n, type = nil, blob = false, mixed = nil, real = nil }
+			setAffinity(col, derivedAffinity(parts, i))
+			cols[i] = col
 		end
 		return {
 			name = "",
@@ -2361,6 +2524,7 @@ function M.make(P)
 			end,
 			-- makes rows (a list) the table's rows, in that order
 			fill = function(self, rows)
+				rows = withReals(self.cols, rows, ck)
 				local ids = table.create(#rows)
 				for i in rows do
 					ids[i] = i
@@ -2370,43 +2534,19 @@ function M.make(P)
 		}
 	end
 
-	-- Whether every check is true for env.
-	local function allTrue(checks, env): boolean
-		for _, f in checks do
-			if not truthy(f(env)) then
-				return false
-			end
-		end
-		return true
-	end
-
-	-- The WHERE of a SELECT of nsrc sources, as its AND terms compiled in ctx: returns the
+	-- The WHERE of a SELECT of nsrc sources (its AND terms, compiled in scope): returns the
 	-- check of the terms that read the last source (or can't be placed), and the other terms
 	-- by the source after which they can be checked, { [level] = { check } }, or nil when
 	-- there are none, so that a join drops a row as soon as the sources it reads are set.
-	local function splitWhere(n, ctx, nsrc: number)
-		local terms = {}
-		local function split(x)
-			if x.k == "and" then
-				split(x.a)
-				split(x.b)
-			elseif x.k == "paren" then
-				split(x.a)
-			else
-				table.insert(terms, x)
-			end
+	local function splitWhere(terms, scope, nsrc: number)
+		if nsrc < 2 then
+			return whereOf(terms), nil
 		end
-		split(n)
-		local fns = table.create(#terms)
-		for i, t in terms do
-			fns[i] = compile(t, ctx)
-		end
-		local scope = ctx.scope
 		local last, byLevel = {}, nil
-		for i, t in terms do
+		for _, t in terms do
 			local level = nsrc
 			for l = 1, nsrc - 1 do
-				if independent(t, scope, l + 1) then
+				if independent(t.n, scope, l + 1) then
 					level = l
 					break
 				end
@@ -2418,31 +2558,12 @@ function M.make(P)
 					list = {}
 					byLevel[level] = list
 				end
-				table.insert(list, fns[i])
+				table.insert(list, t.f)
 			else
-				table.insert(last, fns[i])
+				table.insert(last, t)
 			end
 		end
-		if #last == 0 then
-			return nil, byLevel
-		elseif #last == 1 then
-			return last[1], byLevel
-		end
-		return function(env)
-			return if allTrue(last, env) then I1 else I0
-		end, byLevel
-	end
-
-	-- A SELECT's WHERE compiled: one function, or with several sources the function of the
-	-- terms that need all of them and the terms each source level checks (see splitWhere).
-	local function compileWhere(n, ctx, nsrc: number)
-		if not n then
-			return nil, nil
-		end
-		if nsrc > 1 then
-			return splitWhere(n, ctx, nsrc)
-		end
-		return compile(n, ctx), nil
+		return whereOf(last), byLevel
 	end
 
 	-- Whether a SELECT groups its rows: by GROUP BY, or by an aggregate in its result, HAVING
@@ -2642,30 +2763,59 @@ function M.make(P)
 			end
 			names = def.cols
 		end
-		local tbl, working = derivedTable(init, names), derivedTable(init, names)
+		-- the SELECTs in their order, which ORDER BY terms are looked up in
+		local subs = if init.scope.parts then table.clone(init.scope.parts) else { init }
+		local nInit = #subs
+		local ck = ctx.clock
+		local tbl, working = derivedTable(init, names, ck), derivedTable(init, names, ck)
 		for _, r in def.recs do
 			if isGrouped(r) then
 				fail("recursive aggregate queries not supported")
 			end
 		end
-		state.working = working
 		local recs = table.create(#def.recs)
-		for i, r in def.recs do
-			recs[i] = prepareSub(db, r, ctx, frame.ownerParent, frame)
+		local function prepareRecs()
+			state.working = working
+			for i, r in def.recs do
+				local rec = prepareSub(db, r, ctx, frame.ownerParent, frame)
+				if #rec.names ~= #names then
+					fail(
+						"SELECTs to the left and right of %s do not have the same number of "
+							.. "result columns",
+						if def.distinct then "UNION" else "UNION ALL"
+					)
+				end
+				recs[i], subs[nInit + i] = rec, rec
+			end
+			state.working = nil
 		end
-		state.working = nil
-		-- the SELECTs in their order, which ORDER BY terms are looked up in
-		local subs = if init.scope.parts then table.clone(init.scope.parts) else { init }
+		prepareRecs()
+		-- a column's affinity comes from the recursive SELECTs too, which read the table: as in
+		-- SQLite, each column's is worked out in order, while the later ones have none yet
+		local cols = working.cols
+		local before = table.create(#cols)
+		for i, col in cols do
+			before[i] = table.clone(col)
+		end
+		for _, col in cols do
+			setAffinity(col, nil, nil)
+		end
+		local changed = false
+		for i, col in cols do
+			setAffinity(col, resultAffinity(subs[1], i))
+			local aff, mixed, real = derivedAffinity(subs, i)
+			setAffinity(col, aff, mixed, real)
+			setAffinity(tbl.cols[i], aff, mixed, real)
+			local was = before[i]
+			if col.type ~= was.type or col.blob ~= was.blob or col.mixed ~= was.mixed then
+				changed = true
+			end
+		end
+		if changed then
+			prepareRecs()
+		end
 		local correlated = init.scope.correlated
 		for _, rec in recs do
-			if #rec.names ~= #names then
-				fail(
-					"SELECTs to the left and right of %s do not have the same number of "
-						.. "result columns",
-					if def.distinct then "UNION" else "UNION ALL"
-				)
-			end
-			table.insert(subs, rec)
 			if rec.scope.correlated then
 				correlated = true
 			end
@@ -2704,7 +2854,7 @@ function M.make(P)
 		local offset = if def.limit and def.offset
 			then math.max(0, bound(def.offset, "OFFSET", ctx.params))
 			else 0
-		local ck, maxRows, maxBytes = ctx.clock, ctx.maxResult, ctx.maxResultBytes
+		local maxRows, maxBytes = ctx.maxResult, ctx.maxResultBytes
 		local less = #terms > 0 and rowLess(terms, ck)
 		local ONE = table.freeze({ 1 })
 		local distinct = def.distinct
@@ -2811,7 +2961,7 @@ function M.make(P)
 						break
 					end
 				end
-				working.rows, working.ids, working.count = { r }, ONE, 1
+				working.rows, working.ids, working.count = withReals(cols, { r }, ck), ONE, 1
 				for _, rec in recs do
 					push(rec.run(outer))
 				end
@@ -2860,7 +3010,7 @@ function M.make(P)
 					end
 					names = def.cols
 				end
-				local tbl = derivedTable(sub, names)
+				local tbl = derivedTable(sub, names, ctx.clock)
 				state.tbl = tbl
 				state.correlated = sub.scope.correlated
 				state.fill = function()
@@ -2921,7 +3071,7 @@ function M.make(P)
 			if f.sel then
 				-- a subquery in FROM reads the queries around this one, not its other sources
 				local sub = prepareSub(db, f.sel, ctx, parentScope, ctes)
-				tbl = derivedTable(sub)
+				tbl = derivedTable(sub, nil, ctx.clock)
 				alias = string.lower(f.alias or string.format("(subquery-%d)", i))
 				derivedList = derivedList or {}
 				table.insert(derivedList, { tbl = tbl, sub = sub })
@@ -3073,20 +3223,23 @@ function M.make(P)
 			whereMemo = aliasMemo(aliases, if octx == sctx then aliasFns else nil)
 			sctx.aliasMemo = whereMemo
 		end
-		local where, levelWhere = compileWhere(whereNode, sctx, #sources)
+		local whereTerms = if whereNode then compileTerms(whereNode, sctx) else NO_IDS
+		local where, levelWhere = splitWhere(whereTerms, scope, #sources)
 		-- only a source after the first can have ON
 		local onFns = if #sources > 1 then {} else NO_IDS
+		local onTerms = if #sources > 1 then {} else NO_IDS
 		for i, src in sources do
 			if src.on then
 				if hasAliases then
 					sctx.aliasMemo = aliasMemo(aliases, nil)
 				end
 				scope.limit = i
-				onFns[i] = compile(src.on, sctx)
+				onTerms[i] = compileTerms(src.on, sctx)
+				onFns[i] = whereOf(onTerms[i])
 				scope.limit = nil
 			end
 		end
-		-- planning the sources compiles terms of WHERE and ON again
+		-- planning the sources can compile parts of WHERE and ON again
 		if hasAliases then
 			sctx.aliasMemo = whereMemo
 		end
@@ -3202,14 +3355,11 @@ function M.make(P)
 		local maxResult = if caps then caps.rows else ctx.maxResult
 		local maxResultBytes = if caps then caps.bytes else ctx.maxResultBytes
 
-		local conjWhere = if whereNode then conjuncts(whereNode, {}) else NO_IDS
 		local plans = if #sources > 0 then {} else NO_IDS
 		for i, src in sources do
-			local conj = if i == 1 then conjWhere else conjuncts(src.on, {})
+			local conj = if i == 1 then whereTerms else onTerms[i] or {}
 			if i > 1 and src.join ~= "left" then
-				for _, c in conjWhere do
-					table.insert(conj, c)
-				end
+				table.move(whereTerms, 1, #whereTerms, #conj + 1, conj)
 			end
 			plans[i] = planSource(src.tbl, i, conj, sctx)
 		end
@@ -3221,7 +3371,23 @@ function M.make(P)
 		for i, oc in outCols do
 			names[i] = oc.name
 		end
-		local wantSort = #terms > 0
+		-- rows are read in the order of their row ids, so a single table sorted by its row id is
+		-- read forward or backward and needs no sorting: a LIMIT then stops early
+		local byRowid = #terms > 0
+			and #sources == 1
+			and not agg
+			and not st.distinct
+			and isRowid(st.order[1].e, terms[1], outCols, scope)
+		local wantSort = #terms > 0 and not byRowid
+		-- with result columns that only read the row and do arithmetic, a row that a LIMIT leaves
+		-- out needs only its ORDER BY terms worked out
+		local plain = wantSort and #sources == 1 and not agg and not st.distinct
+		if plain then
+			for _, oc in outCols do
+				plain = plain and (not oc.e or isPlain(oc.e))
+			end
+		end
+		local backward = (byRowid or plain) and st.order[1].desc
 		local less = if wantSort then rowLess(terms, ctx.clock) else nil
 		-- Bare columns read one row of each group, as SQLite's do: with min() or max(), the last
 		-- row where the last of them (extremes, in SQLite's order) took a new value, or had none
@@ -3304,20 +3470,22 @@ function M.make(P)
 			-- rows' checks (budgetScan), as 0 here
 			local rowWork = #outCols + (if wantSort then #terms else 0) + #gfns + #aggs
 			rowWork = if rowWork > FEW_TERMS then rowWork else 0
-			local function project(e)
+			-- the sorting values of a row that may not get in, in a table used again for the next
+			local try = if topK and plain then { keys = table.create(#terms), seq = 0 } else nil
+			local function project(e, keys)
 				local row = table.create(#outCols)
 				for i, oc in outCols do
 					row[i] = oc.fn(e)
 				end
-				local keys
-				if wantSort then
+				if wantSort and not keys then
 					keys = table.create(#terms)
 					for i, t in terms do
 						keys[i] = if t.col then row[t.col] else t.fn(e)
 					end
 				end
 				seq += 1
-				return { vals = row, keys = keys, seq = seq }
+				-- of rows that sort alike, the one with the lower row id comes first
+				return { vals = row, keys = keys, seq = if backward then -seq else seq }
 			end
 
 			local function emit(env)
@@ -3402,11 +3570,24 @@ function M.make(P)
 					end
 					return
 				end
-				local r = project(env)
-				if topK then
-					if cap == 0 then
+				if topK and cap == 0 then
+					return
+				end
+				local tried = nil
+				if try and #out >= cap then
+					local keys = try.keys
+					for i, t in terms do
+						keys[i] = if t.col then outCols[t.col].fn(env) else t.fn(env)
+					end
+					try.seq = if backward then -seq - 1 else seq + 1
+					if not less(try, out[#out]) then
+						seq += 1
 						return
 					end
+					tried = table.clone(keys)
+				end
+				local r = project(env, tried)
+				if topK then
 					if #out >= cap then
 						if not less(r, out[#out]) then
 							return
@@ -3451,8 +3632,9 @@ function M.make(P)
 				local on = onFns[level]
 				local checks = levelWhere and levelWhere[level]
 				local matched = false
-				for _, id in ids do
-					local vals = rows[id]
+				local n = #ids
+				for i = 1, n do
+					local vals = rows[ids[if backward then n + 1 - i else i]]
 					if vals then
 						budgetScan(ctx)
 						if rowWork > 0 then
@@ -4086,11 +4268,11 @@ function M.make(P)
 	-- unescaped, and a NaN, which encodes as NULL does, keys apart.
 	local function memoKey(v): string
 		if type(v) == "string" then
-			return "s" .. v
+			return "s" .. chargeText(v)
 		elseif typeof(v) == "number" and v ~= v then
 			return "x"
 		end
-		return encodeValue(v)
+		return chargeText(encodeValue(v))
 	end
 
 	-- The most results memoRuns keeps for one subquery, and the most bytes their keys and
@@ -4190,7 +4372,8 @@ function M.make(P)
 		end
 		local sub = prepareSub(db, n.sel, root, cctx.scope, cctx.scope.ctes or root.ctes)
 		local correlated = sub.scope.correlated
-		SUBS[n] = { aff = resultAffinity(sub, 1), correlated = correlated, clock = run.clock }
+		root.subs = root.subs or {}
+		root.subs[n] = { sel = sub, correlated = correlated }
 		local k = n.k
 		local runSub = sub.run
 		local refs = sub.scope.outerRefs
@@ -4246,25 +4429,11 @@ function M.make(P)
 		end
 		-- x IN (SELECT ...): the result as a hash set, with SQLite's affinity for the pair
 		local fa = compile(n.a, cctx)
-		local la, ra = affinityOf(n.a, cctx.scope, cctx.aliases), resultAffinity(sub, 1)
-		local lconv, rconv
-		if sub.scope.parts then
-			-- a compound select's rows come from several SELECTs, so the pair's affinity, as
-			-- SQLite works it out, goes on both sides
-			local aff = if la and ra
-				then (if la == "num" or ra == "num" then "num" else nil)
-				else la or ra
-			local conv = if aff == "num" then numAff elseif aff == "text" then textAff else nil
-			lconv, rconv = conv, conv
-		elseif la == "num" and ra ~= "num" then
-			rconv = numAff
-		elseif ra == "num" and la ~= "num" then
-			lconv = numAff
-		elseif la == "text" and ra == nil then
-			rconv = textAff
-		elseif ra == "text" and la == nil then
-			lconv = textAff
-		end
+		local la, lmixed = affinityOf(n.a, cctx.scope, cctx.aliases)
+		local ra, rmixed = subAffinity(sub)
+		local aff = pairAffinity(la, ra)
+		local lconv = sideConv(aff, la, lmixed)
+		local rconv = sideConv(aff, ra, rmixed)
 		local neg = n.neg
 		local ck = cctx.clock or root.clock
 		local function build(e)
@@ -4379,6 +4548,7 @@ function M.make(P)
 
 	return {
 		brokenCheck = brokenCheck,
+		changedOutside = changedOutside,
 		checkExpr = checkExpr,
 		commit = commit,
 		dropTable = dropTable,
@@ -4397,6 +4567,7 @@ function M.make(P)
 		runInsert = runInsert,
 		runSelect = runSelect,
 		runUpdate = runUpdate,
+		subAffinity = subAffinity,
 		subquery = subquery,
 	}
 end

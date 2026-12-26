@@ -288,7 +288,12 @@ function M.make(P)
 		end
 		local toks = {}
 		local i, m = 1, #p
+		local count = 0
 		while i <= m do
+			count += 1
+			if count % 1024 == 0 then
+				charge(16384) -- checks the clock
+			end
 			local j = nextChar(p, i)
 			local ch = string.sub(p, i, j - 1)
 			if ch == any then
@@ -909,13 +914,16 @@ function M.make(P)
 		end)
 	end
 	defFunc("replace", 3, 3, function(a)
-		if a[1] == NULL or a[2] == NULL or a[3] == NULL then
+		if a[1] == NULL or a[2] == NULL then
 			return NULL
 		end
-		local s, from, to = textArg(a[1]), textArg(a[2]), textArg(a[3])
+		local from = textArg(a[2])
 		if from == "" then
-			return s
+			return a[1]
+		elseif a[3] == NULL then
+			return NULL
 		end
+		local s, to = textArg(a[1]), textArg(a[3])
 		-- a plain find (memchr and memcmp in C), with the size checked before each piece goes in
 		-- and every match charged
 		local out, i, size = {}, 1, #s

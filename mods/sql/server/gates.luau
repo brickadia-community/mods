@@ -18,6 +18,10 @@
 -- for the tick when the pool has nothing left, except that a statement that runs once more
 -- on a fresh tick still gets the whole budgetMs(). The SQL Limits rule sets it (see
 -- rule.luau).
+--
+-- SQL Trigger gates run by themselves: db_triggers.luau hands each the changes of its table, and
+-- every tick goes through the ones that have any, which share the same budget with the queue
+-- (see "SQL Trigger gates" below).
 
 local Database = require("./api")
 local Specs = require("../define/gate_specs")
@@ -42,10 +46,11 @@ local LONGEST_SECONDS = 10
 -- finds a change, or a SQL Table gate placed or removed.
 local MAX_TEXT = 32768 -- the most bytes a text field keeps
 -- The most SQL Table and SQL Database gates of one owner whose outputs are kept up to date,
--- and the lower caps of a restricted owner (see lib_helpers' enforceLimits); the others wait
--- until one of that owner's goes
+-- the most SQL Trigger gates that watch their table, and the lower caps of a restricted owner
+-- (see lib_helpers' enforceLimits); the others wait until one of that owner's goes
 local OWNER_TABLES, RESTRICTED_TABLES = 256, 64
 local OWNER_DATABASES, RESTRICTED_DATABASES = 64, 16
+local OWNER_TRIGGERS, RESTRICTED_TRIGGERS = 256, 64
 local HELD_SECONDS = 10 -- how often the gates past their owner's cap try again
 -- gates the checks for removed gates and the gates held back go through per tick
 local SWEEP_STEP = 256
@@ -890,6 +895,8 @@ end
 -- first. SQL Database gates use what the SQL Table gates last read. Polls take their time
 -- from the same budget as the runs.
 local tables, hubs = {}, {}
+-- SQL Trigger gates (see further below)
+local triggers = {}
 local round = 0
 -- hubs read before this round read again, as a table changed or was placed or removed
 local wakeRound = 0
@@ -907,10 +914,10 @@ local function alive(c): boolean
 	return Helpers.alive(c)
 end
 
--- Polled SQL Table and SQL Database gates by owner, per kind ("table" or "hub"), the owner
+-- Polled gates by owner, per kind ("table", "hub", or "trigger"), the owner
 -- each polled gate counts for, and the gates past their owner's cap, { kind, gate, record }
 -- in the order they came, with each one's entry by gate.
-local polledBy = { table = {}, hub = {} }
+local polledBy = { table = {}, hub = {}, trigger = {} }
 local countedFor = {}
 local held, heldOf = {}, {}
 local heldAt, heldFreed = 0, false
@@ -919,6 +926,7 @@ local HELD_TABLE = "This owner has too many SQL Table gates:\nthe outputs of at 
 	.. "are kept up to date"
 local HELD_HUB = "This owner has too many SQL Database gates:\nthe outputs of at most %d "
 	.. "are kept up to date"
+local HELD_TRIGGER = "This owner has too many SQL Trigger gates:\nat most %d of them work"
 
 -- PUBLIC (0), shared by scripts and by players allowed to paste without ownership, counts
 -- as one restricted owner while limits apply, as lib_helpers counts it for memory.
@@ -930,6 +938,8 @@ local function capOf(kind: string, c, owner: any?): number
 	local normal, restricted = OWNER_TABLES, RESTRICTED_TABLES
 	if kind == "hub" then
 		normal, restricted = OWNER_DATABASES, RESTRICTED_DATABASES
+	elseif kind == "trigger" then
+		normal, restricted = OWNER_TRIGGERS, RESTRICTED_TRIGGERS
 	end
 	return Helpers.limitFor(
 		if type(owner) == "number" then owner else c,
@@ -986,6 +996,10 @@ local function hold(kind: string, c, rec)
 		setField(c, "Ready", false)
 		setField(c, "RowCount", 0)
 		setError(c, string.format(HELD_TABLE, cap))
+	elseif kind == "trigger" then
+		setField(c, "Failed", false)
+		setPosition(c, INFO.trigger, nil)
+		setError(c, string.format(HELD_TRIGGER, cap))
 	else
 		pcall(function()
 			c.Database = c
@@ -1023,6 +1037,8 @@ local function recount(kind: string, c, rec): boolean
 	end
 	if kind == "table" then
 		tables[c] = nil
+	elseif kind == "trigger" then
+		Gates.dropTrigger(c)
 	else
 		hubs[c] = nil
 	end
@@ -1061,16 +1077,16 @@ local function forget(c)
 	end
 end
 
--- Set when a SQL Table or SQL Database gate detached: the event doesn't say which, so the
--- next ticks look for the ones that are gone, SWEEP_STEP gates a tick, from a list of the
--- gates there were (sweeping, with sweepAt the next to look at). Each look is billed to the
--- gate's owner, and making the list to no owner.
+-- Set when a SQL Table, SQL Database, or SQL Trigger gate detached: the event doesn't say
+-- which, so the next ticks look for the ones that are gone, SWEEP_STEP gates a tick, from a
+-- list of the gates there were (sweeping, with sweepAt the next to look at). Each look is
+-- billed to the gate's owner, and making the list to no owner.
 local detached = false
 local sweeping, sweepAt = nil, 1
 
 -- the owner sql counted gate c for, or nil
 local function keptOwner(c): number?
-	local rec = tables[c] or hubs[c]
+	local rec = tables[c] or hubs[c] or triggers[c]
 	if rec then
 		return rec.owner
 	end
@@ -1090,6 +1106,9 @@ local function sweepGone()
 			table.insert(sweeping, c)
 		end
 		for c in hubs do
+			table.insert(sweeping, c)
+		end
+		for c in triggers do
 			table.insert(sweeping, c)
 		end
 		for c in heldOf do
@@ -1115,6 +1134,7 @@ local function sweepGone()
 				hubs[c] = nil
 				release("hub", c)
 			end
+			Gates.dropTrigger(c)
 			-- its entry in held goes when admitHeld passes it
 			heldOf[c] = nil
 			forget(c)
@@ -1193,6 +1213,24 @@ Gates.pollTable = pollTable
 local TOO_MANY_TABLES = "too many tables: %d SQL Table gates are wired\nand a SQL "
 	.. "Database gate takes at most %d, so its queries fail"
 
+-- What to say of a SQL Database gate's first foreign key that points at a table none of its
+-- tables is, or nil. refs is a list of { table's name, the names its foreign keys point at },
+-- and names has the lowercase names of the wired tables.
+local function missingParent(refs, names): string?
+	for _, r in refs do
+		for _, parent in r[2] do
+			if not names[string.lower(parent)] then
+				return string.format(
+					"%s references %s, but no wired table has that name",
+					r[1],
+					parent
+				)
+			end
+		end
+	end
+	return nil
+end
+
 local function pollHub(c)
 	if not c.alive then
 		local h = hubs[c]
@@ -1213,21 +1251,43 @@ local function pollHub(c)
 		setError(c, string.format(TOO_MANY_TABLES, #list, most))
 		return "many " .. #list
 	end
-	local ready, names, clash = 0, {}, nil
+	local ready, names, clash, refs = 0, {}, nil, {}
+	-- the lowercase names of the tables that aren't ready, such as one still being read, and
+	-- whether one was never read
+	local others, unread = {}, false
 	for _, t in list do
 		local name = Database.tableName(t, true)
 		if name then
 			ready += 1
 			local l = string.lower(name)
-			if names[l] and not clash then
-				clash = "two tables are named " .. name .. "; queries use only the first"
+			if names[l] then
+				clash = clash or "two tables are named " .. name .. "; queries use only the first"
+			else
+				local info = Database.inspect(Database.storageFor(Database.storageOf(t)), true)
+				if info.references then
+					table.insert(refs, { name, info.references })
+				end
 			end
 			names[l] = true
+		else
+			local mv = Database.storageOf(t)
+			local st = mv and Database.stateFor(Database.storageFor(mv))
+			local other = st and (st.name or st.headName)
+			if other then
+				others[string.lower(other)] = true
+			elseif st and st.refs == nil then
+				unread = true
+			end
 		end
 	end
+	for l in others do
+		names[l] = true
+	end
+	local missing = if unread then nil else missingParent(refs, names)
+	local err = if clash and missing then clash .. "\n" .. missing else clash or missing or ""
 	setField(c, "TableCount", ready)
-	setError(c, clash or "")
-	return ready .. " " .. (clash or "")
+	setError(c, err)
+	return ready .. " " .. err
 end
 
 local function pollOne(c, p, limit: number)
@@ -1308,7 +1368,7 @@ end
 Gates.attachTable = attachTable
 
 function Gates.isPolled(c): boolean
-	return tables[c] ~= nil or hubs[c] ~= nil
+	return tables[c] ~= nil or hubs[c] ~= nil or triggers[c] ~= nil
 end
 
 -- Starts a round of polls every POLL_SECONDS, then polls its tables while the tick has
@@ -1333,6 +1393,11 @@ local function polls()
 				table.insert(pollList, h)
 			end
 		end
+		for c, rec in triggers do
+			if round >= rec.due or rec.at < wakeRound then
+				table.insert(pollList, c)
+			end
+		end
 	end
 	local polled = false
 	while
@@ -1341,7 +1406,7 @@ local function polls()
 		local c = pollList[pollAt]
 		pollAt += 1
 		local t0 = os.clock()
-		local h, p = hubs[c], tables[c]
+		local h, p, r = hubs[c], tables[c], triggers[c]
 		if h then
 			if not alive(c) or recount("hub", c, h) then
 				local ok, sig = pcall(pollHub, c)
@@ -1359,8 +1424,12 @@ local function polls()
 			if not alive(c) or recount("table", c, p) then
 				pollOne(c, p, pollLimit())
 			end
+		elseif r then
+			if not alive(c) or recount("trigger", c, r) then
+				Gates.pollTrigger(c, r)
+			end
 		end
-		spend(t0, if h then h.owner elseif p then p.owner else nil)
+		spend(t0, if h then h.owner elseif p then p.owner elseif r then r.owner else nil)
 		polled = true
 	end
 	-- runs that fill every tick still leave one poll a tick
@@ -1441,6 +1510,9 @@ local function admitHeld()
 				if kind == "table" then
 					rec.due = 0
 					tables[c] = rec
+				elseif kind == "trigger" then
+					rec.due = 0
+					Gates.addTrigger(c, rec)
 				else
 					hubs[c] = rec
 				end
@@ -1471,12 +1543,504 @@ function Gates.sweepStep(): (number, number)
 		(if admitting then #admitting - admitAt + 1 else 0)
 end
 
--- How many SQL Table and SQL Database gates are polled, Map Vars wait to be forgotten and
--- tables are being read.
+-- SQL Trigger gates -------------------------------------------------------------------------
+
+-- Each gate has a watcher in db_triggers.luau, which hands it an item for each statement that
+-- changed rows of its table. It takes one item at a time: runs Statement for its rows, in one
+-- transaction, and then fires Exec Out once for each event in it. The game passes on one
+-- pulse of an output a tick, so a gate fires at most once a tick and its other changes wait.
+--
+-- A gate's record has its owner, its place in the polls (due, wait, sig, and at, as for the
+-- other gates), watch, key and hub (what watch was last pointed at), items from head to
+-- tail, groups (the events of the first item left to fire) with the next at, and problem,
+-- failure, and lost, the parts of its Error, with problemAt and position, where in Statement
+-- the first two are.
+local NO_HUB = "Database isn't wired to a SQL Database gate"
+local NO_TABLE = "Table is empty:\nwrite the name of the table to watch in it"
+local LOST = "too many changes were waiting:\nthose of the newest %s were dropped"
+-- gates with changes to go through, the one that waited longest first
+local busy = {}
+-- gates whose inputs or settings may have changed
+local changedInputs = {}
+-- ticks in a row in which the changes waited for a run that needs a whole tick
+local heldBack = 0
+local HELD_TICKS = 3
+local changesFirst = false
+
+local function part(): any
+	return Database._triggers()
+end
+
+local CLOSING = { ['"'] = '"', ["`"] = "`", ["["] = "]" }
+
+-- The column names in Columns, by their lowercase names, or nil for none. A name with a comma
+-- or spaces around it can be in quotes, as in SQL.
+local function columnList(text: string): { [string]: string }?
+	local out = nil
+	local i = 1
+	while i <= #text do
+		local open, first = string.match(text, "^%s*()(.?)", i)
+		local closing = CLOSING[first]
+		local close = closing and string.find(text, closing, open + 1, true)
+		local comma, name
+		if close then
+			name = string.sub(text, open + 1, close - 1)
+			comma = string.find(text, ",", close, true)
+		else
+			comma = string.find(text, ",", i, true)
+			name = Helpers.trim(string.sub(text, i, (comma or 0) - 1))
+		end
+		if name ~= "" then
+			out = out or {}
+			out[string.lower(name)] = name
+		end
+		i = (comma or #text) + 1
+	end
+	return out
+end
+Gates.columnList = columnList
+
+local function textOf(v): string
+	return if type(v) == "string" then v else ""
+end
+
+-- What the gate's watcher is pointed at, as the gate has it now.
+local function triggerInputs(c)
+	local hub = c.Database
+	if hub ~= nil and Database.typeName(hub) ~= "sql:database" then
+		hub = nil
+	end
+	return hub,
+		textOf(c.Table),
+		c.OnInsert ~= false,
+		c.OnUpdate ~= false,
+		c.OnDelete ~= false,
+		textOf(c.Columns)
+end
+
+local function sameKey(a, b): boolean
+	for i = 1, 6 do
+		if a[i] ~= b[i] then
+			return false
+		end
+	end
+	return true
+end
+
+-- Error: what is wrong with the gate's settings, then with its last change. Error Position is
+-- that of the last change's, or else of what is wrong with Statement.
+local function showTrigger(c, rec)
+	local lines = {}
+	setPosition(c, INFO.trigger, if rec.failure then rec.position else rec.problemAt)
+	if rec.problem then
+		table.insert(lines, rec.problem)
+	end
+	if rec.failure and rec.failure ~= rec.problem then
+		table.insert(lines, rec.failure)
+	end
+	if rec.lost > 0 then
+		local count = if rec.lost == 1 then "statement" else rec.lost .. " statements"
+		table.insert(lines, string.format(LOST, count))
+	end
+	setError(c, table.concat(lines, "\n"))
+end
+
+local function wake(c, rec)
+	if not rec.busy then
+		rec.busy = true
+		table.insert(busy, c)
+	end
+end
+
+-- Drops the changes that wait for a trigger gate.
+local function dropWaiting(rec)
+	part().clear(rec.watch)
+	rec.items, rec.head, rec.tail, rec.groups, rec.lost = {}, 1, 0, nil, 0
+end
+
+-- Forgets a trigger gate: it no longer listens, and what waited for it is dropped.
+function Gates.dropTrigger(c)
+	local rec = triggers[c]
+	if rec then
+		dropWaiting(rec)
+		part().stop(rec.watch)
+		triggers[c] = nil
+		release("trigger", c)
+	end
+	changedInputs[c] = nil
+end
+
+-- How often a statement that ran out of time is read again, as the server may have been busy.
+local SLOW_TRIES = 3
+
+-- What the parameters of Statement stand for on a table with these columns, as bindings in
+-- db_triggers.luau gives them, or nil and its error. A gate's record keeps the last answer, so
+-- a statement is read again only when it, the columns, or the gates' time change, or with
+-- again, when it ran out of time.
+local function bindingsFor(rec, sql: string, names, again: boolean): (any, any)
+	local seen = budgetMs() .. "\0" .. sql .. "\0" .. table.concat(names, "\0")
+	local late = again and rec.slow and rec.slow < SLOW_TRIES
+	if rec.checked ~= seen or late then
+		if rec.checked ~= seen then
+			rec.checked, rec.slow = seen, nil
+		end
+		local ok, binds = pcall(part().bindings, sql, names, budgetMs())
+		rec.binds, rec.bindError = if ok then binds else nil, if ok then nil else binds
+		rec.slow = if not ok
+				and string.find(Database.errorText(binds), "ran longer than", 1, true)
+			then (rec.slow or 0) + 1
+			else nil
+	end
+	return rec.binds, rec.bindError
+end
+
+-- What is wrong with a gate's table, or with Statement for it, or nil. Leaves where in
+-- Statement it is in problemAt. again is as in bindingsFor.
+local function problemOf(c, rec, again: boolean): string?
+	rec.problemAt = nil
+	if rec.watch.problem then
+		return rec.watch.problem
+	end
+	local sql, tbl = textOf(c.Statement), rec.watch.tbl
+	if not tbl or not string.find(sql, "%S") then
+		return nil
+	end
+	local names = {}
+	for i, col in tbl.cols do
+		names[i] = col.name
+	end
+	local binds, err = bindingsFor(rec, sql, names, again)
+	if binds then
+		return nil
+	end
+	rec.problemAt = charsBefore(sql, Database.errorPosition(err))
+	return Database.errorText(err)
+end
+
+-- Reads a trigger gate's inputs, looks for its table, and shows what is wrong. The gate
+-- polls less and less often while nothing changes, as the others do; a table made, dropped,
+-- or renamed by SQL finds its watchers at once.
+local function readTrigger(c, rec)
+	local key = { triggerInputs(c) }
+	local hub, name = key[1], key[2]
+	local w, why = rec.watch, nil
+	local moved = rec.key and (rec.key[1] ~= hub or rec.key[2] ~= name)
+	local off = not (key[3] or key[4] or key[5])
+	if moved or (off and rec.head <= rec.tail) then
+		-- what waits is of another table, or the gate was stopped
+		dropWaiting(rec)
+		rec.shown = false
+	end
+	if rec.failure and (moved or rec.failed ~= textOf(c.Statement)) then
+		-- the failure of a statement that is no longer there, or on another table
+		rec.failure, rec.shown = nil, false
+	end
+	local was = rec.problemAt
+	rec.problemAt = nil
+	if not hub or not string.find(name, "%S") then
+		part().aim(w, nil, "", {}, nil)
+		why = if hub then NO_TABLE else NO_HUB
+	else
+		local db = Database.attach(hub)
+		if w.db ~= db or not (rec.key and sameKey(rec.key, key)) then
+			rec.hub = hub
+			part().aim(
+				w,
+				db,
+				name,
+				{ insert = key[3] or nil, update = key[4] or nil, delete = key[5] or nil },
+				columnList(key[6])
+			)
+		else
+			part().check(w)
+		end
+		why = problemOf(c, rec, true)
+	end
+	rec.key = key
+	if why ~= rec.problem or was ~= rec.problemAt or not rec.shown then
+		rec.problem, rec.shown = why, true
+		showTrigger(c, rec)
+	end
+	return (why or "") .. tostring(w.tbl)
+end
+
+function Gates.pollTrigger(c, rec)
+	if not alive(c) then
+		Gates.dropTrigger(c)
+		forget(c)
+		return
+	end
+	local ok, sig = pcall(readTrigger, c, rec)
+	if not ok then
+		log("trigger: " .. Database.errorText(sig))
+		sig = nil
+	end
+	rec.wait = if sig ~= nil and sig == rec.sig
+		then math.min(rec.wait * 2, math.floor(IDLE_SECONDS / POLL_SECONDS))
+		else 1
+	rec.sig, rec.at, rec.due = sig, round, round + rec.wait
+end
+
+-- Gives the record of a trigger gate that its owner has room for a watcher, and starts it anew,
+-- as it may have had one before.
+function Gates.addTrigger(c, rec)
+	rec.items, rec.head, rec.tail, rec.groups, rec.lost = {}, 1, 0, nil, 0
+	rec.busy, rec.shown, rec.key, rec.hub, rec.sql, rec.sig = false, false, nil, nil, nil, nil
+	rec.problem, rec.problemAt, rec.failure, rec.wait = nil, nil, nil, 1
+	setField(c, "Failed", false)
+	rec.watch = part().watcher({
+		push = function(item)
+			item.hub = rec.hub
+			rec.tail += 1
+			rec.items[rec.tail] = item
+			wake(c, rec)
+		end,
+		onLost = function()
+			rec.lost += 1
+			wake(c, rec)
+		end,
+	})
+	triggers[c] = rec
+end
+
+-- A SQL Trigger gate placed, or attached again: it listens from now, or once its owner has room.
+local function attachTrigger(c)
+	local t0 = os.clock()
+	Gates.dropTrigger(c)
+	local rec = {
+		owner = if Helpers.ownerOf then Helpers.ownerOf(c) else nil,
+		due = 0,
+		wait = 1,
+		at = -1,
+	}
+	if place("trigger", c, rec) then
+		Gates.addTrigger(c, rec)
+		Gates.pollTrigger(c, rec)
+	end
+	spend(t0, rec.owner)
+end
+Gates.attachTrigger = attachTrigger
+
+-- Runs Statement for each row of an item in one transaction, and leaves what went wrong and
+-- where in the item. Returns whether to try again on a fresh tick, as runJob does for a query
+-- gate's run.
+local function runStatement(c, rec, item, limit: number): boolean
+	local sql = textOf(c.Statement)
+	rec.failed = sql
+	-- whether an error of a run with the time ms is worth another try
+	local function retry(err: string, ms: number): boolean
+		if
+			item.retried
+			or not string.find(err, "^query too large")
+			or (ms >= budgetMs() and not string.find(err, "ran longer than", 1, true))
+		then
+			return false
+		end
+		item.retried = true
+		return true
+	end
+	if string.find(sql, "%S") then
+		local T = part()
+		local binds, wrong = bindingsFor(rec, sql, item.names, true)
+		if not binds then
+			item.failure = Database.errorText(wrong)
+			item.position = charsBefore(sql, Database.errorPosition(wrong))
+			return retry(item.failure, budgetMs())
+		else
+			local changes = item.changes
+			local db, why = Database.attach(item.hub)
+			local done, err, at, run = false, why, nil, 0
+			if db then
+				done, err, at, run = db:_each(sql, #changes, function(i)
+					return T.paramsFor(binds, changes[i])
+				end, { maxTime = limit, oneStatement = true })
+				pcall(Gates.touched, { hub = item.hub })
+			end
+			if not done then
+				if retry(err, limit) then
+					return true
+				end
+				if #changes > 1 then
+					err ..= string.format(
+						"\n(at row %d of %d; Statement changed nothing for any of them)",
+						run,
+						#changes
+					)
+				end
+				item.failure, item.position = err, charsBefore(sql, at)
+			end
+		end
+	end
+	return false
+end
+
+-- One step of a trigger gate with changes to go through: runs Statement for its next item, if
+-- it has none left to fire, and fires once. Items past number upTo wait. Returns whether it has
+-- more to do.
+local function stepTrigger(c, rec, limit: number, upTo: number): boolean
+	local item = rec.items[rec.head]
+	if not item then
+		showTrigger(c, rec)
+		rec.lost = 0
+		return false
+	elseif item.seq > upTo then
+		return true
+	end
+	if not rec.groups then
+		item.failure, item.position = nil, nil
+		if runStatement(c, rec, item, if item.retried then budgetMs() else limit) then
+			return true
+		end
+		rec.groups, rec.next = part().groups(item.changes), 1
+	end
+	local list = rec.groups[rec.next]
+	rec.next += 1
+	if rec.next > #rec.groups then
+		rec.groups = nil
+		rec.items[rec.head] = nil
+		rec.head += 1
+		part().release(rec.watch, item)
+		if rec.head > rec.tail then
+			rec.items, rec.head, rec.tail = {}, 1, 0
+		end
+	end
+	local first = list[1]
+	setField(c, "Event", first[2])
+	setField(c, "Rows", #list)
+	setField(c, "RowId", first[3])
+	rec.failure, rec.position = item.failure, item.position
+	setField(c, "Failed", rec.failure ~= nil)
+	-- as of now: the table may have come or gone since the last poll
+	if rec.watch.db then
+		rec.problem = problemOf(c, rec, false)
+	end
+	showTrigger(c, rec)
+	if not rec.items[rec.head] then
+		-- shown with this change, and no longer with the next
+		rec.lost = 0
+	end
+	c.ExecOut = true
+	return rec.items[rec.head] ~= nil
+end
+
+-- The gates of a list with one of each owner in turn, so that an owner's slow gates hold up
+-- nobody else's. Each owner's gates stay in their order.
+local function inTurns(list)
+	local owners, of = {}, {}
+	for _, c in list do
+		local owner = triggers[c] and triggers[c].owner or -1
+		local mine = of[owner]
+		if not mine then
+			mine = {}
+			of[owner] = mine
+			table.insert(owners, mine)
+		end
+		table.insert(mine, c)
+	end
+	if #owners < 2 then
+		return list
+	end
+	local out, i = table.create(#list), 1
+	while #out < #list do
+		for _, mine in owners do
+			if mine[i] then
+				table.insert(out, mine[i])
+			end
+		end
+		i += 1
+	end
+	return out
+end
+Gates.inTurns = inTurns
+
+-- Goes through the changes up to number upTo: the callbacks of table:onChange, then each trigger
+-- gate with some, one step each, until the tick's budget is used, or half of it when runs
+-- wait. A run that waits for a whole tick goes first, for a few ticks.
+local function changes(upTo: number)
+	local T = part()
+	local callbacks = T.waiting()
+	if not callbacks and #busy == 0 then
+		heldBack = 0
+		return
+	end
+	local job = queue[head]
+	if job and job.retried and not ended(job) and heldBack < HELD_TICKS then
+		heldBack += 1
+		return
+	end
+	heldBack = 0
+	local most = if waiting() > 0 then budgetMs() / 2 else budgetMs()
+	if callbacks then
+		local t0 = os.clock()
+		local left = math.min(most - used, sharedMs())
+		T.fire(math.max(if #busy > 0 then left / 2 else left, 0), upTo)
+		spend(t0)
+	end
+	local list, seen = inTurns(busy), {}
+	busy = {}
+	local stepped = false
+	for i, c in list do
+		local rec = triggers[c]
+		-- a gate attached again can be in the list twice
+		if not rec or not rec.busy or seen[c] then
+			continue
+		elseif stepped and (used >= most or sharedMs() <= 0) then
+			-- the ones that didn't get a step come first on the next tick
+			table.move(busy, 1, #busy, #list - i + 2)
+			table.move(list, i, #list, 1, busy)
+			break
+		end
+		if not alive(c) then
+			Gates.dropTrigger(c)
+			continue
+		end
+		local t0 = os.clock()
+		local left = math.max(math.min(budgetMs() - used, sharedMs()), MIN_STATEMENT_MS)
+		local ok, more = pcall(stepTrigger, c, rec, left, upTo)
+		if not ok then
+			log("trigger: " .. Database.errorText(more))
+			more = rec.items[rec.head] ~= nil
+		end
+		seen[c] = true
+		rec.busy = more
+		if more then
+			table.insert(busy, c)
+		end
+		spend(t0, rec.owner)
+		stepped = true
+	end
+end
+
+-- Reads the trigger gates again whose inputs or settings changed, while the tick has time.
+local function readChanged()
+	for c in changedInputs do
+		if used >= budgetMs() then
+			break
+		end
+		changedInputs[c] = nil
+		local rec = triggers[c]
+		if rec and alive(c) then
+			local t0 = os.clock()
+			local ok, key = pcall(function()
+				return { triggerInputs(c) }
+			end)
+			local sql = ok and textOf(c.Statement)
+			if ok and not (rec.key and sameKey(rec.key, key) and rec.sql == sql) then
+				rec.sql = sql
+				Gates.pollTrigger(c, rec)
+			end
+			spend(t0, rec.owner)
+		end
+	end
+end
+
+-- How many SQL Table, SQL Database, and SQL Trigger gates are polled, Map Vars wait to be
+-- forgotten and tables are being read.
 local function cached()
 	return {
 		tableGates = Helpers.count(tables),
 		databaseGates = Helpers.count(hubs),
+		triggerGates = Helpers.count(triggers),
 		heldGates = #held + (if admitting then #admitting - admitAt + 1 else 0),
 		orphans = #orphans,
 		loading = #loading,
@@ -1488,9 +2052,20 @@ local function tick()
 	deferred = false
 	-- Lua transactions opened with BEGIN that went too long without a statement end here
 	pcall(Database._expireIdle)
+	-- what changes from here on fires on the next tick
+	local T = part()
+	local upTo = T.last()
 	sweepGone()
 	admitHeld()
 	forgetOrphans()
+	readChanged()
+	-- the changes come before the runs on every other tick, so that neither keeps the other
+	-- from the budget
+	local first = changesFirst
+	changesFirst = not first
+	if first then
+		changes(upTo)
+	end
 	if starved then
 		polls()
 		drain()
@@ -1498,8 +2073,12 @@ local function tick()
 		drain()
 		polls()
 	end
+	if not first then
+		changes(upTo)
+	end
+	T.checkAll(0.5)
 	loads()
-	if share and waiting() == 0 and pollAt > #pollList and #loading == 0 then
+	if share and waiting() == 0 and pollAt > #pollList and #loading == 0 and #busy == 0 then
 		share:release()
 	end
 end
@@ -1545,6 +2124,7 @@ function Gates.start(helpers)
 	ticker:start()
 	local TableType = assert(Content.Component.Get("sql:table"))
 	local HubType = assert(Content.Component.Get("sql:database"))
+	local TriggerType = assert(Content.Component.Get("sql:trigger"))
 	local QuoteType = assert(Content.Component.Get("sql:quote_name"))
 	local StoreType = assert(Content.Component.Get("sql:table_storage"))
 	-- a placed or loaded SQL Table gate reads its Map Var at once when the tick has time
@@ -1580,6 +2160,28 @@ function Gates.start(helpers)
 		ticker:ensure()
 		detached = true
 	end)
+	-- the trigger gates of an earlier run of this file listen no more; each attaches again
+	part().dropPushers()
+	TriggerType.Attached:Observe(function(ev)
+		ticker:ensure()
+		local c = ev.component
+		if c and c.alive then
+			attachTrigger(c)
+		end
+	end)
+	TriggerType.Detached:Observe(function()
+		ticker:ensure()
+		detached = true
+	end)
+	-- a wired input changed (Execute), or a script or the settings wrote one (Changed)
+	local function changed(ev)
+		local c = ev.component
+		if triggers[c] then
+			changedInputs[c] = true
+		end
+	end
+	TriggerType.Execute:Observe(changed)
+	TriggerType.Changed:Observe(changed)
 	-- a placed or loaded SQL Table Storage brick offers itself on its Storage output
 	StoreType.Attached:Observe(function(ev)
 		local c = ev.component

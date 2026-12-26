@@ -305,22 +305,270 @@ do
 end
 for _, sql in
 	{
-		"SELECT 1 UNION SELECT 2",
 		"SELECT * FROM scores RIGHT JOIN teams ON 1",
 		"SELECT 'a' COLLATE NOCASE",
-		"SELECT points AS p FROM scores WHERE p > 1",
 		"UPDATE scores SET points = count(*) FROM teams",
-		"INSERT INTO teams (name) SELECT 'a' UNION SELECT 'b'",
-		"CREATE TABLE z (a INTEGER REFERENCES scores (id))",
+		"CREATE TABLE z (a INTEGER REFERENCES scores (id) DEFERRABLE INITIALLY DEFERRED)",
 		"CREATE TABLE z (a INT PRIMARY KEY AUTOINCREMENT)",
 		"CREATE VIEW v AS SELECT 1",
 		"PRAGMA table_info(scores)",
-		"WITH x(n) AS (SELECT 1 UNION SELECT n + 1 FROM x WHERE n < 3) SELECT * FROM x",
 		"SELECT (SELECT sum(points)) FROM scores",
 	}
 do
 	local ok, e = db:try(sql)
+	if ok then
+		bad += 1
+	end
 	table.insert(out, (if ok then "UNEXPECTED OK " else "refused ") .. sql .. " -> " .. tostring(e))
+end
+
+-- the examples on foreign keys, with the error of each that fails
+local keys = Database.memory()
+local BROKEN = "FOREIGN KEY constraint failed\n"
+for _, c in
+	{
+		{ "CREATE TABLE teams (id INTEGER PRIMARY KEY, name TEXT UNIQUE)" },
+		{ "CREATE TABLE members (player TEXT PRIMARY KEY, team INTEGER REFERENCES teams (id))" },
+		{ "INSERT INTO teams VALUES (1, 'Red'), (2, 'Blue')" },
+		{ "INSERT INTO members VALUES ('ExamplePlayer', 1)" },
+		{
+			"INSERT INTO members VALUES ('ExampleTwo', 9)",
+			BROKEN .. "members (team) points at a row that isn't in teams (id)",
+		},
+		{
+			"DELETE FROM teams WHERE id = 1",
+			BROKEN .. "members (team) still points at teams (id)",
+		},
+		{ "DELETE FROM teams WHERE id = 2" },
+		{ "SELECT * FROM members WHERE team IS NOT NULL AND team NOT IN (SELECT id FROM teams)" },
+		{ "CREATE TABLE rounds (map TEXT, round INTEGER, PRIMARY KEY (map, round))" },
+		{
+			"CREATE TABLE wins (map TEXT, round INTEGER, "
+				.. "FOREIGN KEY (map, round) REFERENCES rounds (map, round))",
+		},
+		{ "CREATE TABLE staff (id INTEGER PRIMARY KEY, boss INTEGER REFERENCES staff (id))" },
+		{
+			"CREATE TABLE houses (id INTEGER PRIMARY KEY, "
+				.. "owner TEXT REFERENCES members (player) ON DELETE CASCADE ON UPDATE CASCADE, "
+				.. "guest TEXT REFERENCES members (player) ON DELETE SET NULL)",
+		},
+		{ "INSERT INTO members VALUES ('ExampleTwo', 1)" },
+		{ "INSERT INTO houses VALUES (1, 'ExamplePlayer', NULL)" },
+		{ "INSERT INTO houses VALUES (2, 'ExampleTwo', 'ExamplePlayer')" },
+		{ "UPDATE members SET player = 'ExampleThree' WHERE player = 'ExampleTwo'" },
+		{ "DELETE FROM members WHERE player = 'ExamplePlayer'" },
+	}
+do
+	local ok, e = keys:try(c[1])
+	local got = if ok then nil else e
+	if got ~= c[2] then
+		bad += 1
+		table.insert(out, "FAIL " .. c[1]:sub(1, 80) .. " -> " .. tostring(got))
+	end
+end
+local houses = keys:exec("SELECT * FROM houses").rows
+if #houses ~= 1 or houses[1].owner ~= "ExampleThree" or houses[1].guest ~= nil then
+	bad += 1
+	table.insert(out, "FAIL the houses that are left")
+end
+
+-- the examples on CHECK constraints, with the error of each
+local checked = Database.memory()
+for _, c in
+	{
+		{
+			"CREATE TABLE items (id INTEGER PRIMARY KEY, "
+				.. "name TEXT NOT NULL CHECK (length(name) <= 24), "
+				.. "price INTEGER CHECK (price >= 0), sale INTEGER, "
+				.. "CONSTRAINT sale_below_price CHECK (sale < price))",
+		},
+		{ "INSERT INTO items (name, price) VALUES ('Sword', 50)" },
+		{
+			"INSERT INTO items (name, price) VALUES ('Shield', -5)",
+			"CHECK constraint failed: price >= 0",
+		},
+		{ "UPDATE items SET sale = 60", "CHECK constraint failed: sale_below_price" },
+		{
+			"CREATE TABLE new_items "
+				.. "(id INTEGER PRIMARY KEY, name TEXT, price INTEGER CHECK (price >= 0))",
+		},
+		{ "INSERT INTO new_items SELECT id, name, price FROM items" },
+		{ "SELECT * FROM items WHERE NOT (price >= 0)" },
+	}
+do
+	local ok, e = checked:try(c[1])
+	local got = if ok then nil else e
+	if got ~= c[2] then
+		bad += 1
+		table.insert(out, "FAIL " .. c[1]:sub(1, 80) .. " -> " .. tostring(got))
+	end
+end
+
+-- the examples on many-to-many tables, each query with its rows
+local links = Database.memory()
+for _, c in
+	{
+		{ "CREATE TABLE students (id INTEGER PRIMARY KEY, name TEXT UNIQUE)" },
+		{ "CREATE TABLE courses (id INTEGER PRIMARY KEY, title TEXT)" },
+		{
+			"CREATE TABLE enrollments ("
+				.. "student_id INTEGER NOT NULL REFERENCES students ON DELETE CASCADE, "
+				.. "course_id INTEGER NOT NULL REFERENCES courses ON DELETE CASCADE, "
+				.. "PRIMARY KEY (student_id, course_id))",
+		},
+		{
+			"INSERT INTO students VALUES "
+				.. "(1, 'ExamplePlayer'), (2, 'ExampleTwo'), (3, 'ExampleThree')",
+		},
+		{ "INSERT INTO courses VALUES (1, 'Masonry'), (2, 'Wiring'), (3, 'Flying')" },
+		{ "INSERT INTO enrollments VALUES (1, 1), (1, 2), (2, 1)" },
+		{
+			"SELECT c.title FROM enrollments e JOIN courses c ON c.id = e.course_id "
+				.. "WHERE e.student_id = 1",
+			"Masonry;Wiring",
+		},
+		{
+			"SELECT s.name FROM enrollments e JOIN students s ON s.id = e.student_id "
+				.. "WHERE e.course_id = 1",
+			"ExamplePlayer;ExampleTwo",
+		},
+		{
+			"SELECT c.title FROM students s JOIN enrollments e ON e.student_id = s.id "
+				.. "JOIN courses c ON c.id = e.course_id WHERE s.name = 'ExamplePlayer'",
+			"Masonry;Wiring",
+		},
+		{
+			"SELECT name FROM students "
+				.. "WHERE id IN (SELECT student_id FROM enrollments WHERE course_id = 1)",
+			"ExamplePlayer;ExampleTwo",
+		},
+		{
+			"SELECT c.title, count(e.student_id) AS students FROM courses c "
+				.. "LEFT JOIN enrollments e ON e.course_id = c.id GROUP BY c.id",
+			"Masonry,2;Wiring,1;Flying,0",
+		},
+		{
+			"SELECT s.name, count(e.course_id) AS courses FROM students s "
+				.. "LEFT JOIN enrollments e ON e.student_id = s.id GROUP BY s.id",
+			"ExamplePlayer,2;ExampleTwo,1;ExampleThree,0",
+		},
+		{ "SELECT count(*) FROM enrollments WHERE course_id = 1", "2" },
+		{ "INSERT OR IGNORE INTO enrollments (student_id, course_id) VALUES (3, 1)", 1 },
+		{ "INSERT OR IGNORE INTO enrollments (student_id, course_id) VALUES (3, 1)", 0 },
+		{ "ALTER TABLE enrollments ADD COLUMN grade INTEGER" },
+		{
+			"INSERT INTO enrollments (student_id, course_id, grade) VALUES (1, 2, 5) "
+				.. "ON CONFLICT (student_id, course_id) DO UPDATE SET grade = excluded.grade",
+			1,
+		},
+		{ "SELECT grade FROM enrollments WHERE student_id = 1 AND course_id = 2", "5" },
+		{ "DELETE FROM enrollments WHERE student_id = 2 AND course_id = 1", 1 },
+		{ "DELETE FROM students WHERE id = 1", 1 },
+		{ "SELECT student_id, course_id FROM enrollments", "3,1" },
+		{ "SELECT count(*) FROM courses", "3" },
+	}
+do
+	local ok, r = links:try(c[1])
+	local got = r
+	if ok and type(c[2]) == "string" then
+		local rows = {}
+		for i, row in r.data do
+			local cells = {}
+			for j, v in row do
+				cells[j] = tostring(v)
+			end
+			rows[i] = table.concat(cells, ",")
+		end
+		got = table.concat(rows, ";")
+	elseif ok then
+		got = if c[2] then r.changes else nil
+	end
+	if got ~= c[2] then
+		bad += 1
+		table.insert(out, "FAIL " .. c[1]:sub(1, 80) .. " -> " .. tostring(got))
+	end
+end
+-- the example of the SQL Trigger gate: what its Statement gives for each change, and of
+-- onChange
+local shop = Database.memory()
+local T = Database._triggers()
+for _, sql in
+	{
+		"CREATE TABLE items (id INTEGER PRIMARY KEY, name TEXT, price INTEGER)",
+		"CREATE TABLE price_log (item_id INTEGER, was INTEGER, now INTEGER)",
+	}
+do
+	shop:exec(sql)
+end
+local function logAfter(statement: string, change: string): string
+	local w = T.watcher({
+		push = function(item)
+			local binds = T.bindings(statement, item.names)
+			local ok, e = shop:_each(statement, #item.changes, function(i)
+				return T.paramsFor(binds, item.changes[i])
+			end, {})
+			if not ok then
+				bad += 1
+				table.insert(out, "FAIL " .. statement .. " -> " .. tostring(e))
+			end
+		end,
+	})
+	T.aim(w, shop, "items", { update = true }, { price = "price" })
+	shop:exec(change)
+	T.stop(w)
+	local rows = {}
+	for _, row in shop:exec("SELECT * FROM price_log ORDER BY rowid").values do
+		table.insert(rows, `{row[1]}, {row[2]}, {row[3]}`)
+	end
+	shop:exec("DELETE FROM price_log")
+	return table.concat(rows, " and ")
+end
+shop:exec("INSERT INTO items (name, price) VALUES ('Lamp', 10), ('Chair', 25)")
+for _, c in
+	{
+		{
+			"INSERT INTO price_log (item_id, was, now) VALUES (:new_id, :old_price, :new_price)",
+			"UPDATE items SET price = price + 5",
+			"1, 10, 15 and 2, 25, 30",
+		},
+		{
+			"INSERT INTO price_log (item_id, was, now) "
+				.. "SELECT :new_id, :old_price, :new_price WHERE :new_price > :old_price",
+			"UPDATE items SET price = 20",
+			"1, 15, 20",
+		},
+	}
+do
+	local got = logAfter(c[1], c[2])
+	if got ~= c[3] then
+		bad += 1
+		table.insert(out, "FAIL " .. c[1] .. " -> " .. got)
+	end
+end
+local heard = {}
+local stop = db:table("scores"):onChange(function(event, rows)
+	for _, row in rows do
+		if event == "insert" then
+			table.insert(heard, row.new.player .. " is new")
+		elseif event == "update" then
+			table.insert(heard, `{row.new.player} {row.old.points} {row.new.points}`)
+		else
+			table.insert(heard, row.old.player .. " is gone")
+		end
+	end
+end)
+local told = db:exec("SELECT player, points FROM scores ORDER BY id").values
+db:exec("UPDATE scores SET points = points + 1")
+T.fire()
+stop()
+db:exec("UPDATE scores SET points = points + 1")
+T.fire()
+for i, row in told do
+	told[i] = `{row[1]} {row[2]} {if row[2] == Database.NULL then row[2] else row[2] + 1i}`
+end
+if #told == 0 or table.concat(heard, ";") ~= table.concat(told, ";") then
+	bad += 1
+	table.insert(out, "FAIL onChange -> " .. table.concat(heard, ";"))
 end
 if skipped > 0 then
 	table.insert(out, 1, skipped .. " examples skipped: they need an optional mod")

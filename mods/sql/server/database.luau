@@ -388,7 +388,7 @@ local function makeDatabases(P)
 				fail(
 					"database is locked:\na transaction that hasn't committed yet has changed "
 						.. "table %s",
-					st.name or "?"
+					st.name or (tx and tx.root.names[st]) or "?"
 				)
 			end
 			st:sync()
@@ -396,7 +396,7 @@ local function makeDatabases(P)
 		end
 		local tx = self.tx
 		if tx and st.version ~= tx.root.versions[st] then
-			fail("table %s changed outside the transaction", st.name or "?")
+			E.changedOutside(tx.root, st)
 		end
 	end
 
@@ -755,6 +755,7 @@ local function makeDatabases(P)
 			raw = {},
 			counts = {},
 			versions = {},
+			names = {},
 			used = os.clock(),
 			idle = ms / 1000,
 			idleMs = ms,
@@ -1127,7 +1128,7 @@ local function makeDatabases(P)
 		end
 		local root = if parent
 			then parent.root
-			else { owner = self, sizes = {}, raw = {}, counts = {}, versions = {} }
+			else { owner = self, sizes = {}, raw = {}, counts = {}, versions = {}, names = {} }
 		local level = { t = {}, parent = parent, root = root, depth = depth }
 		if not parent then
 			root.level = level

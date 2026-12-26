@@ -54,7 +54,7 @@ Returns the Map Var or SQL Table Storage brick wired into a SQL Table gate's Sto
 
 ### `Sql.tableName(component, cached?)`
 
-Returns the name of the table in a SQL Table gate's storage, a Map Var or a SQL Table Storage
+Returns the name of the table in a SQL Table gate's storage, a Map Var, or a SQL Table Storage
 brick, or `nil` when it holds none. With `cached` true it answers from the last read when
 nothing has marked the storage stale, which is cheaper for a large Map Var that is asked often.
 
@@ -79,7 +79,7 @@ or `nil`.
 
 ### `Sql.forget(component)`
 
-Drops what sql keeps for a component: its database object, the storage over it and what
+Drops what sql keeps for a component: its database object, the storage over it, and what
 was read from that storage. Call it when your mod deletes a gate or storage brick it attached
 to. sql also drops these now and then for components that are gone, as more are attached.
 
@@ -101,7 +101,7 @@ down once the components are gone.
 
 A database of one table in one storage.
 
-- `spec.storage`: a Map Var, a SQL Table Storage brick or a [storage](#storages).
+- `spec.storage`: a Map Var, a SQL Table Storage brick, or a [storage](#storages).
 - `spec.name`: optional. While the storage is empty, `CREATE TABLE` of this name fills it;
   without a name, `CREATE TABLE` of any name does.
 - `spec.compress`: optional. `true` stores the table's pages compressed from its next write
@@ -139,7 +139,7 @@ local db = Sql.new({ slots = function() return slots end })
 
 ## Run statements
 
-Every method takes SQL text, optional parameters and optional per-call options. The text
+Every method takes SQL text, optional parameters, and optional per-call options. The text
 holds one statement, or [several](#several-statements) separated by semicolons. Each
 statement is atomic: when it fails, every change it made is undone.
 [Transactions](#transactions) run several statements as one.
@@ -309,7 +309,7 @@ print(#res.results, res.rows[1].player) -- 5 statements; the last one's rows
   own changes: what the statements before it did stays done, committed unless a
   transaction they opened is still open. Here, a failed `UPDATE` leaves the transaction
   open, and the next call can `COMMIT` or `ROLLBACK` it.
-- A semicolon inside a string, a quoted name or a comment doesn't end a statement. Empty
+- A semicolon inside a string, a quoted name, or a comment doesn't end a statement. Empty
   statements (`;;`) are skipped; text with no statement at all fails with "empty statement".
 - Every statement gets the same `params`. Each numbers its own `?` from 1, as SQLite
   prepares each statement on its own, so named parameters (`:name`) are the way to share
@@ -348,13 +348,13 @@ name.
 |---|---|---|
 | `maxScan` | 50,000 | rows a statement may visit, its subqueries' included |
 | `maxResult` | 10,000 | result rows (and groups) a statement may return; each subquery's rows on their own, and `RETURNING`'s; the `SELECT`s of a compound select together, and the results of a call's [several statements](#several-statements) together |
-| `maxWrite` | 50,000 | rows a statement may add, change or remove |
+| `maxWrite` | 50,000 | rows a statement may add, change, or remove |
 | `maxTime` | 5,000 | milliseconds a statement may run, reading changed storage included; `math.huge` for none |
 | `maxLikeSteps` | 10,000,000 | `LIKE` and `GLOB` matching steps per statement; each range of a `GLOB` set counts as a step |
 | `maxRegexSteps` | 200,000 | regex steps per statement, all rows together |
 | `maxResultBytes` | 1,048,576 | bytes of text in a statement's result, all cells together; as with `maxResult`, the `SELECT`s of a compound select together, and the results of a call's several statements together |
 | `maxReadTime` | 4 | milliseconds a read outside a statement (`Sql.inspect`, `Sql.tableName`, `db:tableNames()`) may decode before it stops; the next read goes on from there |
-| `timeZone` | `"UTC"` | the time zone of the `localtime` and `utc` date modifiers: a zone name such as `"Europe/Paris"` or an offset such as `"+05:30"`, as the [Date and Time Library](../../lib_datetime/docs/README.md) reads them (per database only; the gates' databases use UTC) |
+| `timeZone` | `"UTC"` | the time zone of the `localtime` and `utc` date modifiers: a zone name such as `"Europe/Paris"` or an offset such as `"+05:30"`, as the [Date Time Library](../../lib_datetime/docs/README.md) reads them (per database only; the gates' databases use UTC) |
 | `maxIdleTime` | 10,000 | milliseconds a transaction opened with `BEGIN` or `SAVEPOINT` may go without a statement before it rolls back (per database only; see [Transaction statements](#transaction-statements)); `math.huge` for none |
 | `oneStatement` | `false` | `true` runs the call as a logic gate does: one statement, no transaction statements, and none while a transaction opened by a statement is open on the database (per call only) |
 | `checkResult` | none | `function(result)`, called with the result of each statement that changed rows, with result rows (`RETURNING`) or without, before its changes are kept: when it returns text, the statement fails with that text and changes nothing; not called for a statement inside a transaction (per call only) |
@@ -362,8 +362,8 @@ name.
 A statement over any limit fails with "query too large" and changes nothing. The time limit
 is checked while the statement runs, its subqueries included: every few hundred rows (sooner
 the more result columns, `ORDER BY` and `GROUP BY` terms, and aggregates each row takes),
-every run of a subquery, and after every few function calls, `||` and `LIKE` matches (sooner
-the more text they read), so it stops close to `maxTime` even when one row is slow. Reading
+every run of a subquery, and after every few function calls, `||`, `LIKE`, and `REGEXP`
+matches, and texts read as numbers (sooner the more text they read), so it stops close to `maxTime` even when one row is slow. Reading
 the SQL text counts too, so a long statement stops close to `maxTime` before it starts to
 run.
 `LIKE` and `GLOB` count a step per byte of text even when the pattern needs no
@@ -1006,6 +1006,11 @@ DELETE FROM scores WHERE points = 0
   it replaces, and so the rows that point at it.
 - `UPDATE` takes the same `OR ...` clauses: `UPDATE OR IGNORE scores SET player =
   trim(player)` leaves the rows whose new name another row has.
+- `excluded` is the new row of an upsert, in the `SET` and `WHERE` of its `DO UPDATE` and in
+  their subqueries.
+- `UPDATE` changes one row after another. A subquery in `SET` that reads the queries around it
+  runs for each row, and finds the rows of the same table that are already changed. A subquery in
+  its `FROM`, or a `WITH` table, can still have the rows as they were before.
 
 ### INSERT ... SELECT and CREATE TABLE ... AS
 
@@ -1169,7 +1174,11 @@ SELECT rowid, * FROM scores ORDER BY best NULLS LAST
   several, the last of them decides, counting the result columns first, then `ORDER BY`,
   then `HAVING`.
 - A lookup by row id, by a `UNIQUE` column or by an indexed column (with `=`, `IN`, or a row
-  id range) visits only the matching rows. Anything else visits every row.
+  id range) visits only the matching rows. Anything else visits every row. The value looked up
+  is worked out once, so `WHERE id = abs(random()) % 100 + 1` picks one of the rows 1 to 100.
+- `ORDER BY` the row id, up or down, needs no sorting in a query of one table, and stops at its
+  `LIMIT`: `SELECT * FROM log ORDER BY id DESC LIMIT 10` reads only the latest 10 rows, however
+  long the table is.
 - `IN (SELECT ...)` is such a lookup when nothing else in the query narrows the table's rows, the
   subquery gives a column of the same type and reads no column of the queries around it, and at
   most a quarter of the table's rows match. For more than that, reading every row is as fast.
@@ -1232,7 +1241,9 @@ SELECT player FROM scores WHERE player IN (SELECT name FROM admins UNION SELECT 
   `EXCEPT` come sorted by their values, and `UNION ALL` keeps the order of its sides.
 - A compound select works wherever a `SELECT` does: as a subquery, in `IN`, `FROM`, and
   `WITH`, and in `INSERT ... SELECT` and `CREATE TABLE ... AS`. Comparisons with it convert
-  values as SQLite does. Its `SELECT`s' rows are all held at once, so they count toward the
+  values as SQLite does. In `FROM` and `WITH`, a column that the first `SELECT` takes from a
+  REAL column gives the integers of the others as REALs, so 1 there is `1.0` and half of it
+  is `0.5`. Its `SELECT`s' rows are all held at once, so they count toward the
   result limits together, repeats that `UNION` drops included: past them, it fails with
   "query too large: the SELECTs of a compound select hold more than ...".
 - A compound select holds at most 500 `SELECT`s.
@@ -1311,7 +1322,12 @@ UPDATE scores SET note = 'best' WHERE points = (SELECT top FROM best)
   token", as in SQLite 3.46 and later (older versions read `0x1G` as 1 named `G`).
 - Integer math overflows to REAL, and `/` or `%` by zero gives NULL, as in SQLite.
 - Comparisons between a number column and text convert the text, as in SQLite, so
-  `points = '12'` matches 12.
+  `points = '12'` matches 12. A column of a compound select or a recursive `WITH` table that
+  gives both numbers and text converts only next to a number column: anywhere else, 12 and
+  `'12'` in it are two values.
+- `x IS TRUE` and `x IS FALSE` ask whether `WHERE x` would take the row or not, so `2 IS TRUE` is
+  1. They are never NULL: `NULL IS TRUE` is 0, and `NULL IS NOT TRUE` is 1. `x = TRUE` compares
+  with 1.
 
 ### Functions
 
@@ -1463,7 +1479,7 @@ Differences from SQLite:
 
 ### Dates and times
 
-With the [Date and Time Library](../../lib_datetime/docs/README.md) (`lib_datetime`) loaded,
+With the [Date Time Library](../../lib_datetime/docs/README.md) (`lib_datetime`) loaded,
 SQLite's date and time functions work, with its results: the same text forms, Julian day
 numbers, modifiers, and the same answers for days past a month's end (`date('2023-02-31')`
 is `'2023-03-03'`). Without it, each fails with a message such as "date needs the
@@ -1549,7 +1565,7 @@ SELECT uncompress(body) FROM logs WHERE id = ?
 
 ### Names
 
-Table, column and index names are case-insensitive and can be quoted with `"..."`,
+Table, column, and index names are case-insensitive and can be quoted with `"..."`,
 `` `...` `` or `[...]`. Inside `"..."` and `` `...` ``, a doubled quote stands for one. A
 name can't be empty.
 
@@ -1582,9 +1598,9 @@ lists them next to what works.
   `UPDATE ... FROM`.
 - Tables: `DEFERRABLE INITIALLY DEFERRED`, `MATCH FULL`, and `MATCH PARTIAL` in a
   [foreign key](#foreign-keys), generated columns, `ON CONFLICT` in a constraint, a constraint
-  added to a table that exists (see [CHECK constraints](#check-constraints) for a way around
-  it), `WITHOUT ROWID`, `TEMP` tables, indexes of expressions, partial indexes, and empty table
-  and column names, also in `ALTER TABLE ... RENAME`.
+  added to a table that exists or removed from it (see [CHECK constraints](#check-constraints)
+  for a way around it), `WITHOUT ROWID`, `TEMP` tables, indexes of expressions, partial indexes,
+  and empty table and column names, also in `ALTER TABLE ... RENAME`.
 - Types and collations: `BLOB` and `ANY`, blob literals (`x'...'`), sizes such as
   `VARCHAR(20)`, `COLLATE NOCASE` and `RTRIM`, and `COLLATE` in a column definition.
 - Functions: the core functions not listed under [Functions](#functions), `iif` with other

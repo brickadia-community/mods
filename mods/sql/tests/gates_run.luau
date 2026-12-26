@@ -2,7 +2,8 @@
 -- compares every gate output with the Lua API run on the same parameters. Statements go to
 -- the gates in turn (every statement to every gate when ALL_KINDS is set). Each gate's Exec
 -- Out pushes its Failed output into an Array Var, which checks that Exec Out fires exactly
--- once per run and that Failed is final when it does. Sets the global QA.
+-- once per run and that Failed is final when it does. A SQL Trigger gate watches each table,
+-- and what they fire is compared with the Lua API's onChange. Sets the global QA.
 local NULL = Database.NULL
 local C = CORPUS(NULL)
 local Y = 1000 + SCHEMA * 60
@@ -48,6 +49,30 @@ local KINDS = {
 		runs = 0,
 	},
 }
+-- Each table's SQL Trigger gate pushes its outputs into Array Vars, above and below it.
+local WATCHED = {}
+for k, name in C.tables do
+	local x, y = if k < 10 then 20 * k else 400 + 20 * k, Y + 20
+	local g = compOf(place("sql:trigger_gate", x, y), "sql:trigger")
+	g.Table = name
+	wire(hub, "database", g, "Database")
+	local entry = { name = name, gate = g, want = {}, got = {} }
+	for i, port in { "Event", "Rows", "RowId" } do
+		local arr = compOf(place("B_1x1_Gate_Variable_Array", x, y, Z - 10 * i), "Array")
+		local push =
+			compOf(place("B_1x1_Gate_Exec_ArrayVar_Push", x, y, Z + 10 * i), "ArrayVarPush")
+		-- an empty Array Var holds numbers, so Event's starts with a text
+		arr.value = if port == "Event" then { "" } else {}
+		wire(g, "ExecOut", push, "exec")
+		wire(g, port, push, "value")
+		wire(arr, "arrayVarRef", push, "arrayVarRef")
+		entry.got[i] = arr
+	end
+	ref:table(name):onChange(function(event, rows)
+		table.insert(entry.want, string.format("%s %d %s", event, #rows, tostring(rows[1].id)))
+	end)
+	table.insert(WATCHED, entry)
+end
 -- The Param inputs are text: list parameters 1 to 8 as text, NULL as empty text.
 local function slotParams(list)
 	local out = {}
@@ -74,6 +99,7 @@ QA = {
 	maxTicks = 0,
 	pushes = 0,
 	values = 0,
+	fired = 0,
 	kinds = { adv = 0, simple = 0, one = 0, oneadv = 0 },
 }
 local i, state, wait = 0, "fire", 0
@@ -213,6 +239,53 @@ local function compare()
 		QA.ok += 1
 	end
 end
+-- What a table's SQL Trigger gate fired, as the lines in its want.
+local function firedBy(entry): { string }
+	local events, rows, ids = entry.got[1].value, entry.got[2].value, entry.got[3].value
+	local lines = {}
+	for k = 1, math.max(#events - 1, #rows, #ids) do
+		lines[k] = `{events[k + 1]} {num(rows[k] or -1)} {num(ids[k] or -1)}`
+	end
+	return lines
+end
+-- Compares the SQL Trigger gates with onChange once the last changes have gone through.
+local function compareFired()
+	for _ = 1, 60 do
+		task.wait()
+	end
+	for _, entry in WATCHED do
+		local got, want = firedBy(entry), entry.want
+		local err = if ref:try(`SELECT 1 FROM "{entry.name}"`)
+			then ""
+			else "no such table: " .. entry.name
+		QA.n += 1
+		QA.fired += #got
+		if table.concat(got, "\n") == table.concat(want, "\n") and entry.gate.Error == err then
+			QA.ok += 1
+			continue
+		end
+		local at = 1
+		while got[at] and got[at] == want[at] do
+			at += 1
+		end
+		table.insert(
+			QA.diffs,
+			string.format(
+				"[%d trigger on %s] fired %d times vs %d, at %d %s vs %s, Error '%s' vs '%s'",
+				SCHEMA,
+				entry.name,
+				#want,
+				#got,
+				at,
+				tostring(want[at]),
+				tostring(got[at]),
+				err,
+				entry.gate.Error
+			)
+		)
+	end
+	QA.done = true
+end
 QA.handle = task.every(0, function()
 	local okStep, e = pcall(function()
 		QA.ticks += 1
@@ -229,7 +302,17 @@ QA.handle = task.every(0, function()
 			kind = KINDS[ki]
 			local st = C.stmts[i]
 			if not st then
-				return finishQA()
+				state = "over"
+				task.spawn(function()
+					local okEnd, e = pcall(compareFired)
+					if not okEnd then
+						table.insert(QA.diffs, "trigger gates: " .. tostring(e))
+						QA.n += 1
+						QA.done = true
+					end
+				end)
+				pcall(task.cancel, QA.handle)
+				return
 			end
 			local list, named = splitParams(st)
 			local g = kind.gate

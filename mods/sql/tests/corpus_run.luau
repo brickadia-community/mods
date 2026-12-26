@@ -100,13 +100,99 @@ local function fields(res)
 	end
 	return f
 end
+-- A corpus that lists tables to watch ({ table, column ... }) also gets each statement's
+-- events: the changes of those tables, in order, that a listener is told of. mirror has a copy
+-- of each table that only those changes are made to, in the order callbacks get them.
+local T = Database._triggers()
+local watched, mirror = {}, {}
+local function rowText(vals, n)
+	local vs = {}
+	for i = 1, n do
+		vs[i] = jstr(tagv(vals[i]))
+	end
+	return "[" .. table.concat(vs, ",") .. "]"
+end
+-- The rows of a watched table as { row id -> its values as text }, or nil without the table.
+local function rowsOf(w)
+	local ok, res = db:try(`SELECT rowid, * FROM {w.name}`)
+	if not ok then
+		return nil
+	end
+	local rows = {}
+	for _, row in res.data do
+		rows[tostring(row[1])] = rowText(table.move(row, 2, #res.columns, 1, {}), #res.columns - 1)
+	end
+	return rows
+end
+for _, w in C.watch or {} do
+	local entry = { name = w[1], items = {} }
+	entry.watcher = T.watcher({
+		push = function(item)
+			table.insert(entry.items, item)
+		end,
+	})
+	T.aim(entry.watcher, db, w[1], { insert = true, update = true, delete = true }, nil)
+	table.insert(watched, entry)
+end
+-- The events of a statement as JSON fields, and the first table whose mirror isn't the same.
+local function events(sql, open)
+	local list, wrong = {}, ""
+	for _, w in watched do
+		for _, item in w.items do
+			local n = #item.names
+			for _, e in item.changes do
+				local id, was = tostring(e[3]), tostring(e[6] or e[3])
+				table.insert(
+					list,
+					string.format(
+						'["%s","%s",%s,%s,%s,%s]',
+						w.name,
+						e[2],
+						if e[4] then was else "null",
+						if e[5] then id else "null",
+						if e[4] then rowText(e[4], n) else "null",
+						if e[5] then rowText(e[5], n) else "null"
+					)
+				)
+			end
+			for _, group in T.groups(item.changes) do
+				for _, e in group do
+					local rows = mirror[w.name]
+					if rows and e[4] then
+						rows[tostring(e[6] or e[3])] = nil
+					end
+					if rows and e[5] then
+						rows[tostring(e[3])] = rowText(e[5], n)
+					end
+				end
+			end
+			T.release(w.watcher, item)
+		end
+		w.items = {}
+		-- CREATE, DROP, and ALTER change the columns of the table itself
+		if string.find(sql, "^CREATE") or string.find(sql, "^ALTER") then
+			mirror[w.name] = rowsOf(w)
+		elseif not open then
+			local rows = rowsOf(w)
+			if not Test.eq(rows, mirror[w.name]) then
+				wrong = if wrong == "" then w.name else wrong
+				mirror[w.name] = rows
+			end
+		end
+	end
+	return { '"events":[' .. table.concat(list, ",") .. "]", '"mirror":"' .. wrong .. '"' }
+end
 local parts = {}
 local t0 = os.clock()
 for i, s in C.stmts do
 	local ok, res = db:try(s[1], s[2])
 	local r
 	if not ok then
-		r = '{"ok":false,"error":' .. jstr(tostring(res)) .. "}"
+		local f = { '"ok":false', '"error":' .. jstr(tostring(res)) }
+		if C.watch then
+			table.move(events(s[1], db.tx), 1, 2, #f + 1, f)
+		end
+		r = "{" .. table.concat(f, ",") .. "}"
 	else
 		local f = fields(res)
 		-- a call of several statements: each one's result
@@ -117,12 +203,18 @@ for i, s in C.stmts do
 			end
 			table.insert(f, '"parts":[' .. table.concat(each, ",") .. "]")
 		end
+		if C.watch then
+			table.move(events(s[1], db.tx), 1, 2, #f + 1, f)
+		end
 		r = "{" .. table.concat(f, ",") .. "}"
 	end
 	parts[i] = r
 end
 -- a schema that ends inside a transaction leaves no table locked
 pcall(db.try, db, "ROLLBACK")
+for _, w in watched do
+	T.stop(w.watcher)
+end
 local ms = (os.clock() - t0) * 1000
 if MODE == "mapvar" or MODE == "component" then
 	for i in C.tables do

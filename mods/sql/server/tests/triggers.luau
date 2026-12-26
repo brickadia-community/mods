@@ -870,6 +870,9 @@ return function(check: (string, any, any?) -> any)
 			return table.concat(out, " ")
 		end
 		check("no columns", Gates.columnList("") == nil and Gates.columnList(" , ,") == nil)
+		local began = os.clock()
+		Gates.columnList("a" .. string.rep(" ", 30000) .. "b")
+		check("a long run of spaces takes no time", os.clock() - began < 0.02)
 		eq("one column", list(" Price "), "price=Price")
 		eq(
 			"several",

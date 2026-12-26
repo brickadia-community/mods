@@ -78,8 +78,6 @@ local PLACED = {
 	{ "ALTER TABLE t ADD COLUMN n INTEGER CHECK (^nope > 0)", "no such column: nope" },
 	-- what isn't supported
 	{ "SELECT * FROM t ^RIGHT JOIN t AS u ON 1", "RIGHT and FULL joins" },
-	{ "CREATE TABLE n (a INTEGER REFERENCES t (id) ON DELETE ^CASCADE)", "ON DELETE CASCADE" },
-	{ "CREATE TABLE n (a INTEGER REFERENCES t (id) ON UPDATE ^SET NULL)", "ON UPDATE SET NULL" },
 	{ "CREATE TABLE n (a INTEGER REFERENCES t ^DEFERRABLE INITIALLY DEFERRED)", "DEFERRABLE" },
 	{ "CREATE TABLE n (a INTEGER REFERENCES t (id, ^a))", "foreign key on a" },
 	{ "CREATE TABLE n (a INTEGER, FOREIGN KEY (^zz) REFERENCES t (id))", 'unknown column "zz"' },

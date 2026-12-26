@@ -74,12 +74,13 @@ end
 -- Array Var, Named Parameters Map Var, four Column Array Vars, Row Map Var and trigger.
 -- Returns hub, q, pa, nm, cols, rowm and trig.
 local function queryRig(C, y)
-	for _, b in grid:InBox(Vector3i(-50, y - 20, Z - 50), Vector3i(600, y + 30, Z + 50), 0) do
+	for _, b in grid:InBox(Vector3i(-50, y - 20, Z - 50), Vector3i(800, y + 30, Z + 50), 0) do
 		b:Delete()
 	end
 	local hub = compOf(place("sql:database_gate", 0, y), "sql:database")
 	for k, name in C.tables do
-		tableGate(hub, 20 * k, y, name)
+		-- from the tenth on, past the query gates
+		tableGate(hub, if k < 10 then 20 * k else 400 + 20 * k, y, name)
 	end
 	local q = compOf(place("sql:query_gate", 200, y), "sql:query")
 	local pa = compOf(place("B_1x1_Gate_Variable_Array", 220, y), "Array")

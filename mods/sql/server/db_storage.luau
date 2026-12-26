@@ -16,7 +16,8 @@ function M.make(P)
 	local MAX_TABLE_BYTES, MAX_TABLE_PAGES = P.MAX_TABLE_BYTES, P.MAX_TABLE_PAGES
 	local V = P.values
 	local decodeValue, encodeValue, escWord, INT = V.decodeValue, V.encodeValue, V.escWord, V.INT
-	local overTime, toInt, TYPE_NAMES, unesc = V.overTime, V.toInt, V.TYPE_NAMES, V.unesc
+	local overTime, tickN, toInt = V.overTime, V.tickN, V.toInt
+	local TYPE_NAMES, unesc = V.TYPE_NAMES, V.unesc
 
 	local FORMAT = "db1"
 	-- the header tag of a table whose pages are stored compressed, which engines that read
@@ -31,7 +32,9 @@ function M.make(P)
 	-- read and write the table, and with "seq" among them the third is the seq line
 	local NEEDS_FORMAT = "db5"
 	-- the words of a needs line this engine knows
-	local NEEDS = { packed = true, seq = true, check = true }
+	local NEEDS = { packed = true, seq = true, check = true, fkey = true, actions = true }
+	-- what a foreign key can do besides NO ACTION, as its line in the header says it
+	local ACTIONS = { restrict = true, cascade = true, null = true, default = true }
 	local PAGE_TARGET = 8192 -- new rows go to a page until it holds this many bytes
 	-- integers past this many don't all have a REAL of their own, so a Map Var key past it is
 	-- kept as it is, as a bad key
@@ -125,7 +128,9 @@ function M.make(P)
 	-- plus an optional fast path readAll() -> { [number]: string } and writeAll(entries) for
 	-- backends that read and write everything at once (the Map Var). key is a stable identity.
 	-- An optional current() returns a token that stays the same object while what readAll
-	-- returns stays the same, or nil when it can't tell without reading everything.
+	-- returns stays the same, or nil when it can't tell without reading everything. A readAll
+	-- that gives nothing returns nil, why, and the header when it can still read that. An
+	-- optional header() reads the header alone.
 
 	local function readEntries(s)
 		if s.readAll then
@@ -206,6 +211,17 @@ function M.make(P)
 		function s:present(): boolean
 			return type(mapVar) ~= "userdata" or alive(mapVar)
 		end
+		-- the header in the Map Var's value v, whose key can be a REAL or an integer
+		local function headerIn(v): string?
+			local x = v[0]
+			if x == nil then
+				x = v[integer.create(0)]
+			end
+			return if type(x) == "string" then x else nil
+		end
+		function s:header(): string?
+			return headerIn(mapVar.value)
+		end
 		function s:readAll()
 			local v = mapVar.value
 			local out = {}
@@ -219,10 +235,10 @@ function M.make(P)
 						k = n
 					end
 				elseif kt ~= "number" then
-					return nil, "not a database table: its keys are not integers"
+					return nil, "not a database table: its keys are not integers", headerIn(v)
 				end
 				if type(x) ~= "string" then
-					return nil, "not a database table: its values are not text"
+					return nil, "not a database table: its values are not text", headerIn(v)
 				end
 				-- stop early on a Map Var past the limits; syncNow says which
 				n += 1
@@ -237,7 +253,8 @@ function M.make(P)
 							else string.format(
 								"table too large: its Map Var holds more than %d bytes",
 								MAX_TABLE_BYTES
-							)
+							),
+						headerIn(v)
 				end
 				out[k] = x
 			end
@@ -328,6 +345,10 @@ function M.make(P)
 		end
 		local function field(name: string)
 			return read(obj, name)
+		end
+		function s:header(): string?
+			local v = field("Header")
+			return if type(v) == "string" and v ~= "" then v else nil
 		end
 		function s:readAll()
 			local header = field("Header")
@@ -482,19 +503,25 @@ function M.make(P)
 	local STATE_FIELD = {}
 
 	local function newState(storage)
-		-- lockedBy: the database whose open transaction has changed the table, or false
-		local t = setmetatable(
-			{ storage = storage, status = "empty", epoch = 0, version = 0, lockedBy = false },
-			Tbl
-		)
+		-- lockedBy: the database whose open transaction has changed the table, or false; box:
+		-- who listens to its changes (see db_triggers.luau)
+		local t = setmetatable({
+			storage = storage,
+			status = "empty",
+			epoch = 0,
+			version = 0,
+			lockedBy = false,
+			box = P.triggers.boxFor(storage.key or storage),
+		}, Tbl)
 		t:reset()
 		return t
 	end
 
 	function Tbl:reset()
 		self.rows, self.count = {}, 0
-		self.order, self.sorted, self.holes, self.orderDirty = {}, true, 0, false
-		self.maxRowid = 0
+		self.order, self.tail, self.holes = {}, nil, 0
+		-- the highest row id, or nil while it isn't known; then no id is over wasMax, if it is set
+		self.maxRowid, self.wasMax = 0, nil
 		self.rowText, self.pageOf, self.pages = {}, {}, {}
 		self.maxPage, self.openPage = 0, nil
 		-- packed: the table may store pages compressed (its header says db2); mixed: some
@@ -515,6 +542,20 @@ function M.make(P)
 		-- col (the column it is part of, 0 for the table's) }; db_exec.luau adds what it
 		-- works out from sql
 		self.checks = {}
+		-- the foreign keys in the order they are written: { cols (names), parent, to (the
+		-- parent's columns, nil when not known), pk (they are its primary key, as none were
+		-- named), own (it is a FOREIGN KEY of the table, not a column's REFERENCES), del, upd
+		-- (one of ACTIONS, or nil) }; buildIndexes adds cs, the columns' numbers, and index, one on
+		-- them ("rowid" for the row id)
+		self.fkeys = {}
+		-- how many of the last of indexes are there only for foreign keys
+		self.keyIndexes = 0
+		-- the foreign keys by the lowercase name of the table they point at, false for none, and
+		-- nil when the storage was never read (see references). They stay known for a table that
+		-- can't be read, from its header, with vague set when a newer engine wrote it; headName
+		-- is then the name its header gives
+		self.refs = nil
+		self.headName = nil
 		-- autoinc: the row id is AUTOINCREMENT, and seq the highest row id it has given out
 		self.autoinc, self.seq = false, 0
 		self.writes = 0
@@ -529,8 +570,13 @@ function M.make(P)
 		self.version += 1
 	end
 
-	-- Forgets what was read, so the next sync reads the whole storage again.
+	-- Forgets what was read, so the next sync reads the whole storage again. known keeps its
+	-- name and foreign keys for when that read fails (see headless).
 	function Tbl:forget()
+		local name = self.name or self.headName
+		if name and self.refs ~= nil then
+			self.known = { name = name, refs = self.refs }
+		end
 		self:reset()
 		self.status, self.error = "stale", nil
 	end
@@ -542,18 +588,64 @@ function M.make(P)
 		self.corruptNote = msg
 	end
 
+	-- An index of tbl on just the columns cs, in any order, or nil. unique asks for one that
+	-- lets no two rows have the same values.
+	local function indexOn(tbl, cs, unique: boolean)
+		for _, ix in tbl.indexes do
+			if #ix.cols == #cs and (ix.unique or not unique) then
+				local left = table.clone(ix.cols)
+				for _, c in cs do
+					local at = table.find(left, c)
+					if not at then
+						break
+					end
+					table.remove(left, at)
+				end
+				if #left == 0 then
+					return ix
+				end
+			end
+		end
+		return nil
+	end
+
+	-- The foreign keys of a list by the lowercase name of the table each points at, or false.
+	local function refsOf(fkeys)
+		local refs = false
+		for _, fk in fkeys do
+			refs = refs or {}
+			local lname = string.lower(fk.parent)
+			refs[lname] = refs[lname] or {}
+			table.insert(refs[lname], fk)
+		end
+		return refs
+	end
+
+	-- A new index. map has the row id of each key of a unique one, and the set of the row ids of
+	-- each key of any other; ids their sorted list, made when first looked up; and sizes how many
+	-- they are, for the keys with more than one.
+	local function newIndex(name: string, cols, unique: boolean, auto: boolean?)
+		return {
+			name = name,
+			cols = cols,
+			unique = unique,
+			auto = auto,
+			map = {},
+			ids = {},
+			sizes = {},
+		}
+	end
+
+	-- The indexes: those of the constraints, then those of CREATE INDEX, then one for each
+	-- foreign key whose columns have none. As in SQLite, a constraint on the columns of one before
+	-- it has no index of its own.
 	function Tbl:buildIndexes()
 		self.indexes = {}
+		local made = {}
 		for i, c in self.cols do
 			if c.unique and i ~= self.pkCol then
-				table.insert(self.indexes, {
-					name = "autoindex_" .. c.name,
-					cols = { i },
-					unique = true,
-					auto = true,
-					map = {},
-					ids = {},
-				})
+				made[tostring(i)] = true
+				table.insert(self.indexes, newIndex("autoindex_" .. c.name, { i }, true, true))
 			end
 		end
 		for _, u in self.uniques do
@@ -561,26 +653,51 @@ function M.make(P)
 			for _, n in u do
 				table.insert(cs, self.colIdx[string.lower(n)])
 			end
-			table.insert(self.indexes, {
-				name = "autoindex_" .. table.concat(u, "_"),
-				cols = cs,
-				unique = true,
-				auto = true,
-				map = {},
-				ids = {},
-			})
+			local key = table.concat(cs, ",")
+			if made[key] then
+				continue
+			end
+			made[key] = true
+			local name = "autoindex_" .. table.concat(u, "_")
+			table.insert(self.indexes, newIndex(name, cs, true, true))
 		end
 		for _, ix in self.userIndexes do
 			local cs = {}
 			for _, n in ix.cols do
 				table.insert(cs, self.colIdx[string.lower(n)])
 			end
-			-- ids: the sorted row ids of each key of a non-unique index, made when first looked up
-			table.insert(
-				self.indexes,
-				{ name = ix.name, cols = cs, unique = ix.unique, map = {}, ids = {} }
-			)
+			table.insert(self.indexes, newIndex(ix.name, cs, ix.unique))
 		end
+		self.keyIndexes = 0
+		self.refs = refsOf(self.fkeys)
+		for _, fk in self.fkeys do
+			local cs = {}
+			for i, n in fk.cols do
+				cs[i] = self.colIdx[string.lower(n)]
+			end
+			fk.cs = cs
+			if #cs == 1 and cs[1] == self.pkCol then
+				fk.index = "rowid"
+				continue
+			end
+			local ix = indexOn(self, cs, false)
+			if not ix then
+				ix = newIndex("autoindex_fkey_" .. table.concat(fk.cols, "_"), cs, false, true)
+				table.insert(self.indexes, ix)
+				self.keyIndexes += 1
+			end
+			fk.index = ix
+		end
+	end
+
+	-- Gives the table a new list of foreign keys on the same columns as before.
+	function Tbl:setKeys(fkeys)
+		self.fkeys, self.refs = fkeys, refsOf(fkeys)
+	end
+
+	-- How many indexes count toward LIMITS.indexes: all but those only foreign keys need.
+	function Tbl:countedIndexes(): number
+		return #self.indexes - self.keyIndexes
 	end
 
 	local function normKey(v)
@@ -596,6 +713,13 @@ function M.make(P)
 		return encodeValue(v)
 	end
 
+	-- The part of a key that is value v, in a key of several columns.
+	local function keyPart(v): string
+		-- the length before a text says where it ends
+		return if type(v) == "string" then "s" .. #v .. ":" .. v else encodeValue(v)
+	end
+
+	-- The key of row vals in index ix, or nil when a column is NULL.
 	local function indexKey(ix, vals)
 		local cs = ix.cols
 		if #cs == 1 then
@@ -611,9 +735,25 @@ function M.make(P)
 			if v == NULL then
 				return nil
 			end
-			parts[i] = encodeValue(v)
+			parts[i] = keyPart(v)
 		end
-		return table.concat(parts, "\31")
+		local key = table.concat(parts, "\31")
+		run.keyBytes += #key
+		return key
+	end
+
+	-- Checks the running statement's time limit once it has made many or long keys. Only where
+	-- a statement can stop, so not between the indexes of a row.
+	local KEY_BYTES = 4096
+	local function chargeKeys()
+		if run.keyBytes < KEY_BYTES then
+			return
+		end
+		run.keyBytes = 0
+		local ck = run.clock
+		if ck and os.clock() > ck.deadline then
+			overTime(ck)
+		end
 	end
 
 	function Tbl:indexAdd(rowid: number, vals)
@@ -624,7 +764,9 @@ function M.make(P)
 					ix.map[k] = rowid
 				else
 					local set = ix.map[k]
-					if not set then
+					if set then
+						ix.sizes[k] = (ix.sizes[k] or 1) + 1
+					else
 						set = {}
 						ix.map[k] = set
 					end
@@ -645,9 +787,12 @@ function M.make(P)
 					end
 				else
 					local set = ix.map[k]
-					if set then
-						set[rowid] = nil
-						if next(set) == nil then
+					if set and set[rowid] then
+						local n = ix.sizes[k]
+						if n then
+							set[rowid] = nil
+							ix.sizes[k] = if n > 2 then n - 1 else nil
+						else
 							ix.map[k] = nil
 						end
 					end
@@ -657,13 +802,16 @@ function M.make(P)
 		end
 	end
 
-	-- The constraint a row would break, as a message, the row it collides with and the
-	-- constraint ("rowid" or an index). selfId is the row being changed, which can't collide.
+	-- The first UNIQUE constraint a row would break, in SQLite's order (the row id, then the
+	-- newest index first): its message, the row it collides with, and the constraint ("rowid" or
+	-- an index). selfId is the row being changed, which can't collide. only looks at one of them.
 	function Tbl:conflict(rowid: number, vals, selfId: number?, only)
 		if (only == nil or only == "rowid") and rowid ~= selfId and self.rows[rowid] then
 			return self:constraintName(nil), rowid, "rowid"
 		end
-		for _, ix in self.indexes do
+		local indexes = self.indexes
+		for i = #indexes, 1, -1 do
+			local ix = indexes[i]
 			if ix.unique and (only == nil or only == ix) then
 				local k = indexKey(ix, vals)
 				if k ~= nil then
@@ -698,12 +846,76 @@ function M.make(P)
 		local last = order[#order]
 		table.insert(order, rowid)
 		if last and rowid <= last then
-			self.sorted = false
+			self.tail = self.tail or #order
 		end
-		if self.maxRowid ~= nil and rowid > self.maxRowid then
+		-- the only row is the highest one, also when its id is negative
+		local top = self.maxRowid or self.wasMax
+		if self.count == 1 or (top and rowid > top) then
 			self.maxRowid = rowid
 		end
 	end
+
+	-- The ids of order, whose entries from index tail on were added below the highest, in
+	-- ascending order and each once, as a new list. The tail alone is sorted, and each of its
+	-- ids then finds its place between the others, which are in order.
+	local function merged(order, tail: number)
+		local late = table.move(order, tail, #order, 1, {})
+		table.sort(late)
+		local out, n = table.create(#order), 0
+		local from, stop = 1, tail
+		for _, id in late do
+			-- the first index with an id not below this one: in steps that double, then halve
+			local at, step = from, 1
+			local lo = from
+			while at < stop and order[at] < id do
+				lo = at + 1
+				at += step
+				step *= 2
+			end
+			local hi = math.min(at, stop)
+			while lo < hi do
+				local mid = (lo + hi) // 2
+				if order[mid] < id then
+					lo = mid + 1
+				else
+					hi = mid
+				end
+			end
+			if lo > from then
+				table.move(order, from, lo - 1, n + 1, out)
+				n += lo - from
+				from = lo
+			end
+			if out[n] ~= id and not (lo < stop and order[lo] == id) then
+				n += 1
+				out[n] = id
+			end
+		end
+		if from < stop then
+			table.move(order, from, stop - 1, n + 1, out)
+		end
+		return out
+	end
+
+	-- Puts order in ascending order, each row id once, without those of rows that are gone. It
+	-- makes a new list, so a loop over the one before can go on.
+	local function settle(self)
+		local o = if self.tail then merged(self.order, self.tail) else self.order
+		if self.holes > 0 then
+			local rows = self.rows
+			local kept = table.create(self.count)
+			for _, id in o do
+				if rows[id] then
+					table.insert(kept, id)
+				end
+			end
+			o = kept
+		end
+		self.order, self.tail, self.holes = o, nil, 0
+	end
+
+	-- The most ids of rows that are gone order keeps, besides one for each row there is.
+	local MOST_HOLES = 1024
 
 	function Tbl:removeRow(rowid: number)
 		local vals = self.rows[rowid]
@@ -714,8 +926,14 @@ function M.make(P)
 		self.rows[rowid] = nil
 		self.count -= 1
 		self.holes += 1
-		if rowid == self.maxRowid then
-			self.maxRowid = nil
+		-- a table whose rows come and go by key may never be read in order
+		if self.holes > self.count + MOST_HOLES then
+			settle(self)
+		end
+		if self.count == 0 then
+			self.maxRowid = 0
+		elseif rowid == self.maxRowid then
+			self.maxRowid, self.wasMax = nil, rowid
 		end
 		return vals
 	end
@@ -732,13 +950,13 @@ function M.make(P)
 	-- ever given out, so that a row id is never used twice.
 	function Tbl:nextRowid(): number
 		if self.maxRowid == nil then
-			local m = 0
+			local m = nil
 			for id in self.rows do
-				if id > m then
+				if not m or id > m then
 					m = id
 				end
 			end
-			self.maxRowid = m
+			self.maxRowid = m or 0
 		end
 		local top = self.maxRowid
 		if self.autoinc and self.seq > top then
@@ -750,33 +968,15 @@ function M.make(P)
 		return top + 1
 	end
 
-	-- Row ids in ascending order, without holes.
+	-- Row ids in ascending order, without holes. Putting them in order counts as work of the
+	-- running statement, which stops here when it is out of time.
 	function Tbl:ordered()
-		if self.orderDirty then
-			local o = {}
-			for id in self.rows do
-				table.insert(o, id)
+		if self.holes > 0 or self.tail then
+			local ck = run.clock
+			if ck then
+				tickN(ck, math.max(#self.order, 256))
 			end
-			table.sort(o)
-			self.order, self.sorted, self.holes, self.orderDirty = o, true, 0, false
-			return o
-		end
-		if self.holes > 0 or not self.sorted then
-			local o = table.create(self.count)
-			local rows = self.rows
-			local seen = if self.sorted then nil else {}
-			for _, id in self.order do
-				if rows[id] and not (seen and seen[id]) then
-					table.insert(o, id)
-					if seen then
-						seen[id] = true
-					end
-				end
-			end
-			if not self.sorted then
-				table.sort(o)
-			end
-			self.order, self.sorted, self.holes = o, true, 0
+			settle(self)
 		end
 		return self.order
 	end
@@ -797,12 +997,20 @@ function M.make(P)
 			then (if self.packed then PACKED_SEQ_FORMAT else SEQ_FORMAT)
 			else (if self.packed then PACKED_FORMAT else FORMAT)
 		local needs = nil
-		if #self.checks > 0 then
+		if #self.checks > 0 or #self.fkeys > 0 then
 			tag = NEEDS_FORMAT
 			needs = "needs"
 				.. (if self.packed then " packed" else "")
 				.. (if self.autoinc then " seq" else "")
-				.. " check"
+				.. (if #self.checks > 0 then " check" else "")
+				.. (if #self.fkeys > 0 then " fkey" else "")
+			-- versions that only know RESTRICT read a table with no other action
+			for _, fk in self.fkeys do
+				if (fk.del or "restrict") ~= "restrict" or (fk.upd or "restrict") ~= "restrict" then
+					needs ..= " actions"
+					break
+				end
+			end
 		end
 		local lines = { string.format("%s %s %d", tag, escWord(self.name), self.writes) }
 		if needs then
@@ -813,6 +1021,78 @@ function M.make(P)
 		end
 		table.insert(lines, self:schemaLines())
 		return table.concat(lines, "\n")
+	end
+
+	local function commas(names): string
+		local out = {}
+		for i, n in names do
+			out[i] = escWord(n)
+		end
+		return table.concat(out, ",")
+	end
+
+	local function fromCommas(word: string)
+		local out = string.split(word, ",")
+		for i, n in out do
+			out[i] = unesc(n)
+		end
+		return out
+	end
+
+	-- What the header of a table that can't be read, or wasn't yet, still says: the table's
+	-- name (nil when it isn't a header), and its foreign keys as Tbl.refs has them, each as far
+	-- as its line can be read.
+	local function headerRefs(text: string?, vague: boolean)
+		local tag, name = string.match(text or "", "^(db%d+) (%S+) %d+")
+		if not name then
+			return nil, false
+		elseif tag ~= NEEDS_FORMAT then
+			return unesc(name), false
+		end
+		local fkeys = {}
+		for line in string.gmatch(text :: string, "\nfkey ([^\n]+)") do
+			local words = string.split(line, " ")
+			local fk = { parent = unesc(words[1]), vague = vague }
+			if words[3] == "to" and words[4] then
+				fk.to = fromCommas(words[4])
+			end
+			fk.pk = table.find(words, "pk", 3) ~= nil
+			table.insert(fkeys, fk)
+		end
+		return unesc(name), refsOf(fkeys)
+	end
+
+	-- Keeps what the header of a table that can't be read says of its foreign keys.
+	function Tbl:noteHeader(text: string?, vague: boolean)
+		self.headName, self.refs = headerRefs(text, vague)
+	end
+
+	-- The table's foreign keys as Tbl.refs has them, from its last read. A table never read, or
+	-- forgotten, gets a read of its header alone.
+	function Tbl:references()
+		if self.refs == nil then
+			local storage = self.storage
+			local ok, text = pcall(function()
+				return if storage.header then storage:header() else storage:get(0)
+			end)
+			self:noteHeader(if ok and type(text) == "string" then text else nil, false)
+			if self.known and not self.headName then
+				-- dropped, or no longer readable: only a whole read tells
+				self:sync()
+				self.refs = self.refs or false
+			end
+		end
+		return self.refs
+	end
+
+	-- The table's lowercase name as of its last read, or its header's when it was never read;
+	-- nil when it has none, or can't be read.
+	function Tbl:lastName(): string?
+		if self.refs == nil then
+			self:references()
+		end
+		local name = if self:named() then self.name else self.headName
+		return if name and self.status ~= "bad" then string.lower(name) else nil
 	end
 
 	function Tbl:schemaLines(): string
@@ -852,6 +1132,18 @@ function M.make(P)
 		for _, c in self.checks do
 			local s = string.format("check %d %s", c.col, escWord(c.sql))
 			table.insert(lines, if c.name then s .. " " .. escWord(c.name) else s)
+		end
+		-- fkey <parent> <columns> [to <parent's columns>] [pk] [table] [delete <action>]
+		-- [update <action>], with ACTIONS; the lists have commas, which escWord escapes in a name
+		for _, fk in self.fkeys do
+			local s = "fkey " .. escWord(fk.parent) .. " " .. commas(fk.cols)
+			if fk.to then
+				s ..= " to " .. commas(fk.to)
+			end
+			s ..= (if fk.pk then " pk" else "") .. (if fk.own then " table" else "")
+			s ..= if fk.del then " delete " .. fk.del else ""
+			s ..= if fk.upd then " update " .. fk.upd else ""
+			table.insert(lines, s)
 		end
 		for _, ix in self.userIndexes do
 			table.insert(
@@ -921,7 +1213,7 @@ function M.make(P)
 			end
 			rest = after
 		end
-		local schema = { cols = {}, uniques = {}, indexes = {}, checks = {} }
+		local schema = { cols = {}, uniques = {}, indexes = {}, checks = {}, fkeys = {} }
 		for line in string.gmatch(rest, "[^\n]+") do
 			local words = string.split(line, " ")
 			local kind = words[1]
@@ -980,6 +1272,36 @@ function M.make(P)
 					sql = unesc(words[3]),
 					name = if words[4] then unesc(words[4]) else nil,
 				})
+			elseif kind == "fkey" and strict then
+				if not words[3] then
+					return nil, "bad header: fkey"
+				end
+				local fk = { parent = unesc(words[2]), cols = fromCommas(words[3]) }
+				local i = 4
+				while words[i] do
+					local w, after = words[i], words[i + 1]
+					if w == "to" and after then
+						fk.to = fromCommas(after)
+						if #fk.to ~= #fk.cols then
+							return nil, "bad header: fkey"
+						end
+						i += 1
+					elseif w == "pk" then
+						fk.pk = true
+					elseif w == "table" then
+						fk.own = true
+					elseif (w == "delete" or w == "update") and after then
+						if not ACTIONS[after] then
+							return newer(after)
+						end
+						fk[if w == "delete" then "del" else "upd"] = after
+						i += 1
+					else
+						return newer(w)
+					end
+					i += 1
+				end
+				table.insert(schema.fkeys, fk)
 			elseif kind == "index" then
 				local cs = {}
 				for j = 4, #words do
@@ -1030,6 +1352,29 @@ function M.make(P)
 		self.userIndexes = schema.indexes
 		self.pkNames = schema.pkNames
 		self.checks = schema.checks or {}
+		self.fkeys = schema.fkeys or {}
+		if #self.fkeys > LIMITS.foreignKeys then
+			return false,
+				string.format(
+					"table too large: it has %d foreign keys, the most is %d",
+					#self.fkeys,
+					LIMITS.foreignKeys
+				)
+		end
+		for _, list in { self.uniques, self.userIndexes, self.fkeys, { self.pkNames } } do
+			for _, key in list do
+				if #(key.cols or key) > LIMITS.columns then
+					return false, "bad header: too many columns in a key"
+				end
+			end
+		end
+		for _, fk in self.fkeys do
+			for _, n in fk.cols do
+				if not self.colIdx[string.lower(n)] then
+					return false, "bad header: foreign key on unknown column " .. n
+				end
+			end
+		end
 		for _, n in self.pkNames or {} do
 			if not self.colIdx[string.lower(n)] then
 				return false, "bad header: primary key on unknown column " .. n
@@ -1055,11 +1400,11 @@ function M.make(P)
 			end
 		end
 		self:buildIndexes()
-		if #self.indexes > LIMITS.indexes then
+		if self:countedIndexes() > LIMITS.indexes then
 			return false,
 				string.format(
 					"table too large: it has %d indexes, the most is %d",
-					#self.indexes,
+					self:countedIndexes(),
 					LIMITS.indexes
 				)
 		end
@@ -1224,6 +1569,7 @@ function M.make(P)
 	-- without being decoded again until its storage changes.
 	function Tbl:tooLargeRaw(snap)
 		self:reset()
+		self:noteHeader(snap[0], false)
 		self.status = "bad"
 		self.error = string.format(TOO_LARGE_RAW, MAX_TABLE_BYTES)
 		self.tooLarge = snap
@@ -1290,9 +1636,9 @@ function M.make(P)
 			return
 		end
 		self.seenToken = nil
-		local snap, err = readEntries(storage)
+		local snap, err, header = readEntries(storage)
 		local token = if snap and storage.current then storage:current() else nil
-		self:syncFrom(snap, err, deadline)
+		self:syncFrom(snap, err, deadline, header)
 		if self.status == "ok" then
 			self.seenToken = token
 		end
@@ -1344,6 +1690,7 @@ function M.make(P)
 			return false
 		end
 		self.name, self.writes, self.packed, self.seq = name, writes, packed, seq or 0
+		self:noteName(name)
 		self.entries = snap
 		self.sizeTotal, self.entrySizes = nil, nil
 		self.openPage = nil
@@ -1351,11 +1698,37 @@ function M.make(P)
 		return true
 	end
 
-	function Tbl:syncFrom(snap, err, deadline: number)
+	-- After a read gave the table this name: the databases look again for the first table of
+	-- each name when it is another than before.
+	function Tbl:noteName(name: string)
+		if self.nameSeen ~= name then
+			self.nameSeen = name
+			P.nameRead()
+		end
+	end
+
+	-- Forgets a table that can't be read, but for its name and foreign keys: as header, what
+	-- could still be read of it, has them, or as they were when it is no header, so that a
+	-- change of a table they point at fails and doesn't pass its rows by. vague is as in
+	-- headerRefs.
+	function Tbl:headless(header: string?, vague: boolean)
+		local name, refs = self.name or self.headName, self.refs
+		if not name and self.known then
+			name, refs = self.known.name, self.known.refs
+		end
+		if self.status ~= "bad" then
+			self:reset()
+		end
+		self:noteHeader(header, vague)
+		if name and not self.headName then
+			self.headName, self.refs = name, refs or false
+		end
+	end
+
+	-- header is what could still be read of a storage that gives no snap.
+	function Tbl:syncFrom(snap, err, deadline: number, header: string?)
 		if not snap then
-			if self.status ~= "bad" then
-				self:reset()
-			end
+			self:headless(header, false)
 			self.status, self.error = "bad", err
 			return
 		end
@@ -1365,8 +1738,7 @@ function M.make(P)
 				return
 			end
 			-- changed while it was being read: read it anew
-			self:reset()
-			self.status = "stale"
+			self:forget()
 		end
 		if self.tooLarge then
 			if self.status == "bad" and sameEntries(snap, self.tooLarge) then
@@ -1382,9 +1754,7 @@ function M.make(P)
 			end
 		end
 		if pageCount > MAX_TABLE_PAGES or bytes > MAX_TABLE_BYTES then
-			if self.status ~= "bad" then
-				self:reset()
-			end
+			self:headless(snap[0], false)
 			self.status = "bad"
 			self.error = if pageCount > MAX_TABLE_PAGES
 				then string.format(
@@ -1399,18 +1769,17 @@ function M.make(P)
 				)
 			return
 		end
-		local header = snap[0]
+		header = snap[0]
 		if header == nil then
 			if next(snap) == nil then
 				if self.status ~= "empty" then
 					self:reset()
 					self.status, self.error = "empty", nil
 				end
+				self.refs, self.headName, self.known, self.nameSeen = false, nil, nil, nil
 				return
 			end
-			if self.status ~= "bad" then
-				self:reset()
-			end
+			self:headless(nil, false)
 			self.status, self.error = "bad", "not a database table: it has no header"
 			return
 		end
@@ -1436,9 +1805,7 @@ function M.make(P)
 		end
 		local name, writes, schemaText, schema, packed, seq = parseHeader(header)
 		if not name then
-			if self.status ~= "bad" then
-				self:reset()
-			end
+			self:headless(header, true)
 			self.status, self.error = "bad", writes
 			-- the third result, when the header can't be read
 			self.badName = schemaText
@@ -1464,6 +1831,7 @@ function M.make(P)
 					name
 				)
 				self.badName = name
+				self:noteHeader(header, false)
 				return
 			end
 		end
@@ -1496,9 +1864,12 @@ function M.make(P)
 		local ok, why = self:applySchema(name, schema)
 		if not ok then
 			self.status, self.error = "bad", why
+			self:noteHeader(header, true)
 			return
 		end
 		self.schemaText, self.writes, self.packed, self.seq = schemaText, writes, packed, seq or 0
+		self.known = nil
+		self:noteName(name)
 		local keys = {}
 		for k in snap do
 			if k ~= 0 then
@@ -1551,6 +1922,7 @@ function M.make(P)
 		if self.count > MAX_TABLE_ROWS then
 			self:reset()
 			self.status = "bad"
+			self:noteHeader(snap[0], false)
 			self.error =
 				string.format("table too large: it holds more than %d rows", MAX_TABLE_ROWS)
 			self.tooLarge = snap
@@ -1871,39 +2243,103 @@ function M.make(P)
 		self.seenToken = if storage.current then storage:current() else nil
 	end
 
-	-- Writes the header after a schema change. If the storage can't take it, what was read is
-	-- forgotten, so the next statement reads the storage as it is.
-	function Tbl:writeSchema()
-		self.schemaText = self:schemaLines()
-		self.writes += 1
-		self.version += 1
-		local ok, err = pcall(function()
-			local dirty = { [0] = true }
-			self:switchPack()
-			self:storeDirty(dirty)
-			self.entries[0] = self:headerText()
-			self:noteEntry(0)
-			writeEntries(self.storage, self.entries, dirty)
-			self:noteWritten()
-		end)
-		if not ok then
-			self:forget()
-			error(err, 0)
+	-- Writes tables whose entries are made: writes is a list of { table, its dirty entries, its
+	-- entries as they were before }. When a storage refuses its write, the tables written so
+	-- far and that one get their old entries back, and all of them are forgotten, so that the
+	-- next statement reads the storages as they are. The last can be nil for one table alone,
+	-- which is then left as its storage took it.
+	local function writeTables(writes)
+		for i, w in writes do
+			local tbl = w[1]
+			local ok, err = pcall(writeEntries, tbl.storage, tbl.entries, w[2])
+			if not ok then
+				local kept = nil
+				for j = i, 1, -1 do
+					local old = writes[j]
+					if old[3] and not pcall(writeEntries, old[1].storage, old[3], old[2]) then
+						kept = old[1].name or "?"
+					end
+				end
+				for _, old in writes do
+					old[1]:forget()
+				end
+				if kept then
+					fail(
+						"%s\nand table %s couldn't be put back as it was",
+						if type(err) == "table" and err.dbError then err.dbError else tostring(err),
+						kept
+					)
+				end
+				error(err, 0)
+			end
+			tbl:noteWritten()
 		end
 	end
 
-	function Tbl:clearStorage()
-		local dirty = {}
-		for k in self.entries do
-			dirty[k] = true
+	-- After a schema change: puts the new header in entries, and returns the dirty ones.
+	function Tbl:planSchema()
+		self.schemaText = self:schemaLines()
+		self.writes += 1
+		self.version += 1
+		local dirty = { [0] = true }
+		self:switchPack()
+		self:storeDirty(dirty)
+		self.entries[0] = self:headerText()
+		self:noteEntry(0)
+		return dirty
+	end
+
+	-- Writes the header after a schema change. If the storage can't take it, what was read is
+	-- forgotten, so the next statement reads the storage as it is.
+	function Tbl:writeSchema()
+		writeTables({ { self, self:change(function()
+			return self:planSchema()
+		end) } })
+	end
+
+	-- Runs f, a change to the schemas of tables, and writes the header of each: all of them, or
+	-- none when f raises or one can't be written.
+	local function changeSchemas(tables, f)
+		local writes = {}
+		for i, tbl in tables do
+			writes[i] = { tbl, false, table.clone(tbl.entries) }
 		end
-		local ok, err = pcall(writeEntries, self.storage, {}, dirty)
-		self:reset()
+		local ok, err = pcall(function()
+			f()
+			for i, tbl in tables do
+				local dirty = tbl:planSchema()
+				local storage = tbl.storage
+				if storage.present and not storage:present() then
+					fail("could not write the table: the storage of table %s is gone", tbl.name)
+				end
+				if storage.check then
+					storage:check(tbl.entries, dirty)
+				end
+				writes[i][2] = dirty
+			end
+		end)
 		if not ok then
-			self.status = "stale"
+			for _, tbl in tables do
+				tbl:forget()
+			end
 			error(err, 0)
 		end
-		self.status = "empty"
+		writeTables(writes)
+	end
+
+	-- What writeTables takes to empty the table's storage; cleared comes after it.
+	function Tbl:planClear()
+		local before, dirty = self.entries, {}
+		for k in before do
+			dirty[k] = true
+		end
+		self.entries = {}
+		return { self, dirty, before }
+	end
+
+	function Tbl:cleared()
+		self:reset()
+		self.status, self.refs = "empty", false
 	end
 
 	-- Whether testing the table's CHECK constraints can call regex.
@@ -1953,7 +2389,10 @@ function M.make(P)
 	end
 
 	return {
+		changeSchemas = changeSchemas,
+		chargeKeys = chargeKeys,
 		indexKey = indexKey,
+		indexOn = indexOn,
 		mapStorage = mapStorage,
 		memoryStorage = memoryStorage,
 		newState = newState,
@@ -1969,6 +2408,7 @@ function M.make(P)
 		STATE_FIELD = STATE_FIELD,
 		STATES = STATES,
 		Tbl = Tbl,
+		writeTables = writeTables,
 	}
 end
 

@@ -2920,4 +2920,248 @@ return function(
 		end
 		run("with an index")
 	end)
+
+	-- 30. Ids of rows that are gone don't pile up in a table that is only used by key
+	section("30", function()
+		local storage = Database.memoryStorage()
+		local db = Database.open({ storage = storage })
+		assert(db:try("CREATE TABLE k (id INTEGER PRIMARY KEY, who TEXT UNIQUE, n INTEGER)"))
+		assert(db:try("INSERT INTO k VALUES (5, 'a', 0), (9, 'b', 0)"))
+		local st = Database.stateFor(storage)
+		local most = 0
+		for i = 1, 1500 do
+			assert(db:try("INSERT OR REPLACE INTO k (who, n) VALUES ('ExamplePlayer', ?)", { i }))
+			assert(db:try("INSERT INTO k (id, who) VALUES (7, 'c')"))
+			assert(db:try("DELETE FROM k WHERE id = 7"))
+			most = math.max(most, #st.order)
+		end
+		check("30 the list of row ids stays short", most < 1100, tostring(most))
+		local ok, r = db:try("SELECT group_concat(id) FROM k")
+		check(
+			"30 and the rows come in order",
+			ok and r.data[1][1] == "5,9,1509",
+			tostring(ok and r.data[1][1] or r)
+		)
+		-- also after a rollback, which leaves the list to be made again
+		assert(db:try("BEGIN; INSERT INTO k (id) VALUES (3); DELETE FROM k WHERE id = 9; ROLLBACK"))
+		for _ = 1, 1200 do
+			assert(db:try("INSERT INTO k (id) VALUES (7)"))
+			assert(db:try("DELETE FROM k WHERE id = 7"))
+		end
+		assert(db:try("INSERT INTO k (id) VALUES (6)"))
+		ok, r = db:try("SELECT group_concat(id) FROM k")
+		check(
+			"30 after a rollback too",
+			ok and r.data[1][1] == "5,6,9,1509",
+			tostring(ok and r.data[1][1] or r)
+		)
+	end)
+
+	-- 31. The text in the keys of groups and of repeated rows counts as work
+	section("31", function()
+		local db = Database.memory()
+		assert(db:try("CREATE TABLE b (a TEXT)"))
+		assert(db:try("CREATE TABLE s (id INTEGER PRIMARY KEY)"))
+		for i = 1, 4 do
+			assert(db:try("INSERT INTO b VALUES (?)", { string.rep("a", 32000) .. i }))
+		end
+		assert(
+			db:try(
+				"WITH RECURSIVE k(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM k WHERE i < 400) "
+					.. "INSERT INTO s SELECT i FROM k"
+			)
+		)
+		for _, sql in
+			{
+				"SELECT count(*) FROM b, s GROUP BY a, a, a, a",
+				"SELECT count(DISTINCT a) FROM b, s",
+				"SELECT count(*) FROM (SELECT DISTINCT a, a, a FROM b, s)",
+			}
+		do
+			local t0 = os.clock()
+			local ok, e = db:try(sql, nil, { maxTime = 4 })
+			local ms = (os.clock() - t0) * 1000
+			say(string.format("%s: %.1f ms", sql, ms))
+			-- a fast machine may finish in time
+			check(
+				"31 stops in time: " .. sql,
+				ms < 12,
+				string.format("%.1f ms, %s", ms, tostring(ok or e))
+			)
+			ok, e = db:try(sql, nil, { maxTime = 1000 })
+			check("31 works with more time: " .. sql, ok, tostring(e))
+		end
+	end)
+
+	-- Runs sql with 4 ms: it must stop in less than twice that, or end, and with more time work.
+	local function stops(id: string, db, sql: string, params)
+		local best, e = math.huge, nil
+		-- the quickest of a few runs, as a run can be held up by something else
+		for _ = 1, 3 do
+			local t0 = os.clock()
+			local ok, r = db:try(sql, params, { maxTime = 4 })
+			best = math.min(best, (os.clock() - t0) * 1000)
+			e = if ok then "it ended" else r
+			if string.find(sql, "^CREATE") and ok then
+				assert(db:try("DROP TABLE made"))
+			elseif string.find(sql, "^INSERT") and ok then
+				assert(db:try("DELETE FROM typed"))
+			end
+		end
+		say(string.format("%s: %.1f ms", sql, best))
+		check(id .. " stops in time: " .. sql, best < 10, string.format("%.1f ms, %s", best, e))
+	end
+
+	-- 32. Work on long text counts by its size: matching, conversions, keys, and aggregates
+	section("32", function()
+		local db = Database.memory()
+		assert(db:try("CREATE TABLE b (id INTEGER PRIMARY KEY, a TEXT, d TEXT)"))
+		assert(db:try("CREATE TABLE s (id INTEGER PRIMARY KEY, u INTEGER UNIQUE, k INTEGER)"))
+		assert(db:try("CREATE INDEX s_k ON s (k)"))
+		assert(db:try("CREATE TABLE typed (n INTEGER, r REAL)"))
+		assert(db:try("INSERT INTO s VALUES (1, 1, 1), (2, 2, 2)"))
+		for i = 1, 60 do
+			local digits = string.rep("9", 31990) .. i
+			assert(db:try("INSERT INTO b (a) VALUES (?)", { string.rep("a", 31990) .. i }))
+			assert(db:try("INSERT INTO b (d) VALUES (?)", { digits }))
+		end
+		for _, sql in
+			{
+				-- a row id, a UNIQUE column, and an index: lookups read d as a number
+				"SELECT count(*) FROM b JOIN s ON d = s.id",
+				"SELECT count(*) FROM b JOIN s ON d = s.u",
+				"SELECT count(*) FROM b JOIN s ON d = s.k",
+				"INSERT INTO typed (r) SELECT d FROM b",
+				"SELECT length(json_group_array(a)) FROM b GROUP BY id",
+				"SELECT length(json_group_object(a, 1)) FROM b GROUP BY id",
+				"CREATE TABLE made AS SELECT a, d FROM b",
+			}
+		do
+			local ok, e = db:try("SELECT json(1)")
+			if ok or not string.find(sql, "json", 1, true) then
+				stops("32", db, sql)
+			else
+				check("32 without json: " .. sql, string.find(e, "json mod", 1, true) ~= nil, e)
+			end
+		end
+		-- REGEXP needs the regex mod
+		if db:try("SELECT 'a' REGEXP 'a'") then
+			stops("32", db, "SELECT count(*) FROM b WHERE a REGEXP 'b'")
+			stops("32", db, "SELECT count(*) FROM b WHERE CASE WHEN id THEN a REGEXP 'b' END")
+		end
+		-- the milliseconds sql takes, the quickest of a few runs
+		local function timeOf(sql: string, params, options)
+			local took = math.huge
+			for _ = 1, 5 do
+				local t0 = os.clock()
+				db:try(sql, params, options)
+				took = math.min(took, (os.clock() - t0) * 1000)
+			end
+			return took
+		end
+		-- a long pattern stops while it is read
+		local glob, pattern = "SELECT 'a' GLOB ?", { string.rep("[a-z]", 6000) }
+		local whole = timeOf(glob, pattern)
+		local part4 = timeOf(glob, pattern, { maxTime = whole / 4 })
+		check(
+			"32 a long GLOB pattern stops with a quarter of its time",
+			part4 < whole * 0.7,
+			string.format("%.2f ms of %.2f ms", part4, whole)
+		)
+		-- one long JSON text stops with half the time it takes
+		local function halfTime(sql: string, params)
+			local took = timeOf(sql, params)
+			local ok, e = db:try(sql, params, { maxTime = took / 2 })
+			check(
+				"32 stops with half its time: " .. string.sub(sql, 1, 60),
+				not ok and string.find(tostring(e), "ran longer", 1, true) ~= nil,
+				string.format("%.2f ms, %s", took, tostring(ok or e))
+			)
+		end
+		if db:try("SELECT json(1)") then
+			local list = "[" .. string.rep("1,", 7990) .. "1]"
+			halfTime("SELECT json(?)", { list })
+			halfTime("SELECT json_pretty(?, '')", { list })
+			halfTime("SELECT json_error_position(?)", { list })
+		end
+	end)
+
+	-- 33. A row id added below the highest finds its place without all of them being sorted
+	section("33", function()
+		local storage = Database.memoryStorage()
+		local db = Database.open({ storage = storage })
+		assert(db:try("CREATE TABLE o (id INTEGER PRIMARY KEY, n INTEGER)"))
+		assert(
+			db:try(
+				"WITH RECURSIVE k(i) AS (SELECT 100 UNION ALL SELECT i + 1 FROM k WHERE i < 9999) "
+					.. "INSERT INTO o SELECT i, 1 FROM k"
+			)
+		)
+		for i = 1, 3 do
+			assert(db:try("INSERT INTO o SELECT id + ?, 1 FROM o WHERE id < 10000", { i * 10000 }))
+		end
+		local st = Database.stateFor(storage)
+		local sorting, reading = math.huge, math.huge
+		for i = 1, 6 do
+			assert(db:try("INSERT INTO o VALUES (?, 1)", { 100 - i }))
+			local copy = table.clone(st.order)
+			local t0 = os.clock()
+			table.sort(copy)
+			sorting = math.min(sorting, os.clock() - t0)
+			t0 = os.clock()
+			local ok, r = db:try("SELECT id FROM o ORDER BY id LIMIT 1")
+			reading = math.min(reading, os.clock() - t0)
+			check(
+				"33 the new row comes first",
+				ok and r.data[1][1] == integer.create(100 - i),
+				tostring(ok and r.data[1][1] or r)
+			)
+		end
+		say(string.format("33 reading %.2f ms, sorting %.2f ms", reading * 1000, sorting * 1000))
+		check(
+			"33 the read doesn't sort every row id",
+			reading < sorting / 2,
+			string.format("%.2f ms, a sort takes %.2f ms", reading * 1000, sorting * 1000)
+		)
+
+		-- rows added, removed, and rolled back in any order are read in the order of their ids
+		local seed = 5
+		local function pick(n: number): number
+			seed = (seed * 48271) % 2147483647
+			return seed % n + 1
+		end
+		db = Database.memory()
+		assert(db:try("CREATE TABLE p (id INTEGER PRIMARY KEY)"))
+		local have, wrong = {}, nil
+		for step = 1, 400 do
+			local undo = pick(4) == 1
+			local before = table.clone(have)
+			assert(db:try("BEGIN"))
+			for _ = 1, pick(12) do
+				local id = pick(60)
+				if have[id] then
+					assert(db:try("DELETE FROM p WHERE id = ?", { id }))
+					have[id] = nil
+				else
+					assert(db:try("INSERT INTO p VALUES (?)", { id }))
+					have[id] = true
+				end
+			end
+			assert(db:try(if undo then "ROLLBACK" else "COMMIT"))
+			have = if undo then before else have
+			if pick(3) == 1 then
+				local want = {}
+				for id in have do
+					table.insert(want, id)
+				end
+				table.sort(want)
+				local ok, r = db:try("SELECT group_concat(id) FROM p")
+				local got = if ok and r.data[1][1] ~= NULL then r.data[1][1] else ""
+				if got ~= table.concat(want, ",") then
+					wrong = wrong or `step {step}: {got}, not {table.concat(want, ",")}`
+				end
+			end
+		end
+		check("33 rows come in order after any changes", wrong == nil, wrong)
+	end)
 end

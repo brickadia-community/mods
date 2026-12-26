@@ -265,6 +265,23 @@ return function(check: (string, any, any?) -> any)
 		check("with nothing written", count(b, "k") == 2, count(b, "k"))
 	end
 
+	-- the message names the table also when its storage was emptied
+	do
+		local a, _, slots = pair()
+		assert(a:try("BEGIN; INSERT INTO k (v) VALUES (3)"))
+		local raw = slots[1].storage
+		for _, key in raw:keys() do
+			raw:delete(key)
+		end
+		local ok, e = a:try("SELECT count(*) FROM m; COMMIT")
+		check(
+			"a table whose storage was emptied is named",
+			not ok and has(e, "table k changed outside the transaction"),
+			e
+		)
+		a:try("ROLLBACK")
+	end
+
 	-- the logic gates' form: one statement, no transaction statements, none while one is open
 	do
 		local a = pair()

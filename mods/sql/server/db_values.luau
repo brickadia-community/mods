@@ -390,6 +390,30 @@ function M.make(P)
 		return toInt(r)
 	end
 
+	-- A value of SQL type VECTOR or COLOR. As in the REAL columns, there is no -0.
+	local makeVector, makeColor = nil, nil
+	local function setValueMakers(vec, col)
+		makeVector, makeColor = vec, col
+	end
+	local function newVector(x: number, y: number, z: number)
+		return (makeVector or Vector3)(x + 0, y + 0, z + 0)
+	end
+	local function newColor(r: number, g: number, b: number, a: number)
+		return (makeColor or Color)(r + 0, g + 0, b + 0, a + 0)
+	end
+
+	-- v as a value of its own: a Vector3 or a Color can be changed in place, so the tables
+	-- share none with the code around them.
+	local function ownValue(v)
+		local t = typeof(v)
+		if t == "Vector3" then
+			return newVector(v.x, v.y, v.z)
+		elseif t == "Color" then
+			return newColor(v.r, v.g, v.b, v.a)
+		end
+		return v
+	end
+
 	local function convert(colType: string, v)
 		if v == NULL then
 			return NULL
@@ -403,6 +427,7 @@ function M.make(P)
 			elseif t == "boolean" then
 				return if v then I1 else I0
 			elseif t == "string" then
+				charge(#v)
 				local n = wholeNumber(v)
 				if n == nil then
 					return nil
@@ -414,12 +439,14 @@ function M.make(P)
 			end
 		elseif colType == REAL then
 			if t == "number" then
-				return v
+				-- -0.0 is stored as 0.0, as SQLite does, so equal numbers are one key
+				return v + 0
 			elseif t == "integer" then
 				return integer.tonumber(v)
 			elseif t == "string" then
+				charge(#v)
 				local n = wholeNumber(v)
-				return n and asReal(n)
+				return n and asReal(n) + 0
 			end
 		elseif colType == TEXT then
 			if t == "string" then
@@ -443,6 +470,7 @@ function M.make(P)
 					return true
 				end
 			elseif t == "string" then
+				charge(#v)
 				local l = string.lower(v)
 				if l == "true" or l == "1" then
 					return true
@@ -488,16 +516,10 @@ function M.make(P)
 		if t == "number" and v ~= v then
 			return NULL
 		end
-		if
-			t == "integer"
-			or t == "number"
-			or t == "string"
-			or t == "boolean"
-			or t == "Vector3"
-			or t == "Color"
-			or v == NULL
-		then
+		if t == "integer" or t == "number" or t == "string" or t == "boolean" or v == NULL then
 			return v
+		elseif t == "Vector3" or t == "Color" then
+			return ownValue(v)
 		end
 		fail("can't use a %s as a SQL value", t)
 	end
@@ -540,12 +562,6 @@ function M.make(P)
 		fail("can't store a %s", t)
 	end
 
-	local makeVector = nil
-	local makeColor = nil
-	local function setValueMakers(vec, col)
-		makeVector, makeColor = vec, col
-	end
-
 	local function decodeValue(s: string)
 		local tag = string.byte(s)
 		if tag == 115 then -- s
@@ -559,7 +575,7 @@ function M.make(P)
 			if r ~= r then
 				return NULL
 			end
-			return r
+			return r and r + 0
 		elseif tag == 98 then -- b
 			return if s == "b1" then true elseif s == "b0" then false else nil
 		elseif tag == 118 then -- v
@@ -568,22 +584,14 @@ function M.make(P)
 			if not (x and y and z) then
 				return nil
 			end
-			local mk = makeVector
-				or (Vector3 and function(a, b, c)
-					return Vector3(a, b, c)
-				end)
-			return mk and mk(x, y, z)
+			return newVector(x, y, z)
 		elseif tag == 99 then -- c
 			local r, g, b, a = string.match(s, "^c([^;]+);([^;]+);([^;]+);([^;]+)$")
 			r, g, b, a = tonumber(r), tonumber(g), tonumber(b), tonumber(a)
 			if not (r and g and b and a) then
 				return nil
 			end
-			local mk = makeColor
-				or (Color and function(p, q, w, x)
-					return Color(p, q, w, x)
-				end)
-			return mk and mk(r, g, b, a)
+			return newColor(r, g, b, a)
 		end
 		return nil
 	end
@@ -614,6 +622,7 @@ function M.make(P)
 		newClock = newClock,
 		numeric = numeric,
 		overTime = overTime,
+		ownValue = ownValue,
 		REAL = REAL,
 		realText = realText,
 		setValueMakers = setValueMakers,

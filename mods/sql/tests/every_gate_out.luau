@@ -12,6 +12,7 @@ local qs = compOf(at(540, Y), "sql:query_simple")
 local q1 = compOf(at(600, Y), "sql:query_one")
 local qa = compOf(at(660, Y), "sql:query_one_advanced")
 local ex = compOf(at(760, Y), "sql:execute")
+local tr = compOf(at(100, Y + 100), "sql:trigger")
 local function failed(c)
 	return " failed " .. tostring(c.Failed)
 end
@@ -22,6 +23,12 @@ local function mv(c)
 	end
 	table.sort(p)
 	return table.concat(p, " ")
+end
+-- the rows that the SQL Trigger's Statement wrote
+local newest = {}
+local res = Database.attach(hub):exec("SELECT body, at FROM notes WHERE rowid > 300 ORDER BY body")
+for _, row in res.values do
+	table.insert(newest, `{row[1]} {row[2]}`)
 end
 return table.concat({
 	"hub tables "
@@ -68,5 +75,9 @@ return table.concat({
 		qa.Found
 	) .. " value " .. qa.Value .. " row " .. mv(compOf(at(700, Y), "MapVar")),
 	"sql execute err '" .. ex.Error .. "'" .. failed(ex) .. " changes " .. tostring(ex.Changes),
+	"trigger err '" .. tr.Error .. "'" .. failed(tr) .. " fired " .. table.concat(
+		compOf(at(140, Y + 100), "Array").value,
+		","
+	) .. " rows " .. tostring(tr.Rows) .. " wrote " .. table.concat(newest, "; "),
 	"quote name '" .. qn.Identifier .. "' quoted '" .. qn.Quoted .. "' err '" .. qn.Error .. "'",
 }, "\n")

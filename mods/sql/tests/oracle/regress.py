@@ -5,7 +5,8 @@ LIKE ... ESCAPE, text that isn't valid UTF-8, ORDER BY with LIMIT + OFFSET over 
 count(*) without a scan, infinities and NaN, the expression depth and argument limits,
 conversions of text and REALs to integers, the rows bare columns read, NOT where an operand
 starts, named parameters used twice, and the ORDER BY and GROUP BY terms, tokens, parameter
-numbers, and result column aliases of the cases under "terms".
+numbers, and result column aliases of the cases under "terms", columns that give numbers and
+text, IS TRUE, and upserts whose subqueries read the new row.
 
 usage: python -I regress.py <out dir>
 
@@ -46,7 +47,7 @@ def run(stmts):
             cur = con.execute(qsql, qparams if qparams is not None else ())
             rows = cur.fetchall()
             r["ok"] = True
-            if cur.description and sql.lstrip().upper().startswith("SELECT"):
+            if cur.description and sql.lstrip().upper().startswith(("SELECT", "WITH", "INSERT")):
                 r["columns"] = [d[0] for d in cur.description]
                 r["rows"] = [[tag(v) for v in row] for row in rows]
             r["changes"] = con.total_changes - before
@@ -427,7 +428,115 @@ zeros = [
     S("SELECT '5e1' % 7, '1e30' % 7, 7 % '5e1', '5.9' % 4, ' -17x' % 5, 5.9 % '3.9', -9223372036854775807 % '5e1', -9223372036854775807 % 3.0, 7 % 9223372036854775807.0"),
 ]
 
-SCHEMAS = [(["n0", 'q"t'], numbers), (["v1"], in_lists + likes + utf), (["big2", "e2"], big), (["f"], limits), (["c3"], conversions), (["bc", "bj"], bare), (["o9"], operands), (["ra"], terms), (["up", "up2"], upserts), (["z", "m", "f"], zeros)]
+# the value a test looks at against things of other types: BETWEEN converts it for each bound, CASE
+# for each WHEN, and IN converts only the list
+sides = [
+    S("CREATE TABLE s (a TEXT, n INTEGER, r REAL) STRICT"),
+    S("INSERT INTO s VALUES ('10', 10, 10.0), ('9', 100, 9.5), ('x', 5, -1.0), (NULL, 10, NULL)"),
+]
+_ends = ["a", "n", "r", "'10'", "10", "'9'", "60.0", "+n", "CAST(n AS TEXT)", "NULL"]
+_tests = [f"{x} BETWEEN {y} AND {z}" for x in _ends[:8] for y in _ends for z in _ends]
+_tests += [f"CASE {x} WHEN {y} THEN 1 WHEN {z} THEN 2 ELSE 0 END" for x in _ends for y in _ends[:7] for z in _ends[:7]]
+_tests += [f"{x} IN ({y}, {z})" for x in _ends for y in _ends[:7] for z in _ends[:7]]
+sides += [S("SELECT " + ", ".join(_tests[i : i + 40]) + " FROM s") for i in range(0, len(_tests), 40)]
+sides += [
+    S("SELECT count(*) FROM s WHERE 50 BETWEEN a AND 60"),
+    S("SELECT '10' BETWEEN (SELECT n FROM s) AND 11, 10 IN ((SELECT a FROM s), 3), CASE '10' WHEN (SELECT n FROM s) THEN 1 ELSE 0 END"),
+    S("SELECT (SELECT n FROM s) BETWEEN '9' AND '11', (SELECT a FROM s) IN (10, 3), CASE (SELECT a FROM s) WHEN 10 THEN 1 ELSE 0 END"),
+    S("SELECT CASE n WHEN ? THEN 'y' ELSE 'n' END, CASE a WHEN ? THEN 'y' ELSE 'n' END FROM s", ["10", 10]),
+    S("SELECT 10 IN ((SELECT n FROM s)), 5 IN ((SELECT n FROM s)), 7 NOT IN ((SELECT n FROM s)), 7 NOT IN (((SELECT a FROM s))), a IN ((SELECT n FROM s)) FROM s"),
+    S("SELECT count(*) FROM s WHERE n NOT IN ((SELECT n FROM s WHERE r > 0))"),
+    S("SELECT n FROM s AS o WHERE n IN ((SELECT n FROM s WHERE s.n = o.n AND a > 1))"),
+    S("SELECT 10 = (SELECT a FROM s WHERE a = '10' UNION ALL SELECT n FROM s), n = (SELECT a FROM s UNION ALL SELECT n FROM s) FROM s"),
+    S("SELECT n BETWEEN (SELECT a FROM s UNION ALL SELECT n FROM s) AND 200, CASE n WHEN (SELECT a FROM s UNION ALL SELECT n FROM s) THEN 1 ELSE 0 END FROM s"),
+    S("SELECT replace(5.5, '', NULL), typeof(replace(5, '', 'x')), replace(NULL, '', 'x'), replace('ab', 'b', NULL)"),
+    S("SELECT 'not json' -> NULL"),
+    S("SELECT '[1]' -> NULL, NULL -> 'a'"),
+    S("SELECT count(*) filter FROM s"),
+    S("SELECT count(*) over FROM s"),
+]
+
+# columns that give numbers and text, IS TRUE, and the new row of an upsert in a subquery
+_blend = "(SELECT n AS v FROM bl UNION ALL SELECT a FROM bl)"
+_one = "(SELECT n FROM bl WHERE id = 1 UNION ALL SELECT a FROM bl WHERE id = 99)"
+blends = [
+    S("CREATE TABLE bl (id INTEGER PRIMARY KEY, a TEXT, n INTEGER) STRICT"),
+    S("INSERT INTO bl VALUES (1, '10', 10), (2, '2', 3), (3, 'x', 2), (5, '05', 5)"),
+    S(f"SELECT bl.id, u.v, typeof(u.v) FROM bl JOIN {_blend} u ON u.v = bl.a"),
+    S(f"SELECT bl.id, u.v, typeof(u.v) FROM bl JOIN {_blend} u ON u.v = bl.n"),
+    S(f"WITH u AS {_blend} SELECT bl.id, u.v FROM bl JOIN u ON u.v BETWEEN bl.a AND '5'"),
+    S(f"SELECT v, v = '10', v = 10, v IN ('10', '2'), v IN (10, 2), v IN (SELECT a FROM bl), v IN (SELECT n FROM bl), CASE v WHEN '2' THEN 'text' WHEN 2 THEN 'number' END FROM {_blend}"),
+    S(f"SELECT id FROM bl WHERE EXISTS (SELECT 1 FROM {_blend} WHERE v = bl.a AND typeof(v) = 'integer')"),
+    S("SELECT v, v = '10' FROM (SELECT v FROM (SELECT n AS v FROM bl UNION SELECT a FROM bl))"),
+    S("WITH RECURSIVE t(x) AS (SELECT CAST('5' AS TEXT) UNION ALL SELECT x + 1 FROM t WHERE x + 0 < 8) SELECT x, typeof(x), x = 6, x = '6', x > '6' FROM t"),
+    S("WITH RECURSIVE t(x) AS (SELECT a FROM bl WHERE id = 5 UNION ALL SELECT x + 1 FROM t WHERE x < 8) SELECT x, typeof(x) FROM t"),
+    S("WITH RECURSIVE t(x) AS (SELECT n FROM bl WHERE id = 5 UNION ALL SELECT x || '1' FROM t LIMIT 3) SELECT x, typeof(x), x = '51', x = 51 FROM t"),
+    S("WITH RECURSIVE t(id, path) AS (SELECT id, n FROM bl WHERE id = 1 UNION ALL SELECT bl.id, path || '/' || bl.n FROM bl JOIN t ON bl.id = t.id + 1) SELECT id, path, path = '10/3' FROM t"),
+    S("WITH RECURSIVE t(d, x, y) AS (SELECT 1, n, a FROM bl WHERE id = 2 UNION ALL SELECT d + 1, y, x FROM t WHERE d < 4) SELECT d, x, y, x = '2', y = 3 FROM t"),
+    S(f"SELECT a IN ({_one}, 'zz'), {_one} IN (SELECT 10), {_one} IN (SELECT '10'), '10' = (SELECT {_one}), 10 = (SELECT {_one}), a IN ({_one}, 'y', 'z') FROM bl"),
+    S(f"SELECT x = '10', x = 10, x IN ('10'), x IN (10), x IN (10.0), x IN (10.0, 1, 2), x BETWEEN 9 AND 11, x < 9 FROM (SELECT {_one} AS x)"),
+    S(f"SELECT {_one} AS x, '10' = (SELECT x), 10 IN (SELECT x) FROM bl"),
+    S("SELECT 2 IS TRUE, 2 IS NOT TRUE, 0 IS TRUE, 0 IS FALSE, 0.5 IS TRUE, -1 IS NOT FALSE, NULL IS TRUE, NULL IS NOT TRUE, NULL IS FALSE, NULL IS NOT FALSE"),
+    S("SELECT 'a' IS TRUE, '2' IS TRUE, '' IS FALSE, 2 IS (TRUE), 2 IS ((FALSE)), 2 IS +TRUE, 2 = TRUE, TRUE IS 2, 2 IS 1"),
+    S("SELECT 2 IS DISTINCT FROM TRUE, 2 IS NOT DISTINCT FROM TRUE, NULL IS DISTINCT FROM FALSE, 2 IS TRUE IS TRUE, NOT 2 IS TRUE"),
+    S("SELECT id, (n > 3) IS TRUE, (a > 'a') IS NOT FALSE FROM bl WHERE n IS TRUE ORDER BY n IS NOT TRUE, id"),
+    S("CREATE TABLE up (id INTEGER PRIMARY KEY, n INTEGER) STRICT"),
+    S("INSERT INTO up VALUES (1, 1), (2, 2)"),
+    S("INSERT INTO up VALUES (1, 4), (3, 3), (2, 9) ON CONFLICT (id) DO UPDATE SET n = (SELECT max(n) FROM bl WHERE id <= excluded.n) WHERE excluded.n > (SELECT min(n) FROM up)"),
+    S("SELECT * FROM up ORDER BY id"),
+    S("INSERT INTO up VALUES (1, 7), (2, 8) ON CONFLICT (id) DO UPDATE SET n = (SELECT count(*) FROM up AS o WHERE o.n < (SELECT excluded.n + up.id)) RETURNING id, n"),
+    S("INSERT INTO up VALUES (1, 7) ON CONFLICT (id) DO UPDATE SET n = (SELECT max(n) FROM bl WHERE id <= excluded.m)"),
+    S("INSERT INTO up VALUES (1, 7) ON CONFLICT (id) DO UPDATE SET n = (SELECT excluded.n FROM bl AS excluded WHERE excluded.id = 2)"),
+    S("SELECT * FROM up ORDER BY id"),
+    S("SELECT id FROM bl ORDER BY id DESC LIMIT 2"),
+    S("SELECT n, id AS k FROM bl ORDER BY k DESC, n LIMIT 2 OFFSET 1"),
+    S("SELECT id FROM bl WHERE id BETWEEN 'x' AND 5"),
+    S("SELECT id FROM bl WHERE id > '1' AND id <= (SELECT max(n) FROM bl WHERE n < 10)"),
+]
+
+# a compound select whose first SELECT gives a REAL column, whose integers a subquery in FROM reads as
+# REALs, and the type of a recursive table's own column read through a subquery
+_real = "SELECT c AS v FROM re UNION ALL SELECT n FROM re"
+reals = [
+    S("CREATE TABLE re (id INTEGER PRIMARY KEY, c REAL, n INTEGER, a TEXT) STRICT"),
+    S("INSERT INTO re VALUES (1, 1.5, 1, '1'), (2, 2.0, 7, '2.0'), (3, NULL, 9007199254740993, 'z'), (4, 1.0, 4, '05')"),
+    S(f"SELECT v, typeof(v), v / 2, v || '' FROM ({_real})"),
+    S("SELECT v, typeof(v) FROM (SELECT c AS v FROM re UNION SELECT n FROM re)"),
+    S(f"SELECT typeof(v) FROM ({_real} LIMIT 100)"),
+    S(f"WITH u AS ({_real}) SELECT v / 2 FROM u WHERE v > 3"),
+    S(f"WITH u(v) AS ({_real}) SELECT typeof(v), count(*), sum(v), max(v) FROM u GROUP BY 1"),
+    S(f"SELECT typeof(v) FROM (SELECT v FROM ({_real}))"),
+    S(f"SELECT typeof(v) FROM (SELECT * FROM ({_real}) UNION ALL SELECT id FROM re)"),
+    S(f"SELECT re.id, u.v, typeof(u.v) FROM re LEFT JOIN ({_real}) u ON u.v = re.id"),
+    S(_real),
+    S("SELECT typeof(v) FROM (SELECT n AS v FROM re UNION ALL SELECT c FROM re)"),
+    S("SELECT typeof(v) FROM (SELECT CAST(n AS REAL) AS v FROM re UNION ALL SELECT n FROM re)"),
+    S("SELECT typeof(v) FROM (SELECT (CAST(n AS REAL)) AS v FROM re UNION ALL SELECT n FROM re)"),
+    S("SELECT typeof(v) FROM (SELECT (SELECT CAST(n AS REAL) FROM re) AS v UNION ALL SELECT n FROM re)"),
+    S("SELECT typeof(v) FROM (SELECT v FROM (SELECT CAST(n AS REAL) AS v FROM re) UNION ALL SELECT n FROM re)"),
+    S("SELECT typeof(v) FROM (SELECT 1.5 AS v UNION ALL SELECT n FROM re)"),
+    S("SELECT typeof(v) FROM (SELECT c + 0 AS v FROM re UNION ALL SELECT n FROM re)"),
+    S("SELECT typeof(v) FROM (SELECT (c) AS v FROM re UNION ALL SELECT n + 0 FROM re UNION ALL SELECT NULL)"),
+    S("SELECT typeof(v) FROM (SELECT c AS v FROM re UNION ALL SELECT a FROM re UNION ALL SELECT n FROM re)"),
+    S("SELECT typeof(v) FROM (SELECT (SELECT c FROM re) AS v UNION ALL SELECT n FROM re)"),
+    S("SELECT typeof(x) FROM (SELECT (SELECT n FROM re WHERE id = 1 UNION ALL SELECT c FROM re WHERE id = 99) AS x)"),
+    S("SELECT typeof((SELECT n FROM re WHERE id = 1 UNION ALL SELECT c FROM re WHERE id = 99))"),
+    S("SELECT typeof((SELECT c FROM re WHERE id = 99 UNION ALL SELECT n FROM re))"),
+    S(f"SELECT id, (SELECT typeof(v) || v / 2 FROM ({_real} LIMIT 100) WHERE v = re.id) FROM re"),
+    S("SELECT typeof(v) FROM (SELECT (SELECT v FROM (SELECT CAST(n AS REAL) AS v FROM re UNION ALL SELECT 1)) AS v UNION ALL SELECT n FROM re)"),
+    S("SELECT typeof(v) FROM (SELECT v FROM (SELECT CAST(n AS REAL) AS v FROM re UNION ALL SELECT 2 LIMIT 9) UNION ALL SELECT n FROM re)"),
+    S("WITH RECURSIVE t(x) AS (SELECT c FROM re WHERE id = 4 UNION ALL SELECT CAST(x AS INTEGER) + 1 FROM t WHERE x < 4) SELECT x, typeof(x), x / 2 FROM t"),
+    S("WITH RECURSIVE t(d, x) AS (SELECT 0, c FROM re WHERE id = 1 UNION SELECT d + 1, d FROM t WHERE d < 3 ORDER BY 2) SELECT d, x, typeof(x) FROM t"),
+    S("CREATE TABLE re2 (v REAL, w TEXT) STRICT"),
+    S(f"INSERT INTO re2 SELECT v, typeof(v) FROM ({_real})"),
+    S("SELECT * FROM re2 ORDER BY rowid"),
+    S("WITH RECURSIVE t(d, x, y) AS (SELECT 0, n, id FROM re WHERE id = 4 UNION ALL SELECT d + 1, (SELECT y), CAST(y AS TEXT) FROM t WHERE d < 1) SELECT x, y, x = y FROM t"),
+    S("WITH RECURSIVE t(d, x, y) AS (SELECT 0, n, id FROM re WHERE id = 4 UNION ALL SELECT d + 1, y, CAST(y AS TEXT) FROM t WHERE d < 1) SELECT x, y, x = y FROM t"),
+    S("WITH RECURSIVE t(d, x, y) AS (SELECT 0, n, a FROM re WHERE id = 4 UNION ALL SELECT d + 1, (SELECT (SELECT y)), (SELECT x) FROM t WHERE d < 3) SELECT x, y, x = y, x = '4', y = 4, x IN (4), y IN ('4') FROM t"),
+    S("WITH RECURSIVE t(d, x, y) AS (SELECT 0, id, n FROM re WHERE id = 4 UNION ALL SELECT d + 1, (SELECT y UNION ALL SELECT 1), y || '' FROM t WHERE d < 2) SELECT x, y, x = y, x = '4' FROM t"),
+]
+
+SCHEMAS = [(["n0", 'q"t'], numbers), (["v1"], in_lists + likes + utf), (["big2", "e2"], big), (["f"], limits), (["c3"], conversions), (["bc", "bj"], bare), (["o9"], operands), (["s"], sides), (["bl", "up"], blends), (["re", "re2"], reals), (["ra"], terms), (["up", "up2"], upserts), (["z", "m", "f"], zeros)]
 
 
 def main():

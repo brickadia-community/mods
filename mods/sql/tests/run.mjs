@@ -12,13 +12,15 @@
 //                           every table's pages compressed, which needs lib_pack)
 //   core                    the hand-written checks: docs examples, regressions, regex cases
 //   gates [corpus ...]      run corpora through the four query gates, compared with the Lua API
+//                           and with a SQL Trigger gate on each table
 //   client [corpus ...]     the same through the client test mod (tests/client_mod), which
 //                           uses sql from another mod; needs that mod installed and loaded
 //   names                   SQL Quote Name and hostile table names through every row gate
 //   outputs                 results no text field can hold, a burst of gates waiting for time,
 //                           and a gate pulsed every tick beside another
 //   tables                  SQL Table and SQL Database gate outputs, a large table read over
-//                           ticks, results capped by size, and entries dropped for deleted gates
+//                           ticks, results capped by size, foreign keys, SQL Trigger gates, and
+//                           entries dropped for deleted gates
 //   every-gate              place every gate, save the world, load it, compare, fire every gate
 //   save                    1,000-row tables in Map Vars, save, load, compare
 //   load-check <world>      load a world and count its wire and component failures
@@ -74,6 +76,18 @@ const CORPORA = {
   corpus_alias2: ['alias_gen.py', ['6', '50', '2']],
   corpus_check: ['check_gen.py', ['8', '150', '1']],
   corpus_check2: ['check_gen.py', ['8', '150', '2']],
+  corpus_fk: ['fk_gen.py', ['8', '150', '1']],
+  corpus_fk2: ['fk_gen.py', ['8', '150', '2']],
+  corpus_fk_act: ['fk_act_gen.py', ['8', '150', '1']],
+  corpus_fk_act2: ['fk_act_gen.py', ['8', '150', '2']],
+  corpus_in: ['in_gen.py', ['6', '220', '1']],
+  corpus_in2: ['in_gen.py', ['6', '220', '2']],
+  corpus_trig: ['trig_gen.py', ['8', '250', '1']],
+  corpus_trig2: ['trig_gen.py', ['8', '250', '2']],
+  corpus_conflict: ['conflict_gen.py', ['12', '150', '1']],
+  corpus_conflict2: ['conflict_gen.py', ['12', '150', '2']],
+  corpus_mixed: ['mixed_gen.py', ['8', '220', '1']],
+  corpus_mixed2: ['mixed_gen.py', ['8', '220', '2']],
 };
 // The corpora whose errors must also have SQLite's message, for the SQLite messages that
 // match each pattern.
@@ -81,16 +95,32 @@ const ALIAS_MESSAGES = '^(misuse of (aliased )?aggregate|no such column|ambiguou
   + 'aggregate functions are not allowed|\\w+ (ORDER|GROUP) BY term out of range)';
 const CHECK_MESSAGES = '^((CHECK|NOT NULL|UNIQUE) constraint failed|no such (column|function)|misuse of aggregate'
   + '|\\w+ prohibited in CHECK|non-deterministic use|error in (table|index)|cannot store|wrong number of arguments)';
+const KEY_MESSAGES = '^((FOREIGN KEY|CHECK|NOT NULL) constraint failed|foreign key (mismatch|on)|number of columns in foreign'
+  + '|unknown column|Cannot add a REFERENCES|error in table)';
+const ACTION_MESSAGES = '^((FOREIGN KEY|CHECK|NOT NULL|UNIQUE) constraint failed|foreign key (mismatch|on)|too many levels of'
+  + '|table .* already exists|no such table)';
+const IN_MESSAGES = '^(integer overflow|(FOREIGN KEY|UNIQUE) constraint failed)';
+const CONFLICT_MESSAGES = '^(CHECK|NOT NULL|UNIQUE) constraint failed';
 const CORPUS_MESSAGES = {
   corpus_regress: '^(too many terms in|unrecognized token|variable number must be|too many SQL variables|'
-    + 'misuse of aliased aggregate|\\w+ ORDER BY term)',
+    + '(UNIQUE|NOT NULL|CHECK) constraint failed|misuse of aliased aggregate|\\w+ ORDER BY term)',
   corpus_tx: '^(cannot (start|commit|rollback)|no such savepoint)',
   corpus_tx2: '^(cannot (start|commit|rollback)|no such savepoint)',
   corpus_alias: ALIAS_MESSAGES,
   corpus_alias2: ALIAS_MESSAGES,
   corpus_check: CHECK_MESSAGES,
   corpus_check2: CHECK_MESSAGES,
+  corpus_fk: KEY_MESSAGES,
+  corpus_fk2: KEY_MESSAGES,
+  corpus_fk_act: ACTION_MESSAGES,
+  corpus_fk_act2: ACTION_MESSAGES,
+  corpus_in: IN_MESSAGES,
+  corpus_in2: IN_MESSAGES,
+  corpus_conflict: CONFLICT_MESSAGES,
+  corpus_conflict2: CONFLICT_MESSAGES,
 };
+// The corpora whose messages have a second line of ours, which SQLite's don't.
+const FIRST_LINE = ['corpus_fk', 'corpus_fk2', 'corpus_fk_act', 'corpus_fk_act2', 'corpus_in', 'corpus_in2'];
 const ENGINE_DEFAULT = Object.keys(CORPORA);
 // The corpora that need an optional mod, which engine skips when the world doesn't load it,
 // and a statement that fails without each mod.
@@ -137,6 +167,8 @@ async function run(code) {
     return `error: ${e.message}`;
   }
 }
+
+const failed = text => String(text).startsWith('error: ');
 
 // A corpus schema as a Luau chunk body, or null after the last one.
 function corpusFile(name, i) {
@@ -202,6 +234,7 @@ async function engine(list) {
       mkdirSync(dirname(resFile), { recursive: true });
       writeFileSync(resFile, JSON.stringify(out));
       const messages = CORPUS_MESSAGES[name] ? ['--messages', CORPUS_MESSAGES[name]] : [];
+      if (FIRST_LINE.includes(name)) messages.push('--first-line');
       const r = spawnSync(PYTHON, ['-I', join(HERE, 'oracle', 'compare.py'), join(CACHE, name, 'corpus.json'), resFile, '--show', String(SHOW), ...messages], { encoding: 'utf8' });
       if (r.status !== 0) bad++;
       console.log(`== ${name} ${label}\n${[...notes, (r.stdout || String(r.stderr)).trimEnd()].join('\n')}`);
@@ -254,7 +287,7 @@ async function gateSuite(list, file, title, extra) {
           break;
         }
         await sleep(500);
-        st = JSON.parse(await lua(`return string.format('{"done":%s,"n":%d,"ok":%d,"ticks":%d,"maxTicks":%d,"cells":%d,"rowKeys":%d,"errs":%d,"pushes":%d,"values":%d}', tostring(QA.done), QA.n, QA.ok, QA.ticks, QA.maxTicks, QA.cells, QA.rowKeys, QA.errs, QA.pushes or 0, QA.values or 0)`));
+        st = JSON.parse(await lua(`return string.format('{"done":%s,"n":%d,"ok":%d,"ticks":%d,"maxTicks":%d,"cells":%d,"rowKeys":%d,"errs":%d,"pushes":%d,"values":%d,"fired":%d}', tostring(QA.done), QA.n, QA.ok, QA.ticks, QA.maxTicks, QA.cells, QA.rowKeys, QA.errs, QA.pushes or 0, QA.values or 0, QA.fired or 0)`));
         if (st.done) break;
       }
       const diffs = await lua('return table.concat(QA.diffs, "\\n")');
@@ -268,7 +301,7 @@ async function gateSuite(list, file, title, extra) {
       total += st.n;
       ok += st.ok;
       ticks += st.ticks;
-      lines.push(`schema ${i}: ${st.n} statements, ${st.n - st.ok} differences, max ${st.maxTicks} ticks wait, ${st.cells} cells, ${st.rowKeys} row keys, ${st.errs} errors compared` + (file === 'gates_run.luau' ? `, ${st.pushes} Exec Out checks, ${st.values} Value cells` : ''));
+      lines.push(`schema ${i}: ${st.n} statements, ${st.n - st.ok} differences, max ${st.maxTicks} ticks wait, ${st.cells} cells, ${st.rowKeys} row keys, ${st.errs} errors compared` + (file === 'gates_run.luau' ? `, ${st.pushes} Exec Out checks, ${st.values} Value cells, ${st.fired} times a SQL Trigger fired` : ''));
       if (diffs) lines.push(diffs.split('\n').slice(0, SHOW * 3).join('\n'));
     }
     if (file === 'client_run.luau') lines.push(`client statements: ${clientRuns}`);
@@ -332,13 +365,13 @@ async function tickSuite(title, file, global, seconds) {
 }
 const namesSuite = () => tickSuite('names', 'names.luau', 'NQ', 240);
 const outputsSuite = () => tickSuite('outputs', 'outputs.luau', 'OQ', 120);
-const tablesSuite = () => tickSuite('tables', 'tables.luau', 'TQ', 300);
+const tablesSuite = () => tickSuite('tables', 'tables.luau', 'TQ', 360);
 
 async function everyGate() {
   if (!WORLD) throw new Error('every-gate needs --world');
   const out = [`build: ${await run(read('every_gate_build.luau'))}`];
   await sleep(1000);
-  const before = await run(read('every_gate_print.luau'));
+  const before = String(await run(read('every_gate_print.luau')));
   out.push(`BEFORE\n${before}`);
   await saveAs('sql_test_every_gate');
   await load('sql_test_every_gate');
@@ -348,15 +381,23 @@ async function everyGate() {
   if (before !== after) out.push(after);
   await run(read('every_gate_fire.luau'));
   await sleep(1500);
-  out.push(`FIRED\n${await run(read('every_gate_out.luau'))}`);
+  const fired = String(await run(read('every_gate_out.luau')));
+  out.push(`FIRED\n${fired}`);
+  // each gate's line, with no error, and what the SQL Trigger gate fired and wrote
+  const lines = fired.split('\n');
+  const wrong = lines.filter(l => !/ err ''/.test(l) || / failed (?!false)/.test(l));
+  const trigger = lines.find(l => l.startsWith('trigger '));
+  if (!trigger || !/ fired \S*(insert|update)/.test(trigger) || !/ wrote \S/.test(trigger)) wrong.push('the SQL Trigger gate did nothing');
+  if (wrong.length) out.push(`WRONG\n${wrong.join('\n')}`);
   console.log(`== every-gate\n${out.join('\n')}`);
-  return before === after ? 0 : 1;
+  return before === after && !failed(before) && !wrong.length ? 0 : 1;
 }
 
 async function save() {
   if (!WORLD) throw new Error('save needs --world');
   const t0 = Date.now();
-  const out = [`fill: ${await run(read('save_fill.luau'))} (${Date.now() - t0} ms)`];
+  const filled = await run(read('save_fill.luau'));
+  const out = [`fill: ${filled} (${Date.now() - t0} ms)`];
   const before = await run(read('save_sum.luau'));
   out.push(`before: ${before}`);
   await saveAs('sql_test_save');
@@ -364,7 +405,7 @@ async function save() {
   const after = await run(read('save_sum.luau'));
   out.push(`after: ${after}`, `equal: ${before === after}`);
   console.log(`== save\n${out.join('\n')}`);
-  return before === after ? 0 : 1;
+  return before === after && !failed(filled) && !failed(before) ? 0 : 1;
 }
 
 async function loadCheck(world) {

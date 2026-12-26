@@ -7,10 +7,10 @@ require("./db_stamp").loaded = os.clock()
 local M = {}
 
 function M.make(P)
-	local NULL, fail, failAt, run = P.NULL, P.fail, P.failAt, P.run
+	local NULL, fail, failAt = P.NULL, P.fail, P.failAt
 	local V = P.values
 	local charge, I0, I1, intFromText = V.charge, V.I0, V.I1, V.intFromText
-	local kindOf, overTime, realText = V.kindOf, V.overTime, V.realText
+	local kindOf, realText = V.kindOf, V.realText
 	local F = P.functions
 	local capText, chargeArgs, checkSize, defFunc = F.capText, F.chargeArgs, F.checkSize, F.defFunc
 	local textArg, toIntValue = F.textArg, F.toIntValue
@@ -27,6 +27,10 @@ function M.make(P)
 	-- makes deeper JSON either (SQLite allows 1,000).
 	local MAX_DEPTH = 512
 	local READ = { maxDepth = MAX_DEPTH }
+
+	-- Bytes that make charge check the clock, as a loop over the values of an array or object
+	-- does every 256 of them.
+	local CHECK = 16 * 1024
 
 	local function tooDeep()
 		fail("JSON is nested more than %d levels deep", MAX_DEPTH)
@@ -70,8 +74,14 @@ function M.make(P)
 		end
 	end
 
-	-- Parses v; each parse checks the statement's time limit, so many rows of long JSON stop
-	-- in time.
+	-- Reads JSON text: whether it is JSON, and its tree. json reads one text to its end, so the
+	-- clock is checked after each, and many rows of long JSON stop in time.
+	local function readTree(text: string): (boolean, any)
+		local ok, tree = pcall(Json.tree, text, READ)
+		charge(CHECK)
+		return ok, tree
+	end
+
 	local function parseJson(v)
 		local text = textArg(v)
 		if text == lastJson then
@@ -82,11 +92,7 @@ function M.make(P)
 			lastJson, lastJsonOk, lastJsonTree = text, ok, tree
 			return ok, tree
 		end
-		local ok, tree = pcall(Json.tree, text, READ)
-		local ck = run.clock
-		if ck and os.clock() > ck.deadline then
-			overTime(ck)
-		end
+		local ok, tree = readTree(text)
 		prevJson, prevJsonOk, prevJsonTree = lastJson, lastJsonOk, lastJsonTree
 		lastJson, lastJsonOk, lastJsonTree = text, ok, tree
 		return ok, tree
@@ -116,9 +122,13 @@ function M.make(P)
 				tooDeep()
 			end
 		end
+		charge(0)
 		k += 1
 		out[k] = "["
 		for i = 1, node.n do
+			if i % 256 == 0 then
+				charge(CHECK)
+			end
 			if i > 1 then
 				k += 1
 				out[k] = ","
@@ -149,10 +159,14 @@ function M.make(P)
 				tooDeep()
 			end
 		end
+		charge(0)
 		local keys, vals = node.keys, node.vals
 		k += 1
 		out[k] = "{"
 		for i = 1, node.n do
+			if i % 256 == 0 then
+				charge(CHECK)
+			end
 			if i > 1 then
 				k += 1
 				out[k] = ","
@@ -656,7 +670,7 @@ function M.make(P)
 		local t = typeof(v)
 		if t == "string" then
 			if isJson then
-				local ok, tree = pcall(Json.tree, v, READ)
+				local ok, tree = readTree(v)
 				if ok then
 					return tree
 				end
@@ -876,9 +890,10 @@ function M.make(P)
 		if patch.t ~= "object" then
 			return patch
 		end
-		charge(0)
+		charge(patch.n * 16)
 		local keys, names, vals, n
 		if target and target.t == "object" then
+			charge(target.n * 16)
 			keys, names, vals, n =
 				table.clone(target.keys),
 				table.clone(target.names),
@@ -947,9 +962,13 @@ function M.make(P)
 			out[#out + 1] = s
 		end
 		if (t == "array" or t == "object") and node.n > 0 then
+			charge(0)
 			put(if t == "array" then "[\n" else "{\n")
 			local inner = string.rep(indent, level + 1)
 			for i = 1, node.n do
+				if i % 256 == 0 then
+					charge(CHECK)
+				end
 				if i > 1 then
 					put(",\n")
 				end
@@ -1110,6 +1129,7 @@ function M.make(P)
 		-- The value at i: the position after it, or 0 at the end of the text, -1 for an error,
 		-- and -2, -3, -4, and -5 for }, ], ",", and ":" (iErr then where they are).
 		local function value(i: number): number
+			charge(0)
 			isText = false
 			while true do
 				local c = at(i)
@@ -1489,10 +1509,14 @@ function M.make(P)
 
 	-- x -> p gives JSON text, x ->> p an SQL value
 	local function arrow(x, p, sql: boolean)
-		if x == NULL or p == NULL then
+		if x == NULL then
 			return NULL, false
 		end
-		local node = arrowLookup(jsonTree(x), p)
+		local tree = jsonTree(x)
+		if p == NULL then
+			return NULL, false
+		end
+		local node = arrowLookup(tree, p)
 		if node == NOT_FOUND then
 			return NULL, false
 		end
