@@ -21,6 +21,8 @@
     - [Test helpers](mods/lib_helpers/testing.md)
   - [ID Library](mods/lib_id/README.md)
     - [Lua API](mods/lib_id/api.md)
+  - [Inverse Kinematics Library](mods/lib_ik/README.md)
+    - [Lua API](mods/lib_ik/api.md)
   - [Pack Library](mods/lib_pack/README.md)
     - [Lua API](mods/lib_pack/api.md)
   - [Regex](mods/regex/README.md)
