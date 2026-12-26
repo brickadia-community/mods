@@ -368,7 +368,66 @@ terms = [
     S("SELECT count(*) FROM (SELECT (SELECT 7) AS r FROM ra WHERE r = r AND r + r = 14)"),
 ]
 
-SCHEMAS = [(["n0", 'q"t'], numbers), (["v1"], in_lists + likes + utf), (["big2", "e2"], big), (["f"], limits), (["c3"], conversions), (["bc", "bj"], bare), (["o9"], operands), (["ra"], terms)]
+# an OR clause beside ON CONFLICT, no target with two rows to change, and primary keys given twice
+ROWS = "SELECT * FROM up ORDER BY id"
+upserts = [
+    S("CREATE TABLE up (id INTEGER PRIMARY KEY, a INTEGER UNIQUE, b INTEGER UNIQUE, n INTEGER DEFAULT 0) STRICT"),
+    S("INSERT INTO up (id, a, b) VALUES (1, 1, 1), (2, 2, 2), (3, 3, 3)"),
+    S("INSERT OR IGNORE INTO up (a, b) VALUES (9, 1) ON CONFLICT (a) DO UPDATE SET n = n + 1"),
+    S("INSERT OR REPLACE INTO up (a, b) VALUES (9, 1) ON CONFLICT (a) DO UPDATE SET n = n + 1"),
+    S(ROWS, None, True),
+    S("INSERT INTO up (a, b) VALUES (2, 3) ON CONFLICT DO UPDATE SET n = n + 10"),
+    S(ROWS, None, True),
+    S("INSERT INTO up (a, b) VALUES (2, 3) ON CONFLICT (a) DO UPDATE SET n = n + 100"),
+    S("INSERT INTO up (a, b) VALUES (2, 3)"),
+    S(ROWS, None, True),
+    S("CREATE TABLE up2 (a TEXT, b TEXT, PRIMARY KEY (a), PRIMARY KEY (b)) STRICT"),
+    S("CREATE TABLE up2 (a TEXT PRIMARY KEY, b TEXT, PRIMARY KEY (b)) STRICT"),
+]
+
+# -0.0 in keys, % past the integers, NOT NULL constraints by column, NOT NULL columns added to an
+# empty table, and row ids after negative ones
+zeros = [
+    S("CREATE TABLE z (a REAL, b INTEGER, n INTEGER, PRIMARY KEY (a, b)) STRICT"),
+    S("INSERT INTO z VALUES (0.0, 1, 1)"),
+    S("INSERT INTO z VALUES (-0.0, 1, 2)"),
+    S("INSERT INTO z VALUES (-0.0, 1, 2) ON CONFLICT (a, b) DO UPDATE SET n = 9"),
+    S("SELECT count(*), max(n) FROM z WHERE a = 0 AND b = 1"),
+    S("UPDATE z SET a = -a"),
+    S("SELECT a || '', a = 0.0 FROM z"),
+    S("SELECT count(*) FROM z WHERE a = -0.0 AND b = 1"),
+    S("SELECT 1e300 % 7, 7 % 1e300, -1e300 % 7, 1e300 % -1, 5.5 % 0.5, 1e300 % 1e300, -7.9 % 4"),
+    S("CREATE TABLE m (r REAL CHECK (r % 7 <> 0), a INTEGER NOT NULL DEFAULT 1, b INTEGER NOT NULL DEFAULT 2, c INTEGER NOT NULL DEFAULT 3) STRICT"),
+    S("INSERT INTO m (r) VALUES (1e300)"),
+    S("INSERT INTO m (r) VALUES (8)"),
+    S("UPDATE m SET c = NULL, a = NULL, b = NULL"),
+    S("UPDATE OR REPLACE m SET c = NULL, a = NULL, b = 5"),
+    S("SELECT * FROM m"),
+    S("ALTER TABLE m ADD COLUMN d INTEGER NOT NULL"),
+    S("DELETE FROM m"),
+    S("ALTER TABLE m ADD COLUMN d INTEGER NOT NULL"),
+    S("INSERT INTO m (r) VALUES (8)"),
+    S("INSERT INTO m (rowid, d) VALUES (-5, 1)"),
+    S("INSERT INTO m (d) VALUES (2)"),
+    S("SELECT rowid AS r, d FROM m ORDER BY r"),
+    S("DELETE FROM m"),
+    S("INSERT INTO m (d) VALUES (2)"),
+    S("SELECT rowid AS r, d FROM m"),
+    S("CREATE TABLE f (id INTEGER PRIMARY KEY, a INTEGER NOT NULL DEFAULT (abs('7')), b TEXT NOT NULL UNIQUE DEFAULT (3 + 4), c INTEGER NOT NULL DEFAULT 1) STRICT"),
+    S("INSERT OR REPLACE INTO f VALUES (1, NULL, NULL, 1)"),
+    S("SELECT id, a, typeof(a), b, typeof(b) FROM f WHERE b = '7' AND a < 8"),
+    S("INSERT INTO f VALUES (2, 5, 'x', 1)"),
+    S("UPDATE OR REPLACE f SET b = NULL, a = NULL WHERE id = 2"),
+    S("SELECT id, a, typeof(a), b, typeof(b) FROM f WHERE b = '7' AND a < 8"),
+    S("UPDATE f SET c = NULL, id = NULL"),
+    S("UPDATE OR IGNORE f SET c = NULL, id = 'x'"),
+    S("UPDATE OR IGNORE f SET id = 'x', c = NULL"),
+    S("INSERT INTO f VALUES (2, 1, 'y', 1) ON CONFLICT (id) DO UPDATE SET c = NULL, id = NULL"),
+    S("SELECT id, c FROM f"),
+    S("SELECT '5e1' % 7, '1e30' % 7, 7 % '5e1', '5.9' % 4, ' -17x' % 5, 5.9 % '3.9', -9223372036854775807 % '5e1', -9223372036854775807 % 3.0, 7 % 9223372036854775807.0"),
+]
+
+SCHEMAS = [(["n0", 'q"t'], numbers), (["v1"], in_lists + likes + utf), (["big2", "e2"], big), (["f"], limits), (["c3"], conversions), (["bc", "bj"], bare), (["o9"], operands), (["ra"], terms), (["up", "up2"], upserts), (["z", "m", "f"], zeros)]
 
 
 def main():

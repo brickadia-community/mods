@@ -152,13 +152,13 @@ end
 
 function RUN.buy_max(c, L)
 	L = L or LIMITS
-	local n, cost = Idle.buyMax(
-		Value.read(str(c.Base), L),
-		tonumber(c.Rate) or 0,
-		int(c.Owned),
-		Value.read(str(c.Money), L)
-	)
-	return { Count = math.min(n, MAX_COUNT), Cost = text(cost) }
+	local base, rate, owned = Value.read(str(c.Base), L), tonumber(c.Rate) or 0, int(c.Owned)
+	local n, cost = Idle.buyMax(base, rate, owned, Value.read(str(c.Money), L))
+	if n > MAX_COUNT then
+		n = MAX_COUNT
+		cost = Idle.cost(base, rate, owned, n)
+	end
+	return { Count = n, Cost = text(cost) }
 end
 
 -- Lua callers and tests: the runner's calls by gate id

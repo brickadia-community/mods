@@ -20,13 +20,14 @@ regular expressions, Map Var storage, saving and the gate outputs. The game neve
 | `oracle/tx_gen.py` | `BEGIN`, `COMMIT`, `ROLLBACK`, savepoints, errors and each `OR` mode inside a transaction, and calls of several statements, with semicolons in strings, names, and comments; such a call's result has each statement's |
 | `oracle/alias_gen.py` | result column aliases in `WHERE` and `ON`: a table column of the name first, aliases read by subqueries and an inner alias over an outer column, aggregates and their errors, joins, compound selects, `WITH` tables, and the subqueries of changes |
 | `oracle/write_gen.py` | `INSERT ... SELECT`, `UPDATE ... FROM`, `UPDATE OR ...`, `CREATE TABLE ... AS`, `ALTER TABLE`, `AUTOINCREMENT`, and result column aliases read by subqueries |
+| `oracle/check_gen.py` | `CHECK` constraints on columns and tables: inserts, upserts, and updates under each `OR` mode that break them alone and together with other constraints, `ALTER TABLE` on tables that have them, names, and the ones `CREATE TABLE` refuses; it fails when one of its hard cases never comes up |
 | `oracle/math_gen.py` | the math functions over every kind of value |
 | `oracle/date_gen.py` | the date and time functions and their modifiers at fixed times, and date defaults; run with a `TZ` value and the matching offset, it checks `localtime` and `utc` against that zone |
 | `oracle/json_edit_gen.py` | `json_set`, `json_insert`, `json_replace`, `json_remove`, `json_patch`, the JSON aggregates, `json_error_position` (with broken JSON), and `json_pretty` |
 | `oracle/compare.py` | diffs a run's results against SQLite's |
 | `prelude.luau` | put before every test script: sql's API as `Database`, brick helpers, and the helpers the gate runners share (the query rig and the result comparisons) |
 | `corpus_run.luau` | runs one corpus schema through the Lua API, in memory, in Map Vars or in SQL Table Storage bricks, with plain or compressed pages |
-| `docs.luau`, `regress.luau`, `regex.luau` | the hand-written core set: the docs' examples, engine regressions, 61 regex cases. The regressions on in-memory storages and the regex cases live in `server/tests/`, which `Helpers.test("sql")` also runs; `regress.luau` adds the ones that need Map Var and SQL Table Storage bricks. `server/tests/extras.luau` checks what SQLite can't answer: the id functions, compression, `'now'`, defaults made for each row, `timeZone`, and the messages without the optional mods. `server/tests/positions.luau` checks where in the SQL each kind of error is. `server/tests/transactions.luau` checks the transaction statements where SQLite can't: the locks other database objects meet, `maxIdleTime`, a content reload, a database object dropped with a transaction open, `db:transaction` inside `BEGIN`, the gates' refusals, and calls of several statements |
+| `docs.luau`, `regress.luau`, `regex.luau` | the hand-written core set: the docs' examples, engine regressions, 61 regex cases. The regressions on in-memory storages and the regex cases live in `server/tests/`, which `Helpers.test("sql")` also runs; `regress.luau` adds the ones that need Map Var and SQL Table Storage bricks. `server/tests/extras.luau` checks what SQLite can't answer: the id functions, compression, `'now'`, defaults made for each row, `timeZone`, and the messages without the optional mods. `server/tests/constraints.luau` checks `CHECK` constraints: the headers of tables with and without them, headers from newer engines, rows changed outside of SQL, missing optional mods, and what differs from SQLite on purpose. `server/tests/positions.luau` checks where in the SQL each kind of error is. `server/tests/transactions.luau` checks the transaction statements where SQLite can't: the locks other database objects meet, `maxIdleTime`, a content reload, a database object dropped with a transaction open, `db:transaction` inside `BEGIN`, the gates' refusals, and calls of several statements |
 | `gates_run.luau`, `gates_cases.luau` | runs statements through the four query gates and checks every output against the Lua API, and one Exec Out per run; hand-written gate cases |
 | `client_run.luau`, `client_mod/` | the same through a gate of another mod, `sql_test`, that requires sql's API |
 | `names.luau` | SQL Quote Name and hostile table names through every row gate |
@@ -58,7 +59,7 @@ From the repo root, with `<name>` the instance's console name:
 
 ```sh
 node mods/sql/tests/run.mjs gen                          # corpora into .cache/tests/sql/
-node mods/sql/tests/run.mjs engine --name <name>         # 37,624 statements on each of the three storages
+node mods/sql/tests/run.mjs engine --name <name>         # 46,079 statements on each of the three storages
 node mods/sql/tests/run.mjs engine --name <name> --compressed   # the same with compressed pages
 node mods/sql/tests/run.mjs core --name <name>
 node mods/sql/tests/run.mjs gates --name <name>          # about 8 minutes

@@ -69,9 +69,21 @@ local PLACED = {
 	{ "SELECT a FROM t ORDER BY a, ^3", "2nd ORDER BY term out of range" },
 	{ "SELECT ^(SELECT a, b FROM t)", "sub-select returns 2 columns" },
 	{ "INSERT INTO t (a, b) VALUES (1, 'x'), (^2)", "1 values for 2 columns" },
+	-- CHECK constraints
+	{ "CREATE TABLE n (a INTEGER CHECK (^nope > 0))", "no such column: nope" },
+	{ "CREATE TABLE n (a INTEGER, CHECK (a > ^(SELECT 1)))", "subqueries prohibited in CHECK" },
+	{ "CREATE TABLE n (a INTEGER, CHECK (a > ^?))", "parameters prohibited in CHECK" },
+	{ "CREATE TABLE n (a INTEGER, CHECK (^count(a) > 0))", "misuse of aggregate function" },
+	{ "CREATE TABLE n (a INTEGER, CHECK (^random() > 0))", "non-deterministic use of random()" },
+	{ "ALTER TABLE t ADD COLUMN n INTEGER CHECK (^nope > 0)", "no such column: nope" },
 	-- what isn't supported
 	{ "SELECT * FROM t ^RIGHT JOIN t AS u ON 1", "RIGHT and FULL joins" },
-	{ "CREATE TABLE n (a INTEGER ^CHECK (a > 0))", "CHECK constraints" },
+	{ "CREATE TABLE n (a INTEGER REFERENCES t (id) ON DELETE ^CASCADE)", "ON DELETE CASCADE" },
+	{ "CREATE TABLE n (a INTEGER REFERENCES t (id) ON UPDATE ^SET NULL)", "ON UPDATE SET NULL" },
+	{ "CREATE TABLE n (a INTEGER REFERENCES t ^DEFERRABLE INITIALLY DEFERRED)", "DEFERRABLE" },
+	{ "CREATE TABLE n (a INTEGER REFERENCES t (id, ^a))", "foreign key on a" },
+	{ "CREATE TABLE n (a INTEGER, FOREIGN KEY (^zz) REFERENCES t (id))", 'unknown column "zz"' },
+	{ "CREATE TABLE n (a INTEGER, FOREIGN KEY (a) REFERENCES t (^id, a))", "number of columns" },
 	-- a statement that isn't the first, or has text before it
 	{ "SELECT 1; SELECT ^nope", "no such column: nope" },
 	{ "SELECT ';'; -- ;\nSELECT a FROM t; ^SELEC 1; SELECT 2", 'near "SELEC"' },

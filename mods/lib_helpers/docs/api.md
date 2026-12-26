@@ -92,7 +92,7 @@ A gate is a table:
 | `name` | string | Display name. |
 | `icon` | string | A glyph of `base:brick_icons`, such as `check`. |
 | `summary`, `tags` | string | Description and search tags. |
-| `ports` | list | The gate's ports, without Exec, Exec Out and Failed. |
+| `ports` | list | The gate's ports, without Exec, Exec Out, and Failed. |
 | `exec` | boolean? | Whether it is an exec gate. Without it, the definer's `exec` option decides. Gates that aren't exec gates are `pure`. |
 | `failed` | boolean? | `false` leaves the Failed output off an exec gate. |
 | `category` | string? | Category name; without it, the definer's `category` option. |
@@ -238,7 +238,7 @@ then fires Exec Out (see [How gates behave](README.md#how-gates-behave)). String
 go through [`fieldText`](#helpersfieldtexts-string) first. An output that a run leaves out
 and whose spec has no default (a `component` output, say) keeps its value, after a failed
 run too. An error while writing an output also makes the run fail. The time of those
-writes, of the Var writes on the next tick and of a failure counts in the runner's share
+writes, of the Var writes on the next tick, and of a failure counts in the runner's share
 with the call, charged to the gate's owner.
 
 A call that raises an error with a position (`<module>:<line>: ...`, what a fault such as
@@ -371,7 +371,7 @@ Its time counts toward the runner's share, as part of the gate's run when a call
 
 Ends the run with what a call returns: a table of outputs and an optional list of variable
 writes, or `false` and a reason. The runner writes them as it does for a call: outputs
-that changed, Error, Failed and then Exec Out once; writes, with the outputs and Exec Out
+that changed, Error, Failed, and then Exec Out once; writes, with the outputs and Exec Out
 after them, on the next tick. Called inside the call (the work ended at once), the gate
 gets the result as if the call had returned it. Once the run is no longer active it does
 nothing.
@@ -415,7 +415,7 @@ limit (`return false, "Too many gates are running at once"`).
 - **A script reload** (`br.Content.Reload`) ends the tasks of the runs still working. When
   the mod's gate script makes its runner again and calls `kit:start()`, each of those runs
   fails on the next tick with Error `The run was stopped by a script reload`, Failed true,
-  Busy false and Exec Out once. A runner made again for the same mod id also makes the old
+  Busy false, and Exec Out once. A runner made again for the same mod id also makes the old
   runner's runs inactive (a mod may have several runners with different gates; each keeps
   its own runs). A reload of lib_helpers itself runs every mod built on it again and
   starts its own state over, so the runs working then end with it.
@@ -448,7 +448,7 @@ print(#Helpers.fieldText("ok" .. string.char(255)))      --> 5 (U+FFFD is 3 byte
 
 ### `Helpers.isFieldText(s): boolean`
 
-Whether a string field takes `s` as it is: a string with no null character, valid UTF-8 and
+Whether a string field takes `s` as it is: a string with no null character, valid UTF-8, and
 no encoded surrogate. The length isn't checked: a longer text is cut, not refused. Use it to
 fail with a reason of your own; `fieldText` instead mends the text.
 
@@ -466,8 +466,8 @@ Each takes any field value and never fails. For text, `str` turns any value into
 
 | Function | Gives |
 |---|---|
-| `Helpers.int(v): number` | A whole number: integers and numbers rounded down, numeric strings parsed. NaN, infinities and anything else give 0. |
-| `Helpers.finite(v): number` | A finite number, fraction kept: integers converted; NaN, infinities, strings and anything else give 0. |
+| `Helpers.int(v): number` | A whole number: integers and numbers rounded down, numeric strings parsed. NaN, infinities, and anything else give 0. |
+| `Helpers.finite(v): number` | A finite number, fraction kept: integers converted; NaN, infinities, strings, and anything else give 0. |
 | `Helpers.str(v): string` | `""` for `nil`, `tostring(v)` for anything else. |
 | `Helpers.text(v): string` | `v` when it is a string, else `""`. |
 | `Helpers.xy(v): (number, number)` | The X and Y of a Vector3, each through `finite`; `0, 0` for anything else. |
@@ -503,7 +503,7 @@ print(repeatText("ab", 3), repeatText("ab", 2i)) --> ababab	abab
 
 ### `Helpers.alive(c): boolean`
 
-Whether `c` is a component (or brick) that still exists. `nil`, plain values and anything
+Whether `c` is a component (or brick) that still exists. `nil`, plain values, and anything
 whose `alive` can't be read give `false`, so it never raises.
 
 ### `Helpers.typeName(c): string?`
@@ -681,7 +681,7 @@ entry made. Keys that aren't game objects (Lua tables, say) are never dropped by
 
 | Option | | |
 |---|---|---|
-| `onDrop` | function? | Called as `onDrop(component, value)` for each entry a sweep drops. |
+| `onDrop` | function? | Called as `onDrop(component, value)` for each entry a sweep drops. If it raises an error, the other entries still get their call, then the first error is raised. |
 | `sweepAfter` | number? | New entries before the first sweep, and the fewest between two (default 64). |
 
 | Method | |
@@ -697,7 +697,7 @@ Iterate it with `for c, value in map do`. A map is a [handle](#handles).
 
 ```lua
 local states = Helpers.componentMap({ onDrop = function(c, st)
-    st.task:Cancel()
+    task.cancel(st.task)
 end })
 
 local function stateOf(c)
@@ -720,7 +720,7 @@ print(Helpers.count({ a = 1, b = 2, [10] = 3 })) --> 3
 
 ### `Helpers.freeze(t): table`
 
-A read-only view of `t`: reads, `#` and iteration go through to `t`, and to read-only views
+A read-only view of `t`: reads, `#`, and iteration go through to `t`, and to read-only views
 of the tables inside it; every write raises `<key> is read-only`. `t` itself stays as it
 was, so the mod that owns it can still change it, and the view shows the change. Frozen
 tables and values that aren't tables come back as they are.
@@ -1014,13 +1014,13 @@ return {
 require("@lib_helpers/define/rules").define("example", "limits", require("./limits_rule"))
 ```
 
-`Rules.define(mod, id, spec)` defines the rule `<mod>:<id>`. `name`, `summary` and the
-optional `tags`, `tab`, `category`, `icon` (a Font Awesome icon name) and `hideInCatalog`
+`Rules.define(mod, id, spec)` defines the rule `<mod>:<id>`. `name`, `summary`, and the
+optional `tags`, `tab`, `category`, `icon` (a Font Awesome icon name), and `hideInCatalog`
 place it in the Edit Game rule catalog. Each field has a `name`, a `type` (such as
-`"boolean"`, `"integer"`, `"number"` or `"string"`), a `default`, a `displayName` and an
-optional `tooltip`; any other field settings, such as `min`, `max` or `unit`, are copied
+`"boolean"`, `"integer"`, `"number"`, or `"string"`), a `default`, a `displayName`, and an
+optional `tooltip`; any other field settings, such as `min`, `max`, or `unit`, are copied
 onto the field. Localization keys use your mod's namespace: the id, `<id>_summary`,
-`<id>_tags`, `<id>_<field>` in lowercase and `<id>_<field>_tip`.
+`<id>_tags`, `<id>_<field>` in lowercase, and `<id>_<field>_tip`.
 
 `Helpers.rule(id, fields)` returns a function that gives the rule's values by field name,
 for `fields`, a list of `{ name, default }` such as the spec's `fields`: the fields of the
@@ -1269,7 +1269,7 @@ Tests that wait for later ticks in `T.spawn` give `<modId>: running` in either m
 the same mod gives `<modId>: already running`. A mod with no tests registered gives
 `<modId>: no tests (the mod isn't loaded, or registers none with Helpers.addTests)`.
 
-A run ends early, with a failure, its summary announced and its `T.spawn` tasks canceled,
+A run ends early, with a failure, its summary announced, and its `T.spawn` tasks canceled,
 when:
 
 - it is still going `timeout` seconds after it started (60 by default), as when a

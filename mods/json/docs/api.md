@@ -76,7 +76,7 @@ print(Json.encode(obj), table.concat(Json.keys(obj), ",")) --> {"z":1,"y":2}	z,y
 
 ### `Json.typeOf(v)`, `Json.isNull(v)`, `Json.isArray(v)`, `Json.isObject(v)`
 
-`typeOf` returns `"null"`, `"boolean"`, `"number"`, `"string"`, `"array"` or `"object"`, or
+`typeOf` returns `"null"`, `"boolean"`, `"number"`, `"string"`, `"array"`, or `"object"`, or
 `nil` for a value JSON can't hold.
 
 ### `Json.keys(obj)`, `Json.arrayLength(list)`
@@ -91,7 +91,7 @@ list's length, and raises a TypeError when the list has holes or other keys.
 Reads JSON text, as `JSON.parse` does. Returns the value.
 
 - Accepts exactly what `JSON.parse` accepts: no comments, no trailing commas, no single
-  quotes, no `NaN`. Spaces, tabs and line breaks around values are allowed; any other
+  quotes, no `NaN`. Spaces, tabs, and line breaks around values are allowed; any other
   character there, a byte order mark included, is a SyntaxError.
 - Bytes that aren't valid UTF-8 are kept as they are, not refused.
 - A key that appears twice keeps its last value, in its first position.
@@ -187,7 +187,7 @@ isn't defined.
 | Option | | |
 |---|---|---|
 | `maxSteps` | number | Step budget for compiling, four steps per token and per part of the filter (default `Json.limits.steps`). Past it, a Budget error. |
-| `maxFilterDepth` | number | How deep brackets, pipes and operators may nest (default `Json.limits.filterDepth`). Past it, a RangeError. |
+| `maxFilterDepth` | number | How deep brackets, pipes, and operators may nest (default `Json.limits.filterDepth`). Past it, a RangeError. |
 | `maxFilterBytes` | number | The longest filter text (default `Json.limits.filterBytes`). Past it, a RangeError, before any work. |
 
 Pass the steps to `q:run` as `spentSteps` to count them in the run's budget.
@@ -218,7 +218,7 @@ local q = Json.compile(".items[] | select(.count > 1) | .name")
 local res = q:run(Json.decode('{"items": [{"name": "brick", "count": 3}, {"name": "plate", "count": 1}]}'))
 print(#res, res[1]) --> 1	brick
 local r2, steps = q:run({ items = { { name = "x", count = 2 } } })
-print(r2[1], steps) --> x	19
+print(r2[1], steps) --> x	21
 ```
 
 Errors:
@@ -226,7 +226,7 @@ Errors:
 - a QueryError when the filter raises one (a jq error, or `error(...)`): `message` is the
   text jq would print, `value` the raised value;
 - a Budget error past `maxSteps`, or when the query's regex searches together take more than
-  twice `maxSteps` regex steps; a RangeError past `maxResults`, `maxBytes` or the
+  twice `maxSteps` regex steps; a RangeError past `maxResults`, `maxBytes`, or the
   nesting limit;
 - each carries `results`, the results made before the error.
 
@@ -259,7 +259,7 @@ print(Json.encode(Json.query("[limit(3; range(10))]", Json.null, { maxSteps = 10
 ### `Json.compare(a, b)`
 
 Compares two values in jq's order (null, false, true, numbers, strings, arrays, objects)
-and returns -1, 0 or 1.
+and returns -1, 0, or 1.
 
 ```lua
 print(Json.compare(1, "a"), Json.compare({ 1, 2 }, { 1 }), Json.compare(Json.null, false)) --> -1	1	-1
@@ -269,7 +269,7 @@ print(Json.compare(1, "a"), Json.compare({ 1, 2 }, { 1 }), Json.compare(Json.nul
 
 Sets the regex engine the regex builtins use: regex's API, which json requires
 itself when regex is loaded. Without one, `test`, `match`, `capture`, `scan`,
-`splits`, `split/2`, `sub` and `gsub` raise `test needs the regex mod`.
+`splits`, `split/2`, `sub`, and `gsub` raise `test needs the regex mod`.
 
 ## Limits
 
@@ -283,9 +283,9 @@ rather than change the table.
 | `depth` | 512 | Arrays and objects inside each other. |
 | `textBytes` | 1,048,576 | The longest JSON text `decode` reads. |
 | `outputBytes` | 1,048,576 | The longest JSON text `encode` writes, and the longest string a query makes. |
-| `steps` | 2,000,000 | Query steps per call, compiling included, at most about 300 ms. |
+| `steps` | 2,000,000 | Query steps per call, compiling included, usually 100 to 400 ms. |
 | `results` | 10,000 | Query results per call. |
-| `filterDepth` | 256 | Brackets, pipes and operators inside each other in a filter. |
+| `filterDepth` | 256 | Brackets, pipes, and operators inside each other in a filter. |
 | `filterBytes` | 65,536 | The longest filter text `compile` takes. |
 
 ```lua

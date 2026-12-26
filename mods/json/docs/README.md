@@ -8,11 +8,11 @@ JSON adds seven gates in the **Text - JSON** category and a Lua API for server L
 - a codec that reads and writes JSON text as JavaScript's `JSON.parse` and
   `JSON.stringify` do, with the same error messages and positions;
 - queries in the [jq](https://jqlang.org/manual/) language: paths, pipes, `select`, `map`,
-  `reduce`, `def` and 130 builtins, with jq 1.8's results and error messages;
+  `reduce`, `def`, and 130 builtins, with jq 1.8's results and error messages;
 - quote and unquote for single JSON strings.
 
 With JSON installed, the [SQL Database](../../sql/docs/README.md) mod's SQL also gets
-SQLite's JSON functions: `json_extract`, `->`, `->>` and others.
+SQLite's JSON functions: `json_extract`, `->`, `->>`, and others.
 
 The engine is written in Luau.
 
@@ -63,7 +63,7 @@ In the define stage, require the same API in your `define.luau` or `updates.luau
 local Json = require("@json/server/api")
 ```
 
-The regex builtins (`test`, `match`, `sub` and the rest) use
+The regex builtins (`test`, `match`, `sub`, and the rest) use
 [regex](../../regex/docs/README.md) when it is loaded. json lists it as an optional
 dependency; without it they fail with `test needs the regex mod`.
 
@@ -72,7 +72,7 @@ dependency; without it they fail with `test needs the regex mod`.
 - **Pure gates** (JSON Quote and JSON Unquote) have no Exec. They work out their
   outputs again whenever an input changes, and also when a world loads.
 - **Exec gates** (the other five) run when **Exec** is pulsed. A gate that writes an
-  Array Var or a Map Var writes it, sets its other outputs and pulses **Exec Out** on
+  Array Var or a Map Var writes it, sets its other outputs, and pulses **Exec Out** on
   the next tick, since the game does not let a gate change a variable while it runs. A
   gate wired after **Exec Out** always sees the new values.
 - When something goes wrong (bad JSON, a bad filter, a value that doesn't fit),
@@ -136,11 +136,11 @@ Runs a jq filter on JSON text.
 | Results | Array Var Ref in | Filled with every result as JSON text, in order. |
 | Result | string out | The first result as JSON text; empty when there are none. A string result keeps its quotes. |
 | Count | integer out | How many results the filter gave. `empty` and `select` can give 0. |
-| Error | string out | The bad JSON, bad filter or query error, or empty. |
+| Error | string out | The bad JSON, bad filter, or query error, or empty. |
 
 Results are written as `jq -c` writes them: on one line, keys in the order the filter
-made them, NaN as `null`. A filter can't break a gate: past 50,000 steps of work (a few
-milliseconds) it fails with `query too complex: it took more than 50000 steps` (see
+made them, NaN as `null`. A filter that takes more than 50,000 steps of work (usually a few
+milliseconds) fails with `query too complex: it took more than 50000 steps` (see
 [Limits](#limits)). Owners that
 [lib_helpers restricts](../../lib_helpers/docs/README.md#limits) get 20,000 steps.
 A filter longer than 4,096 bytes fails before any work:
@@ -160,7 +160,7 @@ Writes the elements of an Array Var as a JSON array.
 | Error | string out | Why it failed, or empty. |
 
 Text becomes JSON strings, numbers and integers JSON numbers (integers keep every digit),
-and booleans `true` and `false`. Other element types (Vector, Color and the rest) and
+and booleans `true` and `false`. Other element types (Vector, Color, and the rest) and
 NaN or infinite numbers fail: `element 3 is a Vector3, which JSON can't hold`. An array
 of more than 16,383 elements can't fit a text field as JSON, so it fails at once, before
 any JSON is written:
@@ -177,7 +177,7 @@ Reads a JSON array into an Array Var.
 | Count | integer out | How many elements were written. |
 | Error | string out | Why it failed, or empty. |
 
-An Array Var holds one type, so the elements must be all strings, all numbers or all
+An Array Var holds one type, so the elements must be all strings, all numbers, or all
 booleans (see [Values in variables](#values-in-variables)).
 
 ### Map To JSON
@@ -210,7 +210,7 @@ Reads a JSON object into a Map Var.
 | Count | integer out | How many entries were written. |
 | Error | string out | Why it failed, or empty. |
 
-The values must be all strings, all numbers or all booleans. A key that appears twice
+The values must be all strings, all numbers, or all booleans. A key that appears twice
 keeps its last value, as in `JSON.parse`.
 
 ## Values in variables
@@ -226,7 +226,7 @@ change them:
 | all booleans | booleans |
 | all numbers, each written as a whole number that fits an integer (`3`, `-12`, `9007199254740993`) | integers, every digit kept |
 | all numbers, otherwise (`1.5`, `1e3`, `20000000000000000000`) | numbers (doubles) |
-| a mix of the above, `null`, an array or an object | an error, such as `element 2 is text, but element 1 is a number; an Array Var holds one type` |
+| a mix of the above, `null`, an array, or an object | an error, such as `element 2 is text, but element 1 is a number; an Array Var holds one type` |
 
 An empty JSON array or object empties the variable.
 
@@ -292,12 +292,12 @@ The math builtins missing are `isfinite`, `acosh`, `asinh`, `atanh`, `cbrt`, `co
 
 | Limit | Gates | Lua default | What happens past it |
 |---|---|---|---|
-| Query steps, compiling a new filter included | 50,000 (3 to 10 ms); 20,000 for restricted owners | 2,000,000 (`Json.limits.steps`) | Budget error: `query too complex: it took more than 50000 steps`. |
+| Query steps, compiling a new filter included | 50,000 (usually 3 to 10 ms); 20,000 for restricted owners | 2,000,000 (`Json.limits.steps`) | Budget error: `query too complex: it took more than 50000 steps`. |
 | Filter nesting | 256 levels | 256 (`Json.limits.filterDepth`) | RangeError: `filter is nested more than 256 levels deep`. |
 | Filter length | 4,096 bytes | 65,536 bytes (`Json.limits.filterBytes`) | RangeError before any work: `filter is 5000 bytes, more than the 4096 a filter may be`. |
 | Compiled filters kept | 256 filters and 262,144 bytes of filter text, shared with Lua calls | the same | The cache starts over; a filter compiles again on its next run. |
 | Query results | 10,000 | 10,000 | RangeError. |
-| Matches of one pattern in one call (`match`, `scan`, `splits`, `sub` and the rest with `g`) | 10,000 | the query's results limit | RangeError: `a pattern matched more than 10000 times`. |
+| Matches of one pattern in one call (`match`, `scan`, `splits`, `sub`, and the rest with `g`) | 10,000 | the query's results limit | RangeError: `a pattern matched more than 10000 times`. |
 | Query results as JSON text, together | 1 MiB | none | RangeError: `the first 40 results are 1050000 bytes together, more than the 1048576 one run may give`. |
 | Text a query makes (one string) | 1 MiB | 1 MiB (`Json.limits.outputBytes`) | RangeError. |
 | JSON text read | 32,768 bytes (a field) | 1 MiB (`Json.limits.textBytes`) | RangeError. |
@@ -309,22 +309,27 @@ The math builtins missing are `isfinite`, `acosh`, `asinh`, `atanh`, `cbrt`, `co
 
 ### Step budget
 
-Every query counts its work in steps: about one per value it makes or looks at, plus
-one per element copied, per two bytes read or written as JSON text, and per 32 bytes of
-text a function such as `ascii_downcase`, `length`, `test` or a slice reads. Compiling a
-filter that hasn't been compiled before counts too, four steps per token and per part of
-the filter, since compiling takes about four times as long per token as a run takes per
-step: a 4,096-byte filter costs up to about 32,000 steps and 3 ms. The engine runs
-5,000 to 19,000 steps per millisecond, so the gates' 50,000 steps cost 3 to 10 ms at
-most, and the Lua default of 2,000,000 costs at most about 300 ms (hostile filters such
-as `[range(1e9)]`, `def f: [., .] | f; 0 | f` or sorting 3,000 large arrays all stop
-there). Ordinary filters use far fewer: `.[] | select(.score > 50) | .name` over 260
-objects (27 KB) takes about 2,500 steps.
+Every query counts its work in steps: about one for each value a part of the filter makes
+or looks at, plus one per element copied, per name in a pattern such as `. as [$x, $y]`,
+per two bytes read or written as JSON text, and per 32 bytes of text a function such as
+`ascii_downcase`, `length`, `test`, or a slice reads. A part that only hands a value on,
+such as `select` or the parameter of a `def`, takes a quarter step. An error costs 30,
+even when `try` or `?` catches it. Compiling a filter that hasn't been compiled before
+counts too, four steps per token and per part of the filter, so a 4,096-byte filter costs
+up to about 41,000 steps.
+
+Most filters run 5,000 to 19,000 steps per millisecond, so the gates' 50,000 steps take
+about 3 to 10 ms, and up to about 30 ms for unusual filters, such as one that does
+thousands of regex searches. The Lua default of 2,000,000 steps usually takes 100 to 400
+ms. Filters without an end, such as `[range(1e9)]` or `def f: [., .] | f; 0 | f`, stop
+there. Ordinary filters use far fewer: in a JSON Query gate,
+`.[] | select(.score > 50) | .name` over 260 objects (27 KB) takes about 2,300 steps.
 
 Searches with `test`, `match`, and the other regex functions have a budget of their own,
 shared by the whole query: two regex steps for each query step it may take, so 100,000 in a
 gate. Past it, the query fails with `Pattern too complex for this input`. Each different
-pattern also counts 100 query steps, plus 4 per byte.
+pattern also counts 100 query steps, plus 4 per byte. Each search counts 3 query steps, and
+each match it finds counts one for each group in the pattern.
 
 ### Time per tick
 
@@ -348,17 +353,17 @@ defaults apply. A change takes effect within half a second.
 
 With a 27 KB array of 260 objects:
 
-| Work | Time | Throughput |
+| Work | Time | Speed or steps |
 |---|---|---|
 | `Json.decode` | 1.6 ms | 17 KB/ms |
 | `Json.encode` | 1.6 ms | 16 KB/ms |
 | `Json.encode`, indent 2 | 1.8 ms | 15 KB/ms |
 | `Json.quote` of 27 KB of text | 0.65 ms | 40 KB/ms |
-| query `map(.score) \| add` | 0.11 ms | 19,000 steps/ms |
-| query `.[] \| select(.score > 50) \| .name` | 0.20 ms | 12,500 steps/ms |
-| query `[.[] \| {name, s: (.score * 2)}]` | 0.46 ms | 8,000 steps/ms |
-| query `group_by(.team) \| map(length)` | 0.74 ms | 5,600 steps/ms |
-| query `[paths] \| length` | 2.2 ms | 4,900 steps/ms |
+| query `map(.score) \| add` | 0.11 ms | 1,600 steps |
+| query `.[] \| select(.score > 50) \| .name` | 0.20 ms | 2,100 steps |
+| query `[.[] \| {name, s: (.score * 2)}]` | 0.46 ms | 3,100 steps |
+| query `group_by(.team) \| map(length)` | 0.74 ms | 8,100 steps |
+| query `[paths] \| length` | 2.2 ms | 18,200 steps |
 | compiling a new filter | 0.014 ms | |
 
 Compiled filters are cached (up to 256 of them, and 262,144 bytes of filter text), so a

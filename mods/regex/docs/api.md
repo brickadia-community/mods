@@ -337,6 +337,9 @@ the first two values `fn` returns. Use it to cap a loop, such as one over `Regex
 - `options` (table, optional): `steps` and `outputBytes` for the calls inside, in place
   of [`Regex.limits`](#regexlimits). Leave it out to call `Regex.budget(fn, ...)`.
 - A budget inside another budget shares the outer one's steps.
+- `fn` can wait. Calls other scripts make meanwhile have their own budget, but if one of them is
+  still waiting when `fn` goes on, the rest of `fn`'s calls may each get a new one.
+- Calls in a coroutine or task that `fn` starts don't share the budget. Each gets its own.
 
 ```lua
 local words = {}

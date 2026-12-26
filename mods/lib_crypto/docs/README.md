@@ -3,7 +3,7 @@
 Share code: `y4g-a7r-55e`.
 View [In-Game](steam://run/2199420//?galleryMod=y4g-a7r-55e) or in the [Gallery](https://brickadia.com/gallery/y4g-a7r-55e).
 
-Hashes, MACs, key derivation and authenticated encryption, written in pure Luau for server
+Hashes, MACs, key derivation, and authenticated encryption, written in pure Luau for server
 scripts: SHA-256, SHA-512, HMAC, HKDF, PBKDF2, ChaCha20, XChaCha20, Poly1305, the two
 ChaCha20-Poly1305 AEADs, CRC-32, and hex and base64 text, plus MD5 and SHA-1 as
 [legacy hashes](api.md#legacy-hashes) for formats that need them. Inputs are strings or

@@ -2,6 +2,8 @@
 -- CRC-32 (IEEE 802.3 / ISO 3309, reflected polynomial 0xEDB88320). A checksum
 -- against accidents only: anyone can forge a matching value.
 
+local Helpers = require("@lib_helpers/server/api")
+
 local Bytes = require("./bytes")
 
 local bxor, rshift, bnot = bit32.bxor, bit32.rshift, bit32.bnot
@@ -37,7 +39,7 @@ end
 local function crc32(v, crc: number?): number
 	local b = Bytes.buf(v)
 	local n = blen(b)
-	local c = bnot(crc or 0)
+	local c = bnot(if crc == nil then 0 else Helpers.plain(crc))
 	local i = 0
 	while i + 4 <= n do
 		-- The CRC is reflected, so a little-endian word lines up with it.

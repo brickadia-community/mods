@@ -46,6 +46,7 @@ local partTypes = nil
 
 local Api = {}
 local regex, json, pack, datetime, id = nil, nil, nil, nil, nil
+local tasks = nil
 -- The storage of each Map Var and SQL Table Storage brick, and the database of each
 -- component. The game's Luau has no
 -- ephemerons, so an entry whose value refers to its key never goes by itself: sweep drops
@@ -68,6 +69,7 @@ local function current()
 		Database.setPack(pack)
 		Database.setDatetime(datetime)
 		Database.setId(id)
+		Database._setTasks(tasks)
 		table.clear(storages)
 		table.clear(dbs)
 		engine = Database._instance()
@@ -100,6 +102,50 @@ function Api.setId(api)
 	current().setId(api)
 end
 
+-- How the callbacks of table:onChange run: each in a task of its own, so that it can wait.
+-- The game disconnects a mod's hooks when it reloads or unloads the mod, so a hook that does
+-- nothing, made while the mod adds its callback, tells whether the mod's code still runs. An
+-- event handler can't make hooks: there, the hook is made right after it.
+tasks = {
+	spawn = function(fn)
+		task.spawn(fn)
+	end,
+	log = Helpers.logger(),
+	owner = function()
+		local Type = Content.Component.Get(TABLE)
+		local sub, stopped = nil, false
+		local function hook()
+			if not stopped then
+				sub = Type.Detached:Observe(function() end)
+			end
+		end
+		if Type and not pcall(hook) then
+			pcall(task.defer, function()
+				pcall(hook)
+			end)
+		end
+		return {
+			alive = function(): boolean
+				return sub == nil or sub.alive ~= false
+			end,
+			stop = function()
+				stopped = true
+				if sub then
+					local s = sub
+					sub = nil
+					-- an event handler can't disconnect one either
+					if not pcall(s.Disconnect, s) then
+						pcall(task.defer, function()
+							pcall(s.Disconnect, s)
+						end)
+					end
+				end
+			end,
+		}
+	end,
+}
+Database._setTasks(tasks)
+
 -- Whether lib_pack is loaded, which compressed pages need.
 function Api.hasPack(): boolean
 	return pack ~= nil
@@ -113,6 +159,17 @@ end
 
 local typeName, alive = Helpers.typeName, Helpers.alive
 Api.typeName = typeName
+
+-- typeName of a component that is there, which never changes, kept as long as the component.
+local kinds = setmetatable({}, { __mode = "k" })
+local function kindOf(component): string?
+	local kind = kinds[component]
+	if kind == nil then
+		kind = typeName(component)
+		kinds[component] = kind
+	end
+	return kind
+end
 
 -- Entries made since the last sweep, and how many make the next one: about as many as were
 -- left, so a sweep costs a constant amount per entry made.
@@ -197,31 +254,52 @@ local function storageFor(component)
 end
 Api.storageFor = storageFor
 
+local function outputWires(component)
+	return component.outputWires
+end
+
+-- Reads of a SQL Table gate's fields, for pcall: one of a gate that is gone raises.
+local function wiredStorage(tableGate)
+	return tableGate.Storage
+end
+local function wiredDatabase(tableGate)
+	return tableGate.Database
+end
+local function tableNameOf(tableGate)
+	return tableGate.TableName
+end
+local function compressOn(tableGate)
+	return tableGate.Compress
+end
+
 -- The Map Var or SQL Table Storage brick wired into a SQL Table gate's Storage input, or nil.
 local function storageOf(tableGate)
-	local ok, s = pcall(function()
-		return tableGate.Storage
-	end)
-	if ok and s ~= nil and alive(s) and isStorage(s) then
-		return s
+	local ok, s = pcall(wiredStorage, tableGate)
+	if ok and s ~= nil and alive(s) then
+		local kind = kindOf(s)
+		if kind == "MapVar" or kind == STORE then
+			return s
+		end
 	end
 	return nil
 end
 Api.storageOf = storageOf
 
--- The SQL Table gates whose Storage input is wired from storage component s.
+-- The SQL Table gates whose Storage input is wired from storage component s, a Map Var or a
+-- SQL Table Storage brick.
 local function tableGatesOf(s)
 	local out = {}
-	local ok, wires = pcall(function()
-		return s.outputWires
-	end)
+	local ok, wires = pcall(outputWires, s)
 	if not ok or type(wires) ~= "table" then
 		return out
 	end
 	for _, w in wires do
 		local t = w.target
-		if t and alive(t) and typeName(t) == TABLE and storageOf(t) == s then
-			table.insert(out, t)
+		if t and kindOf(t) == TABLE then
+			local read, wired = pcall(wiredStorage, t)
+			if read and wired == s then
+				table.insert(out, t)
+			end
 		end
 	end
 	return out
@@ -248,20 +326,18 @@ Api.isTableStorage = isTableStorage
 
 -- Whether a SQL Table gate's table is compressed: when the gate's Compress is on, or the
 -- Compress of any other SQL Table gate on the same storage, so that gates that disagree
--- don't switch the table's form back and forth.
-local function compressOf(tableGate, mv): boolean
-	local function on(t)
-		local ok, v = pcall(function()
-			return t.Compress
-		end)
-		return ok and v == true
-	end
-	if on(tableGate) then
+-- don't switch the table's form back and forth. gates can give tableGatesOf(mv).
+local function compressOf(tableGate, mv, gates: { any }?): boolean
+	local ok, on = pcall(compressOn, tableGate)
+	if ok and on == true then
 		return true
 	end
-	for _, t in tableGatesOf(mv) do
-		if t ~= tableGate and on(t) then
-			return true
+	for _, t in gates or tableGatesOf(mv) do
+		if t ~= tableGate then
+			ok, on = pcall(compressOn, t)
+			if ok and on == true then
+				return true
+			end
 		end
 	end
 	return false
@@ -270,18 +346,17 @@ Api.compressOf = compressOf
 
 -- The slot of a SQL Table gate. packOf, when given, keeps each storage's compressOf, which
 -- is the same for every gate on that storage, so a database with many gates on one storage
--- reads that storage's wires once.
-local function slotOf(tableGate, packOf: { [any]: boolean }?)
-	local mv = storageOf(tableGate)
+-- reads that storage's wires once. mv and gates can give storageOf the gate and tableGatesOf
+-- that storage.
+local function slotOf(tableGate, packOf: { [any]: boolean }?, mv: any, gates: { any }?)
+	mv = mv or storageOf(tableGate)
 	if not mv then
 		return nil
 	end
-	local ok, name = pcall(function()
-		return tableGate.TableName
-	end)
+	local ok, name = pcall(tableNameOf, tableGate)
 	local compress = packOf and packOf[mv]
 	if compress == nil then
-		compress = compressOf(tableGate, mv)
+		compress = compressOf(tableGate, mv, gates)
 		if packOf then
 			packOf[mv] = compress
 		end
@@ -300,9 +375,7 @@ local function tablesOf(hub)
 	for _, w in hub.outputWires do
 		local t = w.target
 		if t and not seen[t] and alive(t) and typeName(t) == TABLE then
-			local ok, d = pcall(function()
-				return t.Database
-			end)
+			local ok, d = pcall(wiredDatabase, t)
 			if ok and d == hub then
 				seen[t] = true
 				table.insert(out, t)
@@ -312,6 +385,112 @@ local function tablesOf(hub)
 	return out
 end
 Api.tablesOf = tablesOf
+
+-- The slots of the tables behind a SQL Database gate.
+local function hubSlots(hub)
+	local slots, packOf = {}, {}
+	for _, t in tablesOf(hub) do
+		local s = slotOf(t, packOf)
+		if s then
+			table.insert(slots, s)
+		end
+	end
+	return slots
+end
+
+-- The storages behind a SQL Database gate, in the order of hubSlots, up to the most tables a
+-- database holds. The wires and the Storage of a gate that is gone read as empty, and its
+-- Database raises.
+local function readStorages(hub)
+	local out, n, most = {}, 0, Database.limits.tables
+	for _, w in hub.outputWires do
+		local t = w.target
+		if t and (kinds[t] or kindOf(t)) == TABLE and t.Database == hub then
+			local s = t.Storage
+			if s then
+				local storage = storages[s]
+				if not storage then
+					local kind = kindOf(s)
+					if kind ~= "MapVar" and kind ~= STORE then
+						continue
+					end
+					storage = storageFor(s)
+				end
+				n += 1
+				out[n] = storage
+				if n >= most then
+					break
+				end
+			end
+		end
+	end
+	return out
+end
+
+-- readStorages, also while one of the gates is being deleted.
+local function hubStorages(hub)
+	local ok, out = pcall(readStorages, hub)
+	if not ok then
+		out = {}
+		for i, slot in hubSlots(hub) do
+			if i <= Database.limits.tables then
+				out[i] = slot.storage
+			end
+		end
+	end
+	return out
+end
+
+-- The storages behind each SQL Database gate that gates, the SQL Table gates of a table, are
+-- wired to: there the foreign keys of a database of that table alone find other tables.
+local function storagesAround(gates)
+	local out, seen = {}, nil
+	for _, t in gates do
+		local ok, hub = pcall(wiredDatabase, t)
+		if ok and hub ~= nil and alive(hub) and kindOf(hub) == HUB then
+			if not seen then
+				seen = {}
+			elseif seen[hub] then
+				continue
+			end
+			seen[hub] = true
+			table.insert(out, hubStorages(hub))
+		end
+	end
+	return out
+end
+
+local function readKeyless(gates, states): boolean
+	for _, tableGate in gates do
+		local hub = tableGate.Database
+		if hub then
+			for _, w in hub.outputWires do
+				local t = w.target
+				local kind = t and kinds[t]
+				if kind == TABLE then
+					local s = t.Storage
+					if s then
+						local st = states[s]
+						if not st or st.refs ~= false then
+							return false
+						end
+					end
+				elseif t and not kind then
+					return false
+				end
+			end
+		end
+	end
+	return true
+end
+
+-- Whether no table of storagesAround(gates) has a foreign key, as far as was read. It is
+-- false when it can't tell. Each DELETE through a SQL Table gate asks this, so it reads as
+-- little of each gate as it can. states has what was read of each storage component.
+local function keyless(gates, states): boolean
+	local ok, none = pcall(readKeyless, gates, states)
+	return ok and none
+end
 
 -- A database over the tables behind a SQL Database gate, a SQL Table gate, a Map Var or a SQL
 -- Table Storage brick. The same component always gives the same database. Returns nil and a
@@ -326,35 +505,52 @@ function Api.attach(component, options)
 		return db
 	end
 	local kind = typeName(component)
+	-- a listener on one of its tables ends when the component is gone
+	local function there(): boolean
+		return alive(component)
+	end
 	if kind == HUB then
 		db = Db.new({
+			alive = there,
 			slots = function()
-				local slots, packOf = {}, {}
-				for _, t in tablesOf(component) do
-					local s = slotOf(t, packOf)
-					if s then
-						table.insert(slots, s)
-					end
-				end
-				return slots
+				return hubSlots(component)
 			end,
 		}, options)
 	elseif kind == TABLE then
+		-- the SQL Table gates on the same storage, as slots last read them
+		local gates = {}
 		db = Db.new({
+			alive = there,
 			slots = function()
-				local s = slotOf(component)
-				if s then
-					s.any = s.name == nil
-					return { s }
+				local mv = storageOf(component)
+				if not mv then
+					gates = {}
+					return {}
 				end
-				return {}
+				gates = tableGatesOf(mv)
+				local s = slotOf(component, nil, mv, gates)
+				s.any = s.name == nil
+				return { s }
+			end,
+			around = function()
+				return storagesAround(gates)
+			end,
+			keyless = function(states)
+				return keyless(gates, states)
 			end,
 		}, options)
 	elseif kind == "MapVar" or kind == STORE then
 		local storage = storageFor(component)
 		db = Db.new({
+			alive = there,
 			slots = function()
 				return { { storage = storage, any = true } }
+			end,
+			around = function()
+				return storagesAround(tableGatesOf(component))
+			end,
+			keyless = function(states)
+				return keyless(tableGatesOf(component), states)
 			end,
 		}, options)
 	else
@@ -416,7 +612,18 @@ end
 -- database.luau's open and inspect, taking a SQL Table Storage brick as well as a Map Var.
 function Api.open(spec, options)
 	local s = spec and spec.storage
-	if s ~= nil and type(s) ~= "table" then
+	-- the component of the storage, whose wires say where its foreign keys find other tables
+	local component = if type(s) == "table" then s.key else s
+	if component ~= nil and isStorage(component) then
+		spec = table.clone(spec)
+		spec.storage = asStorage(s)
+		spec.around = function()
+			return storagesAround(tableGatesOf(component))
+		end
+		spec.keyless = function(states)
+			return keyless(tableGatesOf(component), states)
+		end
+	elseif s ~= nil and type(s) ~= "table" then
 		spec = table.clone(spec)
 		spec.storage = asStorage(s)
 	end

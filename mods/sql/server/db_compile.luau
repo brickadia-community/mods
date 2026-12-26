@@ -881,6 +881,9 @@ function M.make(P)
 				return v
 			end
 		elseif k == "param" then
+			if ctx.check then
+				failAt(n.s, "parameters prohibited in CHECK constraints")
+			end
 			local v = paramValue(ctx.params, n)
 			return function()
 				return v
@@ -1449,11 +1452,22 @@ function M.make(P)
 				end
 				return get
 			end
-			local f = FUNCS[name]
-			if not f then
+			local fn = FUNCS[name]
+			if not fn then
 				failAt(n.s, "no such function: %s", name)
 			end
 			local vol = VOLATILE[name]
+			-- a CHECK constraint must give the same answer for a row each time; a call that may
+			-- read the clock or a time zone fails when it does (see db_dates.luau)
+			local pure = ctx.check and vol
+			if pure and (vol == true or vol(n, true)) then
+				failAt(n.s, "non-deterministic use of %s() in a CHECK constraint", name)
+			end
+			local f = if pure
+				then function(args, count)
+					return fn(args, count, name)
+				end
+				else fn
 			if vol == true or (vol and vol(n)) then
 				-- a query that calls it, and every query around it, gives other rows each run
 				local s = ctx.scope
@@ -1526,6 +1540,9 @@ function M.make(P)
 			end
 			return call
 		elseif k == "subq" or k == "exists" or k == "insel" then
+			if ctx.check then
+				failAt(n.s, "subqueries prohibited in CHECK constraints")
+			end
 			return P.exec.subquery(n, ctx)
 		end
 		fail("can't evaluate %s", tostring(k))

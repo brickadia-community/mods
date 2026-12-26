@@ -145,11 +145,27 @@ end
 function Values.plain(v)
 	if typeof(v) == "integer" then
 		local n = integer.tonumber(v)
-		if n >= -2 ^ 53 and n <= 2 ^ 53 then
+		-- 2^53 + 1 reads as 2^53 too
+		if n >= -2 ^ 53 and n <= 2 ^ 53 and integer.create(n) == v then
 			return n
 		end
 	end
 	return v
+end
+
+-- One key for an integer and the number equal to it: the number up to 2^53, and past it, where
+-- a number can't hold every integer, the integer.
+local function keyOf(k)
+	if
+		type(k) == "number"
+		and k % 1 == 0
+		and math.abs(k) > 2 ^ 53
+		and k >= -2 ^ 63
+		and k < 2 ^ 63
+	then
+		return integer.create(k)
+	end
+	return Values.plain(k)
 end
 
 -- Deep equality of decoded values: tags and kinds must match, NaN equals NaN, integers and
@@ -204,10 +220,21 @@ local function equal(a, b, depth: number): boolean
 	elseif ka == "null" or ka == "undefined" then
 		return true
 	end
+	-- an integer key and the number it equals are the same key
+	local byKey = b
+	for k in b do
+		if typeof(keyOf(k)) ~= typeof(k) then
+			byKey = {}
+			for key, v in b do
+				byKey[keyOf(key)] = v
+			end
+			break
+		end
+	end
 	local n = 0
 	for k, v in a do
 		n += 1
-		local w = rawget(b, k)
+		local w = byKey[keyOf(k)]
 		if w == nil or not equal(v, w, depth + 1) then
 			return false
 		end

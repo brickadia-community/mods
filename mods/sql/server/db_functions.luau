@@ -14,7 +14,7 @@ function M.make(P)
 	local V = P.values
 	local asReal, charge, compare, I0 = V.asReal, V.charge, V.compare, V.I0
 	local I1, I64, I64N, INT_MAX = V.I1, V.I64, V.I64N, V.INT_MAX
-	local INT_MIN, intFromReal, isInt, kindOf = V.INT_MIN, V.intFromReal, V.isInt, V.kindOf
+	local INT_MIN, isInt, kindOf = V.INT_MIN, V.isInt, V.kindOf
 	local numeric, overTime, textOf, toInt = V.numeric, V.overTime, V.textOf, V.toInt
 	local truthy, wholeNumber = V.truthy, V.wholeNumber
 
@@ -22,10 +22,45 @@ function M.make(P)
 	-- Expressions: compiled to closures over env, where env[i] is the values of source i
 	-- (env[i][0] is its row id) and env.aggv holds a group's aggregate results.
 
+	-- The whole part of a REAL as an INTEGER, at most the largest and at least the smallest one.
+	local function integerPart(r: number)
+		if r ~= r then
+			return I0
+		elseif r >= 9.2233720368547758e18 then
+			return INT_MAX
+		elseif r <= -9.2233720368547758e18 then
+			return INT_MIN
+		end
+		return toInt(if r < 0 then math.ceil(r) else math.floor(r))
+	end
+
+	-- A value as SQLite's sqlite3_value_int64 reads it (CAST AS INTEGER, the bit operators, and
+	-- the integer arguments of functions): text gives the integer at its start, so '1e2' is 1,
+	-- and saturates past the 64-bit range.
+	local function toIntValue(v)
+		if type(v) == "string" then
+			charge(#v)
+			local digits = string.match(v, "^%s*([+-]?%d+)")
+			if not digits then
+				return I0
+			end
+			return integer.fromstring((string.gsub(digits, "^%+", "")))
+		end
+		v = numeric(v)
+		if v == NULL then
+			return NULL
+		end
+		if isInt(v) then
+			return v
+		end
+		return integerPart(v)
+	end
+
 	local function arith(op: string, a, b)
 		if a == NULL or b == NULL then
 			return NULL
 		end
+		local left, right = a, b
 		a, b = numeric(a), numeric(b)
 		if isInt(a) and isInt(b) then
 			if op == "+" then
@@ -89,47 +124,16 @@ function M.make(P)
 			-- as SQLite: a result that isn't a number (Inf - Inf, 0 * Inf) is NULL
 			return if r ~= r then NULL else r
 		end
-		-- % works on the integer parts and gives a REAL
-		local ix, iy =
-			intFromReal(if x < 0 then math.ceil(x) else math.floor(x)),
-			intFromReal(if y < 0 then math.ceil(y) else math.floor(y))
-		if not ix or not iy or iy == I0 then
+		-- % works on the integer parts and gives a REAL; of a text it reads only the integer at
+		-- its start
+		local ix, iy = toIntValue(left), toIntValue(right)
+		if iy == I0 then
 			return NULL
 		end
 		if iy == -I1 then
 			return 0.0
 		end
 		return integer.tonumber(integer.rem(ix, iy))
-	end
-
-	-- A value as SQLite's sqlite3_value_int64 reads it (CAST AS INTEGER, the bit operators, and
-	-- the integer arguments of functions): text gives the integer at its start, so '1e2' is 1,
-	-- and saturates past the 64-bit range.
-	local function toIntValue(v)
-		if type(v) == "string" then
-			charge(#v)
-			local digits = string.match(v, "^%s*([+-]?%d+)")
-			if not digits then
-				return I0
-			end
-			return integer.fromstring((string.gsub(digits, "^%+", "")))
-		end
-		v = numeric(v)
-		if v == NULL then
-			return NULL
-		end
-		if isInt(v) then
-			return v
-		end
-		if v ~= v then
-			return I0
-		end
-		if v >= 9.2233720368547758e18 then
-			return INT_MAX
-		elseif v <= -9.2233720368547758e18 then
-			return INT_MIN
-		end
-		return toInt(if v < 0 then math.ceil(v) else math.floor(v))
 	end
 
 	local function bitop(op: string, a, b)

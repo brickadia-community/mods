@@ -383,6 +383,10 @@ local function checks(part: (() -> ()) -> ())
 			table.insert(list, { c[1] .. " over MAX_BYTES", r == nil and type(msg) == "string" and string.find(msg, "MAX_BYTES", 1, true) ~= nil, true })
 		end
 		local e1, e2, e3 = Crypto.xchacha20poly1305.encrypt(K, N24, over, "")
+		local info = string.rep("x", 40000)
+		table.insert(list, { "hkdf counts info for each block", Crypto.hkdf("sha256", "k", nil, info, 320) == nil, true })
+		table.insert(list, { "hkdf with a long info", Crypto.hkdf("sha256", "k", nil, info, 64) ~= nil, true })
+		table.insert(list, { "pbkdf2 counts the salt for each block", Crypto.pbkdf2("sha256", "k", info, 1, 320) == nil, true })
 		table.insert(list, { "encrypt over MAX_BYTES gives nil, nil, message", e1 == nil and e2 == nil and type(e3) == "string", true })
 	end)
 	-- PBKDF2 work limit

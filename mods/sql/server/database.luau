@@ -13,9 +13,15 @@
 --
 -- A storage holds one table as integer keys and string values (the "db1" format):
 --   key 0   the header: "db1 <name> <writes>", then "col ..." , "unique ..." and "index ..." lines
+--           (and "pk ..." with the columns of a primary key that isn't the row id)
 --   key 1.. pages of rows, one row per line: "<rowid>,<value>,<value>..."
 -- A table whose pages are compressed has the tag "db2" instead, and each of its pages is
--- either as above or "~z" and the page's text as zlib data in Z85.
+-- either as above or "~z" and the page's text as zlib data in Z85. "db3" and "db4" are the
+-- same with an AUTOINCREMENT row id. A table with CHECK constraints has the tag "db5", then
+-- the line "needs ..." with what it uses of those ("packed" and "seq") and "check", and a
+-- "check <column number or 0> <text> [<name>]" line for each constraint. So has one with
+-- foreign keys, with "fkey" in its needs line and an "fkey ..." line for each (see
+-- Tbl:schemaLines in db_storage.luau).
 -- Values are tagged: i42, r1.5, sText (escaped), n (NULL), b1 / b0, v<x>;<y>;<z>, c<r>;<g>;<b>;<a>.
 -- In text, %, comma, space (header only) and control characters are written as %XX.
 --
@@ -27,10 +33,11 @@
 -- db_values (values, conversion, encoding, and statement clocks), db_parser, db_storage
 -- (storages and table state), db_functions (arithmetic, LIKE and GLOB, the scalar functions,
 -- and REGEXP), db_json, db_dates (date and time functions), db_extras (ids and
--- compression), db_compile (aggregates and expressions), db_exec (planning, INSERT,
--- UPDATE, DELETE, and SELECT), and db_schema (CREATE, DROP, and ALTER). A reload of any part
--- rebuilds them all; a database made before it keeps the code it was made with. db_stamp
--- tells this file when a part has loaded again.
+-- compression), db_compile (aggregates and expressions), db_triggers (who listens to which
+-- table, and what changed), db_keys (foreign keys), db_exec (planning, INSERT, UPDATE, DELETE,
+-- and SELECT), and db_schema (CREATE, DROP, and ALTER). A reload of any part rebuilds them all;
+-- a database made before it keeps the code it was made with. db_stamp tells this file when a
+-- part has loaded again.
 
 local Helpers = require("@lib_helpers/server/api")
 local Stamp = require("./db_stamp")
@@ -42,6 +49,8 @@ local JsonFunctions = require("./db_json")
 local Dates = require("./db_dates")
 local Extras = require("./db_extras")
 local Compile = require("./db_compile")
+local Triggers = require("./db_triggers")
+local Keys = require("./db_keys")
 local Exec = require("./db_exec")
 local Schema = require("./db_schema")
 
@@ -73,6 +82,10 @@ local OPEN = Helpers.keep("sql:openTransactions", function()
 	return {}
 end)
 
+-- Who listens to which table, kept the same way, so that a reload loses no listener of a mod
+-- that is still there.
+local TRIGGER_STATE = Helpers.keep("sql:triggers", Triggers.state)
+
 local PAGE_LIMIT = 32700 -- a page never holds more (a stored string keeps 32,768 bytes)
 local MAX_ROWID = 9007199254740991
 
@@ -98,6 +111,7 @@ local LIMITS = {
 	conjuncts = 64, -- AND terms in one WHERE or ON
 	columns = 64, -- columns of a table
 	indexes = 8, -- indexes of a table: UNIQUE and PRIMARY KEY constraints and CREATE INDEX
+	foreignKeys = 8, -- foreign keys of a table, whose own indexes don't count as indexes
 	args = 127, -- arguments of one function call
 	argBytes = 256 * 1024, -- bytes of text the arguments of one function call hold together
 	nodes = 32768, -- terms and operators of one statement
@@ -157,6 +171,8 @@ Database.errorPosition = errPosition
 -- which each build gets
 local regexApi, jsonApi, packApi, datetimeApi, idApi = nil, nil, nil, nil, nil
 local vectorMaker, colorMaker = nil, nil
+-- how callbacks run (Database._setTasks)
+local tasksApi = nil
 
 -- The instance's own part, made after the others: the databases.
 local function makeDatabases(P)
@@ -180,7 +196,9 @@ local function makeDatabases(P)
 	local runSelect, runUpdate = E.runSelect, E.runUpdate
 	local endTransaction, joinLevel, keep, undoLevel =
 		E.endTransaction, E.joinLevel, E.keep, E.undoLevel
-	local isConstraintError = E.isConstraintError
+	local isConstraintError, NEEDS_REGEX = E.isConstraintError, E.NEEDS_REGEX
+	local finishKeys = P.keys.finish
+	local Tr = P.triggers
 	local split = P.parser.split
 	local Sc = P.schema
 	local runAlter, runCreateIndex, runCreateTable, runDropIndex =
@@ -194,6 +212,10 @@ local function makeDatabases(P)
 	DB.__index = DB
 
 	-- provider: { slots = function() -> { { storage, name? } }, create = function(name) -> slot? }
+	-- and for a database of one table, around = function() -> { { storage } }, the storages of
+	-- each database its storage is part of, where its foreign keys find other tables. With
+	-- it, keyless = function(states) -> whether none of those has a foreign key, or false when
+	-- it can't tell; states has the table states by storage key.
 	local function new(provider, options)
 		return setmetatable({
 			provider = provider,
@@ -202,6 +224,8 @@ local function makeDatabases(P)
 			byName = {},
 			missing = {},
 			missingCount = 0,
+			-- where the running statement finds tables for foreign keys (see DB:keyLists)
+			lists = false,
 			-- the open transaction's innermost level, false when none (see DB:transaction and
 			-- the transaction statements)
 			tx = false,
@@ -247,6 +271,8 @@ local function makeDatabases(P)
 			slots = function()
 				return slots
 			end,
+			around = spec.around,
+			keyless = spec.keyless,
 		}, options)
 	end
 
@@ -267,6 +293,7 @@ local function makeDatabases(P)
 	-- Drops what was read from the storage with this key (a Map Var, say, once it is gone).
 	local function forget(key)
 		STATES[key] = nil
+		Tr.dropBox(key)
 		if type(key) == "table" then
 			pcall(rawset, key, STATE_FIELD, nil)
 		end
@@ -282,6 +309,7 @@ local function makeDatabases(P)
 		for key in STATES do
 			if gone(key) then
 				STATES[key] = nil
+				Tr.dropBox(key, true)
 			end
 		end
 	end
@@ -292,6 +320,7 @@ local function makeDatabases(P)
 	DB.TOO_MANY_TABLES = "too many tables: a database holds at most %d"
 
 	function DB:refresh()
+		self.lists = false
 		local slots = self.provider.slots()
 		if #slots > LIMITS.tables then
 			fail(DB.TOO_MANY_TABLES, LIMITS.tables)
@@ -325,6 +354,10 @@ local function makeDatabases(P)
 	-- Every database forgets the names it found missing when any of them makes or drops a table,
 	-- as two databases can share storages.
 	DB.namesVersion = 0
+	-- a table was read that has another name than before
+	function P.nameRead()
+		DB.namesVersion += 1
+	end
 
 	function DB:forgetNames()
 		DB.namesVersion += 1
@@ -377,6 +410,10 @@ local function makeDatabases(P)
 	end
 
 	function DB:findTable(name: string)
+		if self.missingVersion ~= DB.namesVersion then
+			self.byName, self.missing, self.missingCount, self.missingVersion =
+				{}, {}, 0, DB.namesVersion
+		end
 		-- byName's keys are lowercase, so a name found as it is needs no string.lower
 		local lname = name
 		local st = self.byName[name]
@@ -392,9 +429,6 @@ local function makeDatabases(P)
 				end
 				return if st:usable() then found(st) else nil
 			end
-		end
-		if self.missingVersion ~= DB.namesVersion then
-			self.missing, self.missingCount, self.missingVersion = {}, 0, DB.namesVersion
 		end
 		local missing = self.missing[lname]
 		if missing and os.clock() < missing then
@@ -429,6 +463,48 @@ local function makeDatabases(P)
 			checkLock(self, st2)
 		end
 		return if st2:usable() then found(st2) else nil
+	end
+
+	-- The lists of tables foreign keys are looked up in, for the running statement: the
+	-- database's own, or for a database of one table in a storage the game holds, those of the
+	-- SQL Database gates the table is wired to.
+	function DB:keyLists()
+		local lists = self.lists
+		if not lists then
+			local around = self.provider.around
+			if around then
+				lists = around()
+				for _, list in lists do
+					for i, storage in list do
+						list[i] = stateFor(storage)
+					end
+				end
+			else
+				lists = { self.list }
+			end
+			self.lists = lists
+		end
+		return lists
+	end
+
+	-- Reads a table that a statement on another one needs for a foreign key; one that can't be
+	-- read fails, by its name and why it is needed.
+	function DB:readFor(st, why: string)
+		st:sync()
+		if st.lockedBy then
+			checkLock(self, st)
+		end
+		local name = st.name or st.headName or "?"
+		if st.status == "loading" then
+			fail(
+				"query too large: it ran longer than %s ms,\nand was still reading table %s, %s",
+				string.format("%g", if run.clock then run.clock.ms else 0),
+				name,
+				why
+			)
+		elseif st.status == "bad" then
+			fail("can't read table %s, %s:\n%s", name, why, st.error or "?")
+		end
 	end
 
 	function DB:emptySlot(name: string)
@@ -491,11 +567,34 @@ local function makeDatabases(P)
 		calls.rows, calls.bytes = rows, bytes
 	end
 
+	-- Finds the table st changes, into ctx.target, and runs fn(self, st, ctx, res, tx), with a
+	-- regex budget when only that table's CHECK constraints use regex: a statement that uses it
+	-- has one already (ctx.regexOpen).
+	local function onTarget(fn, self, st, ctx, res, tx)
+		local tbl = self:findTable(st.table)
+		ctx.target = tbl
+		if regexApi and not ctx.regexOpen and tbl and tbl:checksUseRegex() then
+			ctx.regexOpen = true
+			regexApi.budget({ steps = ctx.regexSteps, outputBytes = MAX_TEXT }, function()
+				fn(self, st, ctx, res, tx)
+			end)
+		else
+			fn(self, st, ctx, res, tx)
+		end
+	end
+
 	-- The part of DB:run that runs in its pcall; open is the transaction it joins, if any.
 	local function runBody(self, st, ctx, res, tx, open)
 		local k = st.k
 		if RUN[k] then
-			RUN[k](self, st, ctx, res, tx)
+			if k == "insert" or k == "update" then
+				onTarget(RUN[k], self, st, ctx, res, tx)
+			else
+				RUN[k](self, st, ctx, res, tx)
+			end
+			if ctx.keys or ctx.links then
+				finishKeys(self, ctx, tx, ctx.target, res.lastInsertId)
+			end
 			local calls = ctx.calls
 			if calls and res.data then
 				chargeCall(calls, res.data)
@@ -525,13 +624,16 @@ local function makeDatabases(P)
 		elseif k == "createTable" then
 			runCreateTable(self, st, ctx, tx.max)
 		elseif k == "dropTable" then
-			runDropTable(self, st)
+			runDropTable(self, st, ctx, tx)
 		elseif k == "createIndex" then
 			runCreateIndex(self, st)
 		elseif k == "dropIndex" then
 			runDropIndex(self, st)
 		elseif k == "alter" then
-			runAlter(self, st)
+			onTarget(runAlter, self, st, ctx)
+		end
+		if k == "createTable" or k == "dropTable" or k == "alter" then
+			Tr.renamed(st.name or st.table, st.newName)
 		end
 	end
 
@@ -560,6 +662,7 @@ local function makeDatabases(P)
 		.. "open a transaction from Lua, with sql's db:exec or db:transaction"
 	DB.GATE_MANY = "a logic gate runs one statement at a time:\nrun several in one call "
 		.. "from Lua, with sql's db:exec"
+	P.gateMany = DB.GATE_MANY
 	DB.GATE_OPEN = "database is locked:\na transaction opened with BEGIN or SAVEPOINT on this "
 		.. "database hasn't ended"
 	DB.IDLE = "the transaction was rolled back: no statement ran in it for %s ms (maxIdleTime)"
@@ -850,19 +953,30 @@ local function makeDatabases(P)
 			end
 			return res
 		end
-		local ctx = {
-			params = params,
-			scanned = 0,
-			maxScan = opts.maxScan or o.maxScan or D.maxScan,
-			maxResult = opts.maxResult or o.maxResult or D.maxResult,
-			maxResultBytes = opts.maxResultBytes or o.maxResultBytes or D.maxResultBytes,
-			clock = clock,
-			calls = calls,
-		}
-		if opts.checkResult then
-			ctx.checkResult = opts.checkResult
+		local regexSteps = opts.maxRegexSteps or o.maxRegexSteps or D.maxRegexSteps
+		if maxTime and maxTime ~= math.huge then
+			regexSteps =
+				math.min(regexSteps, math.max(1000, math.floor(maxTime * REGEX_STEPS_PER_MS)))
 		end
-		local tx = { t = {}, n = 0, max = opts.maxWrite or o.maxWrite or D.maxWrite }
+		local ctx, tx
+		-- what one run of the statement works with
+		local function start(regexOpen: boolean)
+			ctx = {
+				params = params,
+				regexSteps = regexSteps,
+				regexOpen = regexOpen,
+				scanned = 0,
+				maxScan = opts.maxScan or o.maxScan or D.maxScan,
+				maxResult = opts.maxResult or o.maxResult or D.maxResult,
+				maxResultBytes = opts.maxResultBytes or o.maxResultBytes or D.maxResultBytes,
+				clock = clock,
+				calls = calls,
+				checkResult = opts.checkResult,
+			}
+			tx = { t = {}, n = 0, max = opts.maxWrite or o.maxWrite or D.maxWrite }
+		end
+		local regex = regexApi
+		start(regex ~= nil and st.usesRegex == true)
 		-- reading the wired gates counts toward the statement's time
 		self:refresh()
 		if clock and os.clock() > clock.deadline then
@@ -872,19 +986,31 @@ local function makeDatabases(P)
 		local outer, outerDb, outerCtx = run.clock, run.db, run.ctx
 		run.clock, run.db, run.ctx = clock, self, ctx
 		-- one regex budget for the whole statement, and regex output no longer than a text value
-		local regexSteps = opts.maxRegexSteps or o.maxRegexSteps or D.maxRegexSteps
-		if maxTime and maxTime ~= math.huge then
-			regexSteps =
-				math.min(regexSteps, math.max(1000, math.floor(maxTime * REGEX_STEPS_PER_MS)))
-		end
 		local ok, err
-		local regex = regexApi
-		if regex and st.usesRegex then
+		if ctx.regexOpen then
 			ok, err = pcall(regex.budget, { steps = regexSteps, outputBytes = MAX_TEXT }, function()
 				runBody(self, st, ctx, res, tx, open)
 			end)
 		else
 			ok, err = pcall(runBody, self, st, ctx, res, tx, open)
+		end
+		if err == NEEDS_REGEX then
+			-- a foreign key action came to a CHECK constraint with REGEXP and no budget was
+			-- open: the statement runs again from the start, in one
+			rollback(tx)
+			self.lastInsertId = res.lastInsertId
+			res = { changes = 0, lastInsertId = res.lastInsertId, kind = k, scanned = 0 }
+			start(true)
+			run.ctx = ctx
+			local function again()
+				runBody(self, st, ctx, res, tx, open)
+			end
+			if regex then
+				local limits = { steps = regexSteps, outputBytes = MAX_TEXT }
+				ok, err = pcall(regex.budget, limits, again)
+			else
+				ok, err = pcall(again)
+			end
 		end
 		run.clock, run.db, run.ctx = outer, outerDb, outerCtx
 		if open and OPEN[open.root] then
@@ -894,7 +1020,7 @@ local function makeDatabases(P)
 			rollback(tx)
 			-- OR ROLLBACK: a broken constraint rolls back the whole transaction opened by a
 			-- statement, as in SQLite; inside db:transaction it undoes the statement alone
-			if st.orAction == "rollback" and open and open.kind and isConstraintError(err) then
+			if st.orAction == "rollback" and open and open.kind and isConstraintError(err, ctx) then
 				abortRoot(open.root)
 			end
 			error(err, 0)
@@ -982,8 +1108,9 @@ local function makeDatabases(P)
 	-- only its own changes are undone. Until the transaction ends, other databases that use a
 	-- table it changed fail with "database is locked", and schema statements fail in it.
 	-- Transactions nest at most LIMITS.transactions levels deep, as each level runs fn in a
-	-- coroutine of its own and the C stack has room for only so many.
-	function DB:transaction(fn)
+	-- coroutine of its own and the C stack has room for only so many. clock, for _each, is what
+	-- the commit counts against; its errors are then raised as they are.
+	function DB:transaction(fn, clock)
 		if type(fn) ~= "function" then
 			error("db:transaction takes a function", 2)
 		end
@@ -1042,10 +1169,12 @@ local function makeDatabases(P)
 			endTransaction(root, true, dbClock(self))
 		else
 			local outer = run.clock
-			run.clock = dbClock(self)
+			run.clock = clock or dbClock(self)
 			local ok, err = pcall(endTransaction, root)
 			run.clock = outer
-			if not ok then
+			if not ok and clock then
+				error(err, 0)
+			elseif not ok then
 				error(errText(err), 2)
 			end
 		end
@@ -1117,6 +1246,41 @@ local function makeDatabases(P)
 			return false, errText(res), errPosition(res)
 		end
 		return true, res
+	end
+
+	-- Runs the one statement sql once for each of count tables of parameters, which paramsOf(i)
+	-- gives, in one transaction and within opts.maxTime milliseconds in all. Returns true, or
+	-- with nothing changed false, why, where in sql the error is (a byte index, or nil), and
+	-- which run it came in. As for a trigger in SQLite, the newest row id stays as it was.
+	function DB:_each(sql: string, count: number, paramsOf, opts)
+		local at, last = 0, self.lastInsertId
+		local clock = newClock(opts.maxTime)
+		local ok, err = pcall(function()
+			local text, start = sql, 1
+			if string.find(sql, ";", 1, true) then
+				local pieces, starts = split(sql, clock)
+				if #pieces == 0 then
+					fail("empty statement")
+				elseif #pieces > 1 then
+					fail("%s", DB.GATE_MANY)
+				end
+				text, start = pieces[1], starts[1]
+			end
+			self:transaction(function()
+				for i = 1, count do
+					at = i
+					if os.clock() > clock.deadline then
+						overTime(clock)
+					end
+					runPiece(start, self, text, paramsOf(i), opts, clock.deadline)
+				end
+			end, clock)
+		end)
+		self.lastInsertId = last
+		if ok then
+			return true
+		end
+		return false, errText(err), errPosition(err), at
 	end
 
 	function DB:tableNames(): { string }
@@ -1248,6 +1412,21 @@ local function makeDatabases(P)
 		return runFor(self, sql).values[1][1]
 	end)
 
+	-- Calls callback(event, rows) after each statement that changes rows of the table, once the
+	-- change is saved, on the next tick: event is "insert", "update", or "delete", and each of
+	-- rows has id, old, and new, the row's values by column name before and after (nil where
+	-- there are none), and oldId when an UPDATE changed the id. The table is the one with the
+	-- handle's name, also when it is made later. Returns a function that stops it.
+	Handle.onChange = method(function(self, callback)
+		if type(callback) ~= "function" then
+			fail("table:onChange takes a function")
+		end
+		local w = Tr.onChange(self.db, self.name, callback)
+		return function()
+			Tr.stop(w)
+		end
+	end)
+
 	-- How many rows a table holds outside the open transaction that has changed it: the rows
 	-- it holds less those the transaction added, plus those it removed.
 	local function committedCount(st): number
@@ -1283,11 +1462,29 @@ local function makeDatabases(P)
 		return count
 	end
 
+	-- The names of the other tables a table's foreign keys point at, each once, or nil when it
+	-- has none.
+	local function referencesOf(st)
+		if #st.fkeys == 0 then
+			return nil
+		end
+		local out, seen = {}, { [string.lower(st.name or "")] = true }
+		for _, fk in st.fkeys do
+			local lname = string.lower(fk.parent)
+			if not seen[lname] then
+				seen[lname] = true
+				table.insert(out, fk.parent)
+			end
+		end
+		return out
+	end
+
 	-- What a storage (or a Map Var) holds: status ("empty", "ok", "loading" or "bad"), name,
-	-- rows, error, corrupt rows, writes, entries (storage keys) and version (changes whenever
-	-- what was read changes). With cached set, it answers from the last read when there was one.
-	-- A read decodes for at most maxTime milliseconds (Database.defaults.maxReadTime); a bigger
-	-- change leaves the table "loading", and each later read goes on with it.
+	-- rows, error, corrupt rows, writes, entries (storage keys), references (the tables its
+	-- foreign keys point at) and version (changes whenever what was read changes). With cached
+	-- set, it answers from the last read when there was one. A read decodes for at most maxTime
+	-- milliseconds (Database.defaults.maxReadTime); a bigger change leaves the table "loading",
+	-- and each later read goes on with it.
 	local function inspect(storage, cached: boolean?, maxTime: number?)
 		if type(storage) ~= "table" then
 			storage = mapStorage(storage)
@@ -1311,6 +1508,7 @@ local function makeDatabases(P)
 			error = err,
 			corrupt = st.corrupt,
 			compressed = st.packed,
+			references = referencesOf(st),
 			writes = st.writes,
 			entries = entries,
 			version = st.version,
@@ -1349,12 +1547,16 @@ local function makeDatabases(P)
 		setJson = setJson,
 		setPack = St.setPack,
 		setRegex = setRegex,
+		setTasks = function(api)
+			P.tasks = api
+		end,
 		setValueMakers = setValueMakers,
 		stateCount = stateCount,
 		stateFor = stateFor,
 		sweep = sweep,
 		textOf = textOf,
 		toLua = toLuaValue,
+		triggers = Tr,
 		-- the scalar functions' and the statements' parts, for tests
 		_functions = P.functions,
 		_exec = P.exec,
@@ -1386,11 +1588,14 @@ local function build()
 		NULL = NULL,
 		fail = fail,
 		failAt = failAt,
+		errText = errText,
+		triggerState = TRIGGER_STATE,
+		tasks = tasksApi,
 		LIMITS = LIMITS,
 		defaults = Database.defaults,
 		-- the running statement's clock (db_values' newClock): reading its tables counts against
 		-- its time limit; and its database and context, which subqueries compile against
-		run = { clock = nil, db = nil, ctx = nil },
+		run = { clock = nil, db = nil, ctx = nil, keyBytes = 0 },
 		PAGE_LIMIT = PAGE_LIMIT,
 		MAX_ROWID = MAX_ROWID,
 		MAX_TABLE_ROWS = MAX_TABLE_ROWS,
@@ -1401,6 +1606,7 @@ local function build()
 	P.values = Values.make(P)
 	P.values.setValueMakers(vectorMaker, colorMaker)
 	P.parser = Parser.make(P)
+	P.triggers = Triggers.make(P)
 	P.storage = Storage.make(P)
 	P.storage.setPack(packApi)
 	P.functions = Functions.make(P)
@@ -1412,6 +1618,7 @@ local function build()
 	P.extras = Extras.make(P)
 	P.extras.setId(idApi)
 	P.compile = Compile.make(P)
+	P.keys = Keys.make(P)
 	P.exec = Exec.make(P)
 	P.schema = Schema.make(P)
 	inst = makeDatabases(P)
@@ -1627,6 +1834,25 @@ function Database.setValueMakers(vec, col)
 	end
 	vectorMaker, colorMaker = vec, col
 	inst.setValueMakers(vec, col)
+end
+
+-- The part that knows who listens to which table (db_triggers.luau), for sql's gates and tests.
+function Database._triggers()
+	if Stamp.loaded ~= madeStamp then
+		build()
+	end
+	return inst.triggers
+end
+
+-- Gives the callbacks of table:onChange what they need of the game (nil: they run in plain
+-- coroutines and print their errors): spawn(fn), log(message), and owner(), which returns
+-- alive() and stop() for the mod that is running.
+function Database._setTasks(api)
+	if Stamp.loaded ~= madeStamp then
+		build()
+	end
+	tasksApi = api
+	inst.setTasks(api)
 end
 
 -- Gives REGEXP and the regexp_ functions the regex API (nil: they fail with a message that

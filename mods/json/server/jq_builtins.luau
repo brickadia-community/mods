@@ -23,11 +23,12 @@ function M.make(P)
 		V.leadBytes, V.newArray, V.objectFrom, V.sanitize
 	local searchCost, spend, stableSort, tick = V.searchCost, V.spend, V.stableSort, V.tick
 	local tojson, truthy, typeError, typeError2 = V.tojson, V.truthy, V.typeError, V.typeError2
-	local walk = V.walk
+	local layer, walk = V.layer, V.walk
 	local Pt = P.paths
 	local add, contains, delpaths, getpath = Pt.add, Pt.contains, Pt.delpaths, Pt.getpath
 	local has, index, keysList, length = Pt.has, Pt.index, Pt.keysList, Pt.length
-	local setpath, splitString, subtract, toInt = Pt.setpath, Pt.splitString, Pt.subtract, Pt.toInt
+	local setpath, sliceObject, splitString = Pt.setpath, Pt.sliceObject, Pt.splitString
+	local subtract, toInt = Pt.subtract, Pt.toInt
 	local C = P.compiler
 	local BUILTINS, PATH_BUILTINS, checkIterate, collect =
 		C.BUILTINS, C.PATH_BUILTINS, C.checkIterate, C.collect
@@ -52,8 +53,14 @@ function M.make(P)
 		BUILTINS[name .. "/" .. arity] = function(input, env, emit, args)
 			tick()
 			local vals = table.create(arity)
+			-- each call after the first, for more outputs of an argument, pays here
+			local again = false
 			local function step(i)
 				if i > arity then
+					if again then
+						tick()
+					end
+					again = true
 					return emit(f(input, table.unpack(vals, 1, arity)))
 				end
 				return args[i](input, env, function(v)
@@ -66,33 +73,23 @@ function M.make(P)
 	end
 
 	def("empty", 0, function()
+		tick()
 		return false
 	end)
 	PATH_BUILTINS["empty/0"] = function()
+		tick()
 		return false
 	end
 
-	def("error", 0, function(input)
-		error(
-			newError(
-				"QueryError",
-				if kind(input) == "string" then input else tojson(input) .. " (not a string)",
-				{ value = input }
-			),
-			0
-		)
-	end)
+	local function raiseValue(v)
+		spend(V.FAIL_STEPS)
+		local msg = if kind(v) == "string" then v else tojson(v) .. " (not a string)"
+		error(newError("QueryError", msg, { value = v }), 0)
+	end
+	def("error", 0, raiseValue)
 	def("error", 1, function(input, env, emit, args)
-		return args[1](input, env, function(v)
-			error(
-				newError(
-					"QueryError",
-					if kind(v) == "string" then v else tojson(v) .. " (not a string)",
-					{ value = v }
-				),
-				0
-			)
-		end)
+		layer()
+		return args[1](input, env, raiseValue)
 	end)
 	PATH_BUILTINS["error/0"] = function(input)
 		return BUILTINS["error/0"](input)
@@ -128,9 +125,11 @@ function M.make(P)
 	valued("delpaths", 1, delpaths)
 	valued("getpath", 1, getpath)
 	PATH_BUILTINS["getpath/1"] = function(input, path, env, emit, args)
+		layer()
 		return args[1](input, env, function(p)
+			tick()
 			local v = getpath(input, p)
-			realPath(input, path)
+			spend(#realPath(input, path) // 8)
 			local np = table.clone(path)
 			for _, k in p do
 				np[#np + 1] = k
@@ -213,11 +212,13 @@ function M.make(P)
 		elseif low == "inf" or low == "infinity" then
 			return if sign == "-" then -math.huge else math.huge
 		end
+		-- the digits, then what is left: two runs of digits side by side in one pattern take
+		-- time quadratic in their length
+		local whole, after = string.match(rest, "^(%d*)(.*)$")
+		local dot, part, tail = string.match(after, "^(%.?)(%d*)(.*)$")
 		if
-			find(rest, "^%d+%.?%d*[eE][+-]?%d+$")
-			or find(rest, "^%.%d+[eE][+-]?%d+$")
-			or find(rest, "^%d+%.?%d*$")
-			or find(rest, "^%.%d+$")
+			(whole ~= "" or (dot ~= "" and part ~= ""))
+			and (tail == "" or find(tail, "^[eE][+-]?%d+$"))
 		then
 			local n = tonumber(rest) :: number
 			return if sign == "-" then -n else n
@@ -230,9 +231,8 @@ function M.make(P)
 		if kind(v) ~= "string" then
 			jqFail("explode input must be a string")
 		end
-		local out = codepoints(sanitize(v))
-		spend(#out)
-		return newArray(out)
+		spend(utf8.len(v) or #v)
+		return newArray(codepoints(sanitize(v)))
 	end
 	pure("explode", explode)
 	local function implode(v)
@@ -346,6 +346,13 @@ function M.make(P)
 	do
 		SPACE[c] = true
 	end
+	-- charges for the white space that trimming steps over, 64 characters at a time
+	local function stepOver(seen: number): number
+		if seen % 64 == 63 then
+			spend(32)
+		end
+		return seen + 1
+	end
 	local function trimmer(name: string, left: boolean, right: boolean)
 		pure(name, function(v)
 			if kind(v) ~= "string" then
@@ -356,11 +363,13 @@ function M.make(P)
 			local n = #s
 			-- a: the first byte kept; b: the last
 			local a, b = n + 1, 0
+			local seen = 0
 			for pos, c in utf8.codes(s) do
 				if not (left and SPACE[c]) then
 					a = pos
 					break
 				end
+				seen = stepOver(seen)
 			end
 			if a <= n then
 				b = n
@@ -374,6 +383,7 @@ function M.make(P)
 							break
 						end
 						b = start - 1
+						seen = stepOver(seen)
 					end
 				end
 			end
@@ -488,7 +498,7 @@ function M.make(P)
 			)
 		end
 		local items = {}
-		spend(if k == "array" then #input else #keysOf(input))
+		spend(1 + if k == "array" then #input else #keysOf(input))
 		if k == "array" then
 			items = table.clone(input)
 		else
@@ -597,7 +607,9 @@ function M.make(P)
 	end
 
 	def("select", 1, function(input, env, emit, args)
+		layer()
 		return args[1](input, env, function(c)
+			layer()
 			if truthy(c) then
 				return emit(input)
 			end
@@ -605,7 +617,9 @@ function M.make(P)
 		end)
 	end)
 	PATH_BUILTINS["select/1"] = function(input, path, env, emit, args)
+		layer()
 		return args[1](input, env, function(c)
+			layer()
 			if truthy(c) then
 				return emit(input, path)
 			end
@@ -643,6 +657,7 @@ function M.make(P)
 	end
 
 	def("map", 1, function(input, env, emit, args)
+		tick()
 		local out = {}
 		iterate(input, function(x)
 			args[1](x, env, function(v)
@@ -655,6 +670,7 @@ function M.make(P)
 	end)
 
 	def("map_values", 1, function(input, env, emit, args)
+		tick()
 		local k = kind(input)
 		if k == "array" then
 			local out = {}
@@ -806,6 +822,7 @@ function M.make(P)
 	-- first(f), last(f): one output, with its path in path mode
 	local function pickOne(isLast: boolean)
 		return function(input, env, emit, args)
+			layer()
 			local got = nil
 			args[1](input, env, function(v)
 				got = v
@@ -816,6 +833,7 @@ function M.make(P)
 			end
 			return emit(got)
 		end, function(input, path, env, emit, args, argPaths)
+			layer()
 			local gv, gp = nil, nil
 			argPaths[1](input, path, env, function(v, p)
 				gv, gp = v, p
@@ -836,6 +854,7 @@ function M.make(P)
 			local left = n
 			local stopped = false
 			run(function(...)
+				tick()
 				left = subtract(left, 1)
 				if emitOne(...) then
 					stopped = true
@@ -851,6 +870,7 @@ function M.make(P)
 		return false
 	end
 	def("limit", 2, function(input, env, emit, args)
+		layer()
 		return args[1](input, env, function(n)
 			return limitRun(n, function(fn)
 				return args[2](input, env, fn)
@@ -858,6 +878,7 @@ function M.make(P)
 		end)
 	end)
 	PATH_BUILTINS["limit/2"] = function(input, path, env, emit, args, argPaths)
+		layer()
 		return args[1](input, env, function(n)
 			return limitRun(n, function(fn)
 				return argPaths[2](input, path, env, fn)
@@ -870,6 +891,7 @@ function M.make(P)
 		if compare(n, 0) > 0 then
 			local left = n
 			run(function(...)
+				tick()
 				left = subtract(left, 1)
 				if compare(left, 0) < 0 then
 					return emitOne(...) or onlyFirst
@@ -878,6 +900,7 @@ function M.make(P)
 			end)
 		elseif equal(n, 0) then
 			run(function(...)
+				tick()
 				return emitOne(...) or onlyFirst
 			end)
 		else
@@ -887,6 +910,7 @@ function M.make(P)
 	for _, spec in { { "skip", false }, { "nth", true } } do
 		local name, onlyFirst = spec[1], spec[2]
 		BUILTINS[name .. "/2"] = function(input, env, emit, args)
+			layer()
 			return args[1](input, env, function(n)
 				if onlyFirst and compare(n, 0) < 0 then
 					jqFail("nth doesn't support negative indices")
@@ -902,6 +926,7 @@ function M.make(P)
 			end)
 		end
 		PATH_BUILTINS[name .. "/2"] = function(input, path, env, emit, args, argPaths)
+			layer()
 			return args[1](input, env, function(n)
 				if onlyFirst and compare(n, 0) < 0 then
 					jqFail("nth doesn't support negative indices")
@@ -922,6 +947,7 @@ function M.make(P)
 		local function u(v)
 			tick()
 			return cond(v, env, function(c)
+				layer()
 				if truthy(c) then
 					return emit(v)
 				end
@@ -935,6 +961,7 @@ function M.make(P)
 		local function w(v)
 			tick()
 			return cond(v, env, function(c)
+				layer()
 				if truthy(c) then
 					if emit(v) then
 						return true
@@ -957,6 +984,7 @@ function M.make(P)
 		end
 	end)
 	def("isempty", 1, function(input, env, emit, args)
+		tick()
 		local any = false
 		args[1](input, env, function()
 			any = true
@@ -1036,14 +1064,18 @@ function M.make(P)
 		end
 	end
 	def("range", 1, function(input, env, emit, args)
+		layer()
 		return args[1](input, env, function(upto)
+			layer()
 			needNumbers(upto)
 			return rangeLoop(0, upto, 1, emit)
 		end)
 	end)
 	def("range", 2, function(input, env, emit, args)
+		layer()
 		return args[1](input, env, function(from)
 			return args[2](input, env, function(upto)
+				layer()
 				needNumbers(from, upto)
 				return rangeLoop(from, upto, 1, emit)
 			end)
@@ -1052,9 +1084,11 @@ function M.make(P)
 	-- range($from; $upto; $by):
 	--   $from | while(($by > 0 and . < $upto) or ($by < 0 and . > $upto); . + $by)
 	def("range", 3, function(input, env, emit, args)
+		layer()
 		return args[1](input, env, function(from)
 			return args[2](input, env, function(upto)
 				return args[3](input, env, function(by)
+					layer()
 					if
 						kind(from) == "number"
 						and kind(upto) == "number"
@@ -1164,14 +1198,18 @@ function M.make(P)
 		return acc
 	end
 	def("add", 0, function(input, env, emit)
+		tick()
 		return emit(addAll(input, env, EACH_NODE))
 	end)
 	def("add", 1, function(input, env, emit, args)
+		tick()
 		return emit(addAll(input, env, args[1]))
 	end)
 
 	pure("to_entries", function(v)
 		local keys = keysList(v, false)
+		-- an entry is an object with a key list of its own
+		spend(#keys)
 		local out = table.create(#keys)
 		for i, k in keys do
 			out[i] = objectFrom({ "key", "value" }, { key = k, value = index(v, k) })
@@ -1281,7 +1319,7 @@ function M.make(P)
 	local function firstLast(name: string, pickLast: boolean)
 		valued(name, 1, function(v, x)
 			local list = BUILTINS["indices/1"]
-			local got = nil
+			local got = null
 			list(v, nil, function(r)
 				got = r
 				return true
@@ -1290,10 +1328,10 @@ function M.make(P)
 					return e(x)
 				end,
 			})
-			if got == null or #got == 0 then
-				return null
+			if pickLast then
+				got = index(got, sliceObject(-1, null))
 			end
-			return if pickLast then got[#got] else got[1]
+			return index(got, 0)
 		end)
 	end
 	firstLast("index", false)
@@ -1418,6 +1456,7 @@ function M.make(P)
 		end)
 	end
 	def("iterables", 0, function(input, env, emit)
+		tick()
 		local k = kind(input)
 		if k == "array" or k == "object" then
 			return emit(input)
@@ -1425,6 +1464,7 @@ function M.make(P)
 		return false
 	end)
 	def("scalars", 0, function(input, env, emit)
+		tick()
 		local k = kind(input)
 		if k ~= "array" and k ~= "object" then
 			return emit(input)
@@ -1432,6 +1472,7 @@ function M.make(P)
 		return false
 	end)
 	def("values", 0, function(input, env, emit)
+		tick()
 		if input ~= null then
 			return emit(input)
 		end

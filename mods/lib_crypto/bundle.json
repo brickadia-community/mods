@@ -3,8 +3,8 @@
 	"id": "f3004d11-cac9-4061-bc6a-62ebc9541e09",
 	"modId": "lib_crypto",
 	"name": "Crypto Library",
-	"version": "0.3.0",
-	"galleryVersion": 1,
+	"version": "0.3.1",
+	"galleryVersion": 2,
 	"tags": [
 		"65abde7d-2684-59cd-881d-193b76be2aa0"
 	],

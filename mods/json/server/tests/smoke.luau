@@ -125,6 +125,85 @@ local QUERIES = {
 	},
 	{ ".[0] -", "null", "!syntax error: unexpected end of filter at line 1" },
 	{ "nosuch", "null", "!nosuch/0 is not defined" },
+	{
+		"def",
+		"null",
+		"!syntax error: unexpected end of filter, expecting a function name at line 1",
+	},
+	{
+		"def 1: .; .",
+		"null",
+		"!syntax error: unexpected a number, expecting a function name at line 1",
+	},
+	-- a comment goes on past the line's end when a backslash comes last, unless that one is
+	-- escaped itself
+	{ "[1\n# a \\\n, 2\n, 3]", "null", "[1,3]" },
+	{ "[1\n# a \\\r\n, 2\n, 3]", "null", "[1,3]" },
+	{ "[1\n# a \\\\\n, 2\n, 3]", "null", "[1,2,3]" },
+	{ "[1\n# \\a \\\\\\\n, 2\n, 3] # \\", "null", "[1,3]" },
+	{ "1 # a \\\n + 2\n + $x", "null", "!$x is not defined" },
+	{ 'index("a")', '{"a":1}', "!Cannot index number with number (0)" },
+	{ 'index("a"), rindex("a")', '{"a":[5,6]}', "5 6" },
+}
+
+local many = string.rep
+
+-- Filters that do their work many times over, and the steps each one takes at least: enough
+-- for the parts it runs, the names it binds, and the values it hands on.
+local WORK = {
+	{ "names in an array pattern", `[range(10) | null as [{many("$a, ", 999)}$a] | 1]`, 10000 },
+	{ "arrays in a pattern", `[range(10) | null as {many("[", 200)}$a{many("]", 200)} | 1]`, 2000 },
+	{ "empty", `[range(10) | {many("empty, ", 500)}empty]`, 5000 },
+	{ "$ENV", `[range(10) | {many("$ENV, ", 500)}empty] | length`, 5000 },
+	{ "$__loc__", `[range(10) | {many("$__loc__, ", 300)}empty] | length`, 3000 },
+	{ "add of nothing", `[range(10) | [] | {many("add, ", 500)}empty] | length`, 5000 },
+	{ "minus signs", `[range(100) | {many("-(", 100)}.{many(")", 100)}] | length`, 10000 },
+	{ "sums", `[range(100){many(" + 1", 500)}] | length`, 50000 },
+	{ "?", `[range(100){many("?", 500)}] | length`, 50000 },
+	{ "optional fields", `[(range(100) | null){many(".a?", 500)}] | length`, 50000 },
+	{ "optional elements", `[(range(100) | [[]]){many("[0]?", 500)}] | length`, 50000 },
+	{ "and", `[(range(100) | true){many(" and true", 200)}] | length`, 40000 },
+	{ "select", `1 | [{many("select(", 200)}range(100) | true{many(")", 200)}] | length`, 5000 },
+	{ "first", `[range(100) | {many("first(", 200)}empty{many(")", 200)}]`, 5000 },
+	{ "limit", `[{many("limit(100; ", 100)}range(100){many(")", 100)}] | length`, 10000 },
+	{ "pipes", `[range(100) | {many("(", 200)}empty{many(" | .)", 200)}]`, 5000 },
+	{ "sums of sums", `[range(100) | {many("(1 + ", 200)}empty{many(")", 200)}]`, 5000 },
+	{ "worked out fields", `[range(100) | {many(".[", 200)}empty{many("]", 200)}]`, 5000 },
+	{ "slices", `[range(100) | {many(".[", 200)}empty{many(":]", 200)}]`, 5000 },
+	{
+		"reduce",
+		`[range(100) | {many("(reduce 1 as $x (", 100)}empty{many("; .))", 100)}]`,
+		2500,
+	},
+	{
+		"foreach",
+		`[range(100) | {many("(foreach 1 as $x (", 100)}empty{many("; .))", 100)}]`,
+		2500,
+	},
+	{
+		"paths of worked out fields",
+		`[range(100) | path({many(".[", 200)}empty{many("]", 200)})]`,
+		5000,
+	},
+	{ "paths of slices", `[range(100) | path({many(".[", 200)}empty{many(":]", 200)})]`, 5000 },
+	{
+		"paths of a reduce",
+		`[range(100) | path({many("(reduce 1 as $x (", 100)}empty{many("; .))", 100)})]`,
+		2500,
+	},
+	{
+		"parameters",
+		`def f({many("a; ", 499)}a): 1; [range(10) | f({many(".; ", 499)}.)] | length`,
+		2500,
+	},
+	{
+		"a variable far out",
+		`1 as $b | null as [{many("$a, ", 499)}$a] | [range(10) | {many("$b, ", 199)}$b] | length`,
+		100000,
+	},
+	{ "objects", `[\{{many("a: 1, ", 199)}b: range(100)}] | length`, 20000 },
+	{ "texts", `["\\(range(100)){many("\\(1)", 199)}"] | length`, 20000 },
+	{ "@sh", `"{many("'", 2000)}" | @sh | length`, 700 },
 }
 
 return function(T)
@@ -226,6 +305,90 @@ return function(T)
 				expect(ok and #r[1] == 2000 and r[1][2000].score == 2001).toBe(true)
 			end
 			expect(rows[2000].score).toBe(2000)
+		end)
+		it("tonumber takes time linear in the length", function()
+			local digits = string.rep("1", 30000)
+			local began = os.clock()
+			local bad = pcall(Json.query, "tonumber", digits .. "x")
+			local good = pcall(Json.query, "tonumber", digits)
+			expect(not bad and good and os.clock() - began < 0.05).toBe(true)
+			local texts = Json.array({ "1", "-1.5", "5.", ".5", "1e3", "1.e-1", "+.5E+1" })
+			expect(Json.encode(Json.query("map(tonumber)", texts)[1])).toBe(
+				"[1,-1.5,5,0.5,1000,0.1,5]"
+			)
+			local broken = Json.array({ "", ".", "-", "e5", ".e5", "1e", "1.2.3", "1 " })
+			local all = Json.query('map(try tonumber catch "no") | unique', broken)[1]
+			expect(Json.encode(all)).toBe('["no"]')
+		end)
+		it("a caught error about a long text costs no more than a short one", function()
+			local began = os.clock()
+			local filter = '("a" * 200000) as $s | [range(200) | try ($s | keys) catch .] | unique'
+			local r = Json.query(filter, 0, { maxSteps = 50000 })
+			expect(os.clock() - began < 0.05).toBe(true)
+			expect(r[1][1]).toBe('string ("aaaaaaaaaaaaaaaaaaaaaaaa...") has no keys')
+		end)
+		it("caught errors and long regex flags count as work", function()
+			local function kindOf(filter)
+				local ok, e = pcall(Json.query, filter, 0, { maxSteps = 50000 })
+				return if ok then "(no error)" else e.kind
+			end
+			expect(kindOf('[range(16000) | try error("x") catch 0]')).toBe("Budget")
+			expect(kindOf("[range(16000) | error?]")).toBe("Budget")
+			for _, filter in
+				{
+					'(("x"*100000)+"!") as $t | [range(100) | $t | @base64d?] | length',
+					'("x"*1000000) | explode | length',
+					'("x"*1000000) | split("") | length',
+					'(" "*200000) as $t | [range(100) | $t | trim] | length',
+					'(" "*200000) as $t | [range(100) | $t | ltrim] | length',
+					'(" "*200000) as $t | [range(100) | $t | rtrim] | length',
+				}
+			do
+				local started = os.clock()
+				expect(kindOf(filter)).toBe("Budget")
+				expect(os.clock() - started < 0.03).toBe(true)
+			end
+			local flags = '("g" * 40000) as $g | '
+			expect(kindOf(flags .. '"a" | test("a"; $g)')).toBe("(no error)")
+			expect(kindOf(flags .. '[range(100) | "a" | test("a"; $g)]')).toBe("Budget")
+		end)
+		for _, w in WORK do
+			it(`{w[1]} counts as work`, function()
+				local q = Json.compile(w[2], { maxFilterBytes = 100000, maxSteps = 1e7 })
+				local _, steps = q:run(Json.null, { maxSteps = 1e7 })
+				expect(steps >= w[3]).toBe(true)
+			end)
+		end
+		it("ordinary filters take few steps", function()
+			local rows = {}
+			for i = 1, 260 do
+				rows[i] = { name = `Player{i}`, score = i % 100 }
+			end
+			local input = Json.decode(Json.encode(rows))
+			for filter, most in
+				{
+					[".[] | select(.score > 50) | .name"] = 2400,
+					["map(.score) | add"] = 1700,
+					["[.[] | {name, s: (.score * 2)}]"] = 3400,
+				}
+			do
+				local _, steps = Json.compile(filter):run(input, { trusted = true })
+				expect(steps < most).toBe(true)
+			end
+		end)
+		it("a filter argument used as a path many calls deep compiles once", function()
+			local filter = "def f(x): (x, path(x))?; "
+				.. many("f(", 200)
+				.. "."
+				.. many(", 1, 1, 1, 1, 1, 1)", 200)
+			local began = os.clock()
+			pcall(Json.query, filter, Json.null, { maxSteps = 50000 })
+			expect(os.clock() - began < 0.15).toBe(true)
+		end)
+		it("tojson of more than the steps left stops early", function()
+			local filter = "reduce range(18) as $i ([]; [., .]) | tojson"
+			local ok, e = pcall(Json.query, filter, 0, { maxSteps = 5000 })
+			expect(not ok and Json.isError(e) and e.kind).toBe("Budget")
 		end)
 		it("options must be a table", function()
 			local okE, e = pcall(Json.encode, {}, 2)

@@ -21,7 +21,7 @@ Times are Unix times: seconds since 1970-01-01 00:00:00 UTC, as `os.time()` give
 ### `Time.zone(name)`
 
 Finds a zone: an IANA name, matched exactly and then ignoring case; `"UTC"` or `""` for
-UTC; or a fixed offset such as `"+05:30"`, `"-0800"` or `"+09"`. Returns an internal zone
+UTC; or a fixed offset such as `"+05:30"`, `"-0800"`, or `"+09"`. Returns an internal zone
 object that the other functions cache, so most code passes the name instead. Raises a
 `zone` error for an unknown name and a `type` error for a value that is not a string.
 
@@ -101,7 +101,7 @@ print(b.hour, b.minute, b.fold, b.abbreviation)   --> 1  30  1  EST
 ### `Time.make(parts, zone)`
 
 Builds a time from a table of calendar parts read as a wall clock in `zone`. `year` is
-required; `month` and `day` default to 1 and `hour`, `minute` and `second` to 0. `second`
+required; `month` and `day` default to 1 and `hour`, `minute`, and `second` to 0. `second`
 may have a fraction. `fold = 1` picks the second of two times with the same wall clock; a
 wall time that clocks skip over is read with the offset from before the change. Raises a
 `range` error for a part out of range and a `type` error for a part that is not a whole
@@ -120,10 +120,10 @@ print(pcall(Time.make, { year = 2027, month = 2, day = 29 }))
 
 ### `Time.add(t, delta, zone)`
 
-Adds a table of `years`, `months`, `days`, `hours`, `minutes` and `seconds` (each
-optional, each may be negative) to time `t`. Years, months and days move `t`'s wall clock
+Adds a table of `years`, `months`, `days`, `hours`, `minutes`, and `seconds` (each
+optional, each may be negative) to time `t`. Years, months, and days move `t`'s wall clock
 date in `zone`, in that order; the day becomes the month's last day when the new month is
-shorter, and the wall time is kept. Hours, minutes and seconds are then added as elapsed
+shorter, and the wall time is kept. Hours, minutes, and seconds are then added as elapsed
 time, so they cross a clock change by the clock's real length. Adding nothing returns `t`.
 Raises a `range` error when the result is outside years 1 to 9999.
 
@@ -266,7 +266,7 @@ only lib_datetime leaves it running.
 
 `job.active` is `true` while the schedule runs. It turns `false` after `cancel()`, and
 when the schedule has no next time (such as `"0 0 30 2 *"`, or a time past year 9999):
-then the error is printed once and `fn` is never called again. A bad expression, zone or
+then the error is printed once and `fn` is never called again. A bad expression, zone, or
 callback still raises at once.
 
 ```lua
@@ -286,7 +286,7 @@ Each has a `code` and a `message`, and `tostring` gives the message.
 | Code | Raised for |
 |---|---|
 | `zone` | an unknown zone name |
-| `range` | a time, part or result outside its range, such as a day past the month's end |
+| `range` | a time, part, or result outside its range, such as a day past the month's end |
 | `syntax` | text that is not ISO 8601, or a bad cron expression |
 | `limit` | text past its length limit, or a cron search that takes too long |
 | `nomatch` | a schedule that never fires within 50 years |

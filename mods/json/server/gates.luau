@@ -271,6 +271,9 @@ function RUN.json_query(c)
 	local texts = table.create(#results)
 	local total = 0
 	for i, v in results do
+		if i > 1 and not resultsVar then
+			break
+		end
 		-- as jq -c writes them: NaN as null, infinities as the largest double
 		local text = encodeFits(v, nil, if i == 1 then "Result" else "Result " .. i, "jq")
 		total += #text

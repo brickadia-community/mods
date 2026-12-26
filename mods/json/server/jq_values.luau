@@ -54,6 +54,18 @@ function M.make(P)
 		end
 	end
 
+	-- what a part costs that only hands values on (a pipe, a filter argument, select), each time
+	-- it starts and for each value that goes through it: enough that a filter of many such parts
+	-- inside each other can't do much work in few steps
+	local LAYER_STEPS = 0.25
+
+	local function layer()
+		steps += LAYER_STEPS
+		if steps > maxSteps then
+			budget()
+		end
+	end
+
 	-- work that reads a string of n bytes once
 	local function walk(n: number)
 		if n >= 32 then
@@ -90,7 +102,7 @@ function M.make(P)
 			stepScale = scale
 		end,
 		steps = function(): number
-			return steps
+			return math.ceil(steps)
 		end,
 	}
 
@@ -144,10 +156,29 @@ function M.make(P)
 		return objectFrom(nk, map)
 	end
 
+	-- s without a character cut off at its end
+	local function utf8Prefix(s: string): string
+		local n = #s
+		for back = 0, math.min(3, n - 1) do
+			local c = byte(s, n - back)
+			if c < 0x80 then
+				return s
+			elseif c >= 0xC0 then
+				local need = if c >= 0xF0 then 4 elseif c >= 0xE0 then 3 else 2
+				return if back + 1 >= need then s else sub(s, 1, n - back - 1)
+			end
+		end
+		return s
+	end
+
 	-- jq's dump of v, cut after limit bytes (nil: whole); past 10000 levels jq writes a marker
 	local function dump(v, limit: number?): string
 		local out, size = {}, 0
 		local stop = limit or math.huge
+		-- a string longer than the limit is cut before it is quoted, still past the limit
+		local function quoted(s: string): string
+			return quoteString(if #s > stop + 4 then utf8Prefix(sub(s, 1, stop + 4)) else s, true)
+		end
 		local function put(s: string)
 			out[#out + 1] = s
 			size += #s
@@ -160,7 +191,7 @@ function M.make(P)
 			if depth > 10000 and (k == "array" or k == "object") then
 				put("<skipped: too deep>")
 			elseif k == "string" then
-				put(quoteString(x, true))
+				put(quoted(x))
 			elseif k == "number" then
 				put(jqNumber(x))
 			elseif k == "boolean" then
@@ -182,7 +213,7 @@ function M.make(P)
 					if i > 1 then
 						put(",")
 					end
-					put(quoteString(key, true))
+					put(quoted(key))
 					put(":")
 					go(x[key], depth + 1)
 				end
@@ -194,21 +225,6 @@ function M.make(P)
 			error(err, 0)
 		end
 		return concat(out)
-	end
-
-	-- s without a character cut off at its end
-	local function utf8Prefix(s: string): string
-		local n = #s
-		for back = 0, math.min(3, n - 1) do
-			local c = byte(s, n - back)
-			if c < 0x80 then
-				return s
-			elseif c >= 0xC0 then
-				local need = if c >= 0xF0 then 4 elseif c >= 0xE0 then 3 else 2
-				return if back + 1 >= need then s else sub(s, 1, n - back - 1)
-			end
-		end
-		return s
 	end
 
 	-- jq's dump for error messages: past 29 bytes, the first 25, "..." and the closing mark
@@ -229,7 +245,11 @@ function M.make(P)
 			)
 	end
 
+	-- what making and catching an error costs, in steps
+	local FAIL_STEPS = 30
+
 	local function jqFail(msg: string)
+		spend(FAIL_STEPS)
 		error(newError("QueryError", msg, { value = msg }), 0)
 	end
 
@@ -242,7 +262,10 @@ function M.make(P)
 	end
 
 	local function tojson(v): string
-		local s = dump(v, maxBytes)
+		-- no more than the steps left can pay for
+		local s = if type(v) == "number"
+			then jqNumber(v)
+			else dump(v, math.min(maxBytes, 2 * math.max(maxSteps - steps, 0) + 2))
 		spend(#s // 2)
 		checkBytes(#s)
 		return s
@@ -509,10 +532,12 @@ function M.make(P)
 		cpLength = cpLength,
 		cpSlice = cpSlice,
 		dumpTrunc = dumpTrunc,
+		FAIL_STEPS = FAIL_STEPS,
 		equal = equal,
 		jqFail = jqFail,
 		keysOf = keysOf,
 		kind = kind,
+		layer = layer,
 		leadBytes = leadBytes,
 		newArray = newArray,
 		objDelete = objDelete,

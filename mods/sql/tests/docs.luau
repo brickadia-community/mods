@@ -311,7 +311,7 @@ for _, sql in
 		"SELECT points AS p FROM scores WHERE p > 1",
 		"UPDATE scores SET points = count(*) FROM teams",
 		"INSERT INTO teams (name) SELECT 'a' UNION SELECT 'b'",
-		"CREATE TABLE z (a INTEGER CHECK (a > 0))",
+		"CREATE TABLE z (a INTEGER REFERENCES scores (id))",
 		"CREATE TABLE z (a INT PRIMARY KEY AUTOINCREMENT)",
 		"CREATE VIEW v AS SELECT 1",
 		"PRAGMA table_info(scores)",

@@ -199,8 +199,19 @@ function M.make(parts)
 				line += 1
 				i += 1
 			elseif c == "#" then
-				local stop = find(src, "\n", i, true)
-				i = if stop then stop else n + 1
+				-- to the end of the line, or of the next one when a backslash comes last; a
+				-- backslash before a backslash is only text
+				local stop = find(src, "[\\\n]", i)
+				while stop and byte(src, stop) == 92 do
+					local _, ending = find(src, "^\r?\n", stop + 1)
+					if ending then
+						line += 1
+					elseif byte(src, stop + 1) == 92 then
+						ending = stop + 1
+					end
+					stop = find(src, "[\\\n]", (ending or stop) + 1)
+				end
+				i = stop or n + 1
 			elseif c == '"' then
 				local tok, after = lexString(src, i, line, nest)
 				insert(toks, tok)
@@ -610,6 +621,7 @@ function M.make(parts)
 		self:expectKw("def")
 		local t = self:next()
 		if t.t ~= "ident" and t.t ~= "kw" then
+			self.i -= 1
 			self:fail("a function name")
 		end
 		local params = {}

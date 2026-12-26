@@ -7,7 +7,7 @@ require it as `@lib_crypto/server/api` (see [Use it from your mod](README.md#use
 local Crypto = require("@lib_crypto/server/api")
 ```
 
-**Bytes in, bytes out.** Every data, key, nonce and salt argument takes a Luau string or a
+**Bytes in, bytes out.** Every data, key, nonce, and salt argument takes a Luau string or a
 `buffer`. Strings are byte strings: `"\0\255"` is two bytes. Every result is a string of raw
 bytes, except `Crypto.crc32` (a number) and `Crypto.equal` (a boolean).
 
@@ -16,17 +16,18 @@ size raises an error. Results that can legitimately fail (bad text to decode, a 
 of range, a message whose tag doesn't match) return `nil` instead.
 
 **Limits.** So that one call never stalls the server for long, the hashes, MACs, key
-derivation, ciphers and AEADs take at most `Crypto.MAX_BYTES` (262,144) bytes of input per
-call, all inputs together (keys, nonces and tags aside). Over that they return `nil` and a
+derivation, ciphers, and AEADs take at most `Crypto.MAX_BYTES` (262,144) bytes of input per
+call, all inputs together (keys, nonces, and tags aside). The `info` of HKDF and the salt of
+PBKDF2 count once for each block of output, one hash long. Over that they return `nil` and a
 message saying why; `encrypt` returns `nil, nil` and the message, so the message is never
 mistaken for a tag. 256 KiB of SHA-256, the slowest of them, takes about 0.1 s. The text
 encodings, `Crypto.equal` and `Crypto.crc32` have no limit: they run about ten times faster.
 
 | Error message | When |
 |---|---|
-| `expected a string or a buffer, got <type>` | a data, key, nonce or salt argument is neither (the text encodings put their name first, as in `hex: expected ...`) |
-| `unknown hash '<name>' (expected sha256, sha512, sha1, or md5)` | the `name` argument of `hash`, `hmac`, `hkdf*`, `pbkdf2` or `pbkdf2Job` |
-| `key must be 32 bytes, got <n>` | ChaCha20, XChaCha20, HChaCha20 and the AEADs |
+| `expected a string or a buffer, got <type>` | a data, key, nonce, or salt argument is neither (the text encodings put their name first, as in `hex: expected ...`) |
+| `unknown hash '<name>' (expected sha256, sha512, sha1, or md5)` | the `name` argument of `hash`, `hmac`, `hkdf*`, `pbkdf2`, or `pbkdf2Job` |
+| `key must be 32 bytes, got <n>` | ChaCha20, XChaCha20, HChaCha20, and the AEADs |
 | `nonce must be <12, 16 or 24> bytes, got <n>` | 12 for ChaCha20, 24 for XChaCha20, 16 for HChaCha20 |
 | `Poly1305 key must be 32 bytes` | `Crypto.poly1305` |
 | `block counter out of range` | `counter` is negative, not whole, or the data runs past block 2^32 - 1 |
@@ -254,7 +255,7 @@ the nonce.
 
 ### `decrypt(key, nonce, ct, tag, aad): string?`
 
-Returns the plaintext, or `nil` when the tag doesn't match: a wrong key, nonce or `aad`, or
+Returns the plaintext, or `nil` when the tag doesn't match: a wrong key, nonce, or `aad`, or
 a changed ciphertext or tag. Nothing is decrypted before the tag checks out.
 
 ```lua
@@ -269,14 +270,14 @@ local wrong = A.decrypt(key, nonce, ct, tag, "vault 8") -- nil
 The facade wraps modules that work on buffers only. They are there for code that needs
 more control; arguments must be buffers and results are buffers.
 
-- [`mac.luau`](../server/mac.luau): `Mac.hmac`, `Mac.hkdf*`, `Mac.pbkdf2` and
+- [`mac.luau`](../server/mac.luau): `Mac.hmac`, `Mac.hkdf*`, `Mac.pbkdf2`, and
   `Mac.pbkdf2Job(H, password, salt, iterations, length, resume)`, the job behind
   `Crypto.pbkdf2Job`, with `job.result` a buffer. `H` is the hash module
   (`require("./sha256")`, `require("./sha512")`, `require("./sha1")`, or `require("./md5")`).
   These have none of the facade's limits and don't check `resume`.
 - [`sha256.luau`](../server/sha256.luau), [`sha512.luau`](../server/sha512.luau),
   [`sha1.luau`](../server/sha1.luau), [`md5.luau`](../server/md5.luau):
-  `digest(buf)`, plus the `init`, `compress` and `finish` state functions HMAC uses.
+  `digest(buf)`, plus the `init`, `compress`, and `finish` state functions HMAC uses.
 - [`chacha20.luau`](../server/chacha20.luau), [`poly1305.luau`](../server/poly1305.luau),
   [`aead.luau`](../server/aead.luau), [`bytes.luau`](../server/bytes.luau): the pieces
   above.

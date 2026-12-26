@@ -11,7 +11,7 @@ every IANA time zone with its daylight saving rules, and cron schedules, with a 
 gate that fires on each match.
 
 The zone table is compiled from IANA tzdata 2026f and ships with the mod (141 KB, all 598
-zone names). Zone, date and cron results agree with Python's `zoneinfo` and `datetime` and
+zone names). Zone, date, and cron results agree with Python's `zoneinfo` and `datetime` and
 with `croniter`.
 
 The [Lua API](api.md) page lists every function and its errors, for scripts and other mods.
@@ -36,7 +36,7 @@ To show the date and time in a zone:
 
 1. Place a **Get Current Date Time** gate and set **Zone** to `Europe/Berlin`.
 2. Pulse **Exec** (from a Clock, for example). After **Exec Out**, **Year**, **Month**,
-   **Day**, **Hour**, **Minute**, **Second** and **Weekday** hold Berlin's wall clock.
+   **Day**, **Hour**, **Minute**, **Second**, and **Weekday** hold Berlin's wall clock.
 3. To show it as text, wire **Unix Time** into **Format Date in Zone**, set its **Zone**
    to `Europe/Berlin` and its **Format** to `%A %e %B, %H:%M`, and pulse it. **Text** is
    then, for example, `Friday 15 January, 09:00`.
@@ -128,7 +128,7 @@ Every gate also has **Exec Out** and **Failed** out, and every gate but the two 
 has **Exec** in, as described in [How the gates run](#how-the-gates-run).
 
 Every **Zone** input takes an IANA zone name such as `America/New_York`,
-`Europe/Berlin` or `Asia/Kolkata`, `UTC`, or a fixed offset such as `+05:30`, `-0800` or
+`Europe/Berlin` or `Asia/Kolkata`, `UTC`, or a fixed offset such as `+05:30`, `-0800`, or
 `+09`. Names are matched exactly first, then ignoring case. **Zone** defaults to `UTC`,
 and empty means UTC.
 
@@ -148,13 +148,13 @@ Time, plus:
   winter). Adding it to Unix Time and using the base **Format Date** with **Use UTC** on
   shows the local time.
 - **Daylight Saving**: true when daylight saving time is in effect.
-- **Abbreviation**: the zone's abbreviation then, such as `EST`, `CEST` or `IST`, or the
+- **Abbreviation**: the zone's abbreviation then, such as `EST`, `CEST`, or `IST`, or the
   offset itself, such as `+05:30`, for a fixed offset.
 
 ### Make Time
 
 Builds a Unix time from **Year** (1 to 9999), **Month** (1 to 12), **Day** (1 to the
-month's last day), **Hour** (0 to 23), **Minute** and **Second** (0 to 59), read as a wall
+month's last day), **Hour** (0 to 23), **Minute**, and **Second** (0 to 59), read as a wall
 clock time in **Zone**. A value out of range fails: 2027-02-29 gives
 `Day must be from 1 to 28`.
 
@@ -171,7 +171,7 @@ to a whole second, and the **Offset** that applied. The forms it takes:
 | Part | Forms | Examples |
 |---|---|---|
 | Date | year-month-day, year-week-weekday, year-week, without dashes too | `2027-01-15`, `20270115`, `2027-W02-5`, `2027W025` |
-| Time (after `T`, `t` or a space) | hours, minutes, seconds, a fraction of up to 9 digits after `.` or `,` | `09`, `09:30`, `09:30:15`, `093015.25` |
+| Time (after `T`, `t`, or a space) | hours, minutes, seconds, a fraction of up to 9 digits after `.` or `,` | `09`, `09:30`, `09:30:15`, `093015.25` |
 | Offset | `Z`, or hours and minutes ahead of UTC | `Z`, `+05:30`, `-0800`, `+09` |
 
 The time uses dashes and colons if the date does, and neither if it doesn't. Text without
@@ -281,7 +281,7 @@ Every field takes:
 - `*`, every value;
 - a number, such as `30`;
 - a range, such as `1-5`. A range that goes backward wraps: `22-2` in Hour is 22, 23, 0,
-  1 and 2;
+  1, and 2;
 - a step, such as `*/15` (0, 15, 30, 45), `0-30/10` (0, 10, 20, 30) or `5/20` (5, 25, 45);
 - a list of any of these, separated by commas, such as `0,30` or `1-5,10`.
 

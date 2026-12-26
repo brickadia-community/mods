@@ -1,13 +1,16 @@
 """Diff the engine's corpus results against SQLite's.
 
 usage: python -I compare.py <corpus.json> <results.json> [--show N] [--messages REGEX]
+       [--first-line]
 
 A statement matches when both succeed or both fail; for successes the column names, the
 rows (as a multiset when the statement has no ORDER BY), changes and the last insert id
-must be equal, and for a call of several statements, those of each statement. REALs compare with a relative tolerance of 1e-12. Statements whose SQL
-matches an entry in EXCLUDE are counted apart, as are those that failed only because the
-world doesn't load an optional mod they need. With --messages, a failure whose SQLite
-message matches REGEX must also have the same message.
+must be equal, and for a call of several statements, those of each statement. In a corpus with
+events (trig_gen.py), so must the changes that a listener is told of. REALs compare with a
+relative tolerance of 1e-12. Statements whose SQL matches an entry in EXCLUDE are counted apart,
+as are those that failed only because the world doesn't load an optional mod they need. With --messages, a failure whose SQLite
+message matches REGEX must also have the same message. With --first-line, only the first line
+of ours has to be the same, and a message of ours that matches REGEX must be SQLite's too.
 """
 import json
 import math
@@ -43,14 +46,34 @@ def same_rows(a, b, ordered):
 
 
 MESSAGES = re.compile(sys.argv[sys.argv.index("--messages") + 1]) if "--messages" in sys.argv else None
+FIRST_LINE = "--first-line" in sys.argv
 
 
 def diff(exp, got):
+    d = diff_statement(exp, got)
+    if d is None and got.get("mirror"):
+        return f"the events don't give the rows of {got['mirror']}"
+    if d is None and exp.get("events") is not None and not same_events(exp["events"], got.get("events")):
+        return f"events\n    sqlite {exp['events'][:8]}\n    ours   {(got.get('events') or [])[:8]}"
+    return d
+
+
+def same_events(a, b):
+    """Whether two lists of changes, [table, event, old row id, new row id, old values, new
+    values], are the same, in the same order."""
+    if b is None or len(a) != len(b):
+        return False
+    return all(x[:4] == y[:4] and all(same_rows([p or []], [q or []], True) for p, q in zip(x[4:], y[4:])) for x, y in zip(a, b))
+
+
+def diff_statement(exp, got):
     if exp["ok"] != got["ok"]:
         return f"ok {exp['ok']} vs {got['ok']}: sqlite={exp.get('error')} ours={got.get('error')}"
     if not exp["ok"]:
-        if MESSAGES and MESSAGES.search(exp["error"]) and exp["error"] != got.get("error"):
-            return f"message: sqlite={exp['error']} ours={got.get('error')}"
+        ours = got.get("error", "")
+        line = ours.split("\n")[0] if FIRST_LINE else ours
+        if MESSAGES and (MESSAGES.search(exp["error"]) or FIRST_LINE and MESSAGES.search(line)) and exp["error"] != line:
+            return f"message: sqlite={exp['error']} ours={ours}"
         return None
     if "parts" in exp:
         # a call of several statements: each statement's result, in order

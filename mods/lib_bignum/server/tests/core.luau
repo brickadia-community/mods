@@ -4,6 +4,7 @@
 -- same functions at random sizes.
 
 local BigNum = require("../api")
+local Gates = require("../gates")
 local Big, Decimal, Num, Format, Idle, Value =
 	BigNum.Big, BigNum.Decimal, BigNum.Num, BigNum.Format, BigNum.Idle, BigNum.Value
 
@@ -39,6 +40,8 @@ return function(T)
 	eq("(-1)^(10^21)", Big.pow(-1, Big.pow(10, 21)), "1")
 	eq("(-1)^(2^53+1)", Big.pow(-1, Big.pow(2, 53) + 1), "-1")
 	eq("(-1)^odd number", Big.pow(-1, 7), "-1")
+	eq("(-1)^odd integer", Big.pow(-1, integer.fromstring("9007199254740993")), "-1")
+	eq("(-1)^even integer", Big.pow(-1, integer.fromstring("9007199254740994")), "1")
 	eq("spaces around", Big.parse("  42\t\n"), "42")
 	eq(
 		"long spaces around",
@@ -92,6 +95,15 @@ return function(T)
 	eq("divide", Decimal.div(1, 3, 5), "0.33333")
 	eq("divide half even", Decimal.div(1, 8, 2), "0.12")
 	eq("exponent text", Decimal.new("1.5e-3"), "0.0015")
+	eq("integer scale", Decimal.new("1.2345", integer.create(2)), "1.23")
+	eq("round to an integer scale", Decimal.round("1.2345", integer.create(2)), "1.23")
+	eq("fromParts integer scale", Decimal.fromParts(125, integer.create(2)), "1.25")
+	eq("far below the scale", Decimal.new("1e-15000", 2), "0.00")
+	eq("far below the scale, up", Decimal.new("9e-15000", 2, "up"), "0.01")
+	eq("far below the scale, floor", Decimal.new("-9e-15000", 2, "floor"), "-0.01")
+	eq("far below the scale, ceiling", Decimal.new("-9e-15000", 2, "ceiling"), "0.00")
+	eq("a tenth below the scale", Decimal.new("0.09", 0, "half_up"), "0")
+	eq("just past half", Decimal.new("0.51", 0), "1")
 	fails("decimal divide by zero", "Division by zero", Decimal.div, 1, 0)
 
 	-- Num: exact cases and the range edges
@@ -111,6 +123,30 @@ return function(T)
 	fails("num overflow", "Num out of range: past 1e9007199254740992", function()
 		return Num.new("9e9007199254740992") * 2
 	end)
+	eq("num tiny number", Num.fromParts(1e-307, 0), "1e-307")
+	eq("num smallest number", Num.floor(Num.mul(Num.fromParts(5e-324, 324), 100)), "4.94e2")
+	eq("num negative tiny number", Num.fromParts(-1e-307, 5), "-1e-302")
+	eq("num largest number", Num.fromParts(1.7976931348623157e308, -308), "1.7976931348623157e0")
+	eq("num parts -0", Num.fromParts(-0, 5), "0")
+	eq("num integer parts", Num.fromParts(integer.create(15), integer.create(2)), "1.5e3")
+	eq("num integer pow10", Num.pow10(integer.create(3)), "1e3")
+	for _, m in { math.huge, -math.huge, 0 / 0 } do
+		fails(`num parts {m}`, "Num result is not a finite number", Num.fromParts, m, 0)
+	end
+	eq("num huge negative power", Num.pow(2, -1e301), "0")
+	eq("num fraction to a huge power", Num.pow(0.5, 1e301), "0")
+	eq("num fraction to infinity", Num.pow(0.5, math.huge), "0")
+	eq("num -1 to a huge power", Num.pow(-1, 1e301), "1e0")
+	eq("num e^-huge", Num.exp(-1e301), "0")
+	fails("num huge power", "Num out of range: past 1e9007199254740992", Num.pow, 2, 1e301)
+	fails("num e^huge", "Num out of range: past 1e9007199254740992", Num.exp, 1e301)
+	fails(
+		"num fraction to a huge negative power",
+		"Num out of range: past 1e9007199254740992",
+		Num.pow,
+		0.5,
+		-1e301
+	)
 	fails("num negative sqrt", "Square root of a negative number", Num.sqrt, -1)
 
 	-- Format: every style and the edge of a tier
@@ -139,6 +175,19 @@ return function(T)
 	eq("cost rate 2", Idle.cost(1, 2, 0, 10), "1.023e3")
 	eq("buy max", (Idle.buyMax(1, 2, 0, 1023)), "10")
 	eq("buy max one short", (Idle.buyMax(1, 2, 0, 1022)), "9")
+	it("buy max never costs more than money", function()
+		for _, money in { "1.2345678901234567e17", "3.3333333333333333e20", "9.87654321e25" } do
+			for _, rate in { 1, 1 + 1e-15, 1.0000001, 1.07 } do
+				local _, cost = Idle.buyMax(3, rate, 0, money)
+				expect(Num.compare(cost, money) <= 0).toBe(true)
+			end
+		end
+	end)
+	it("Buy Max prices the count it gives", function()
+		local out = Gates.RUN.buy_max({ Base = "1", Rate = 1, Owned = 0, Money = "1e30" })
+		expect(out.Count).toBe(2 ^ 53)
+		expect(Num.tonumber(out.Cost)).toBe(2 ^ 53)
+	end)
 	eq("offline cap", Idle.offline(10, 100, 50), "5e2")
 	eq("percent", Idle.percent(25, 200), "12.5")
 

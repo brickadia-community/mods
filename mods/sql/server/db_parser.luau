@@ -854,7 +854,13 @@ function M.make(Parts)
 					return node("star", t.s, c.e, { tbl = t.v })
 				end
 				local col = self:name()
-				return node("col", t.s, self:peek(-1).e, { tbl = t.v, name = col })
+				-- te: where the table's name ends; cs: where the column's starts
+				return node(
+					"col",
+					t.s,
+					self:peek(-1).e,
+					{ tbl = t.v, name = col, te = t.e, cs = c.s }
+				)
 			end
 			return node("col", t.s, t.e, { name = t.v })
 		end
@@ -1384,9 +1390,59 @@ function M.make(Parts)
 		return false
 	end
 
+	-- The columns expression n reads by name, as its "col" nodes in the order they are written.
+	local function columnRefs(n)
+		local out = {}
+		local function visit(x)
+			if x.k == "col" then
+				table.insert(out, x)
+				return
+			end
+			for _, v in x do
+				if type(v) == "table" then
+					visit(v)
+				end
+			end
+		end
+		visit(n)
+		table.sort(out, function(a, b)
+			return a.s < b.s
+		end)
+		return out
+	end
+
+	-- CONSTRAINT and a name, when they come next. As in SQLite, the name is that of the
+	-- constraints after it up to the next column or the comma after a table constraint, a
+	-- string literal can be one, and nothing has to follow it.
+	function P:constraintName(): boolean
+		if not self:isWord("CONSTRAINT") then
+			return false
+		end
+		self:next()
+		self.constraint = if self:peek().t == "str" then self:next().v else self:name()
+		return true
+	end
+
+	-- CHECK (expression), when it comes next: { name, sql, e }, where sql is the text between
+	-- the parentheses.
+	function P:checkConstraint()
+		if not self:isWord("CHECK") then
+			return nil
+		end
+		self:next()
+		local open = self:peek()
+		self:expectOp("(")
+		local e = self:expr()
+		local close = self:peek()
+		self:expectOp(")")
+		local sql = string.match(string.sub(self.src, open.e + 1, close.s - 1), "^%s*(.-)%s*$")
+		return { name = self.constraint, sql = sql, e = e }
+	end
+
 	function P:columnDef()
+		self.constraint = nil
 		local at = self:peek().s
-		local col = { name = self:name(), at = at }
+		local col = { name = self:name(), at = at, checks = {} }
 		local ty, tt = self:typeName()
 		col.type = ty
 		-- only the type name INTEGER makes a row id that AUTOINCREMENT can take, as in SQLite
@@ -1433,18 +1489,16 @@ function M.make(Parts)
 					col.defaultText = string.sub(self.src, col.defaultExpr.s, col.defaultExpr.e)
 				end
 				col.hasDefault = true
-			elseif
-				self:peek().t == "id"
-				and (
-					string.upper(self:peek().v) == "CHECK"
-					or string.upper(self:peek().v) == "REFERENCES"
-				)
-			then
-				self:failHere("%s constraints are not supported", string.upper(self:peek().v))
+			elseif self:isWord("REFERENCES") then
+				self:failHere("REFERENCES constraints are not supported")
 			elseif self:isKw("COLLATE") then
 				self:failHere("COLLATE on columns is not supported")
-			else
-				break
+			elseif not self:constraintName() then
+				local check = self:checkConstraint()
+				if not check then
+					break
+				end
+				table.insert(col.checks, check)
 			end
 		end
 		return col
@@ -1470,6 +1524,29 @@ function M.make(Parts)
 		until not self:acceptOp(",")
 		self:expectOp(")")
 		return list, at, auto
+	end
+
+	-- A table constraint of CREATE TABLE st, when one comes next.
+	function P:tableConstraint(st): boolean
+		if self:acceptKw("PRIMARY") then
+			self:expectKw("KEY")
+			st.pk, st.pkAt, st.pkAutoinc = self:nameList(true)
+			return true
+		elseif self:acceptKw("UNIQUE") then
+			local names, at = self:nameList()
+			table.insert(st.uniques, names)
+			table.insert(st.uniquesAt, at)
+			return true
+		elseif self:isWord("FOREIGN") then
+			self:failHere("FOREIGN KEY constraints are not supported")
+		elseif self:constraintName() then
+			return true
+		end
+		local check = self:checkConstraint()
+		if check then
+			table.insert(st.checks, check)
+		end
+		return check ~= nil
 	end
 
 	function P:createStmt()
@@ -1508,7 +1585,7 @@ function M.make(Parts)
 			self:failHere("%s is not supported", string.upper(self:peek().v))
 		end
 		self:expectKw("TABLE")
-		local st = { k = "createTable", cols = {}, uniques = {}, uniquesAt = {} }
+		local st = { k = "createTable", cols = {}, uniques = {}, uniquesAt = {}, checks = {} }
 		if self:acceptKw("IF") then
 			self:expectKw("NOT")
 			self:expectKw("EXISTS")
@@ -1525,24 +1602,11 @@ function M.make(Parts)
 		end
 		self:expectOp("(")
 		repeat
-			if self:isKw("PRIMARY") then
-				self:next()
-				self:expectKw("KEY")
-				st.pk, st.pkAt, st.pkAutoinc = self:nameList(true)
-			elseif self:isKw("UNIQUE") then
-				self:next()
-				local names, at = self:nameList()
-				table.insert(st.uniques, names)
-				table.insert(st.uniquesAt, at)
-			elseif
-				self:peek().t == "id"
-				and (
-					string.upper(self:peek().v) == "CHECK"
-					or string.upper(self:peek().v) == "FOREIGN"
-					or string.upper(self:peek().v) == "CONSTRAINT"
-				)
-			then
-				self:failHere("%s constraints are not supported", string.upper(self:peek().v))
+			if self:tableConstraint(st) then
+				-- as in SQLite, the comma between table constraints can be left out
+				while self:tableConstraint(st) do
+				end
+				self.constraint = nil
 			else
 				table.insert(st.cols, self:columnDef())
 			end
@@ -1778,7 +1842,7 @@ function M.make(Parts)
 				self:syntaxError()
 			end
 			self:next()
-			st.newNameAt = self:peek().s
+			st.newNameAt, st.newNameQuoted = self:peek().s, self:peek().quoted
 			st.newName = self:name()
 			return st
 		elseif self:acceptKw("DROP") then
@@ -1963,6 +2027,23 @@ function M.make(Parts)
 		return st
 	end
 
+	-- Parses the text of one expression, for one kept in a table's header. Not cached.
+	local function parseExpr(sql: string, ck)
+		local p = newParser(sql, ck)
+		local e = p:expr()
+		if p:peek().t ~= "eof" then
+			p:syntaxError()
+		end
+		return e
+	end
+
+	-- Whether name, unquoted in an expression, is read as a column's name.
+	local function plainName(name: string): boolean
+		return string.find(name, "^[%a_\128-\255][%w_%$\128-\255]*$") ~= nil
+			and not KEYWORDS[string.upper(name)]
+			and not CURRENT_WORDS[string.lower(name)]
+	end
+
 	-- The statements of a text, split at each semicolon outside strings, quoted names, and
 	-- comments, as SQLite reads them; a piece of only spaces and comments is left out. An
 	-- unfinished string or name runs to the end, where parsing it reports it. With a clock,
@@ -2034,8 +2115,11 @@ function M.make(Parts)
 	end
 
 	return {
+		columnRefs = columnRefs,
 		notConstant = notConstant,
 		parse = parse,
+		parseExpr = parseExpr,
+		plainName = plainName,
 		split = split,
 	}
 end

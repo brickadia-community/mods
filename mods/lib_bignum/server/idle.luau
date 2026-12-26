@@ -74,8 +74,8 @@ function Idle.cost(base: any, rate: any, owned: any, n: any): any
 	return Num.mul(first, geometricSum(r, count))
 end
 
--- The most levels money buys (a whole number), and what they cost. Rate must be at least
--- 1. Past 2^53 levels the count is approximate.
+-- The most levels money buys (a whole number), and what they cost, never more than money.
+-- Rate must be at least 1. Past 2^53 levels the count is approximate.
 function Idle.buyMax(base: any, rate: any, owned: any, money: any): (number, any)
 	base, money = Num.new(base), Num.new(money)
 	local r = rateOf(rate)
@@ -122,7 +122,8 @@ function Idle.buyMax(base: any, rate: any, owned: any, money: any): (number, any
 			end
 		end
 	end
-	return n, Idle.cost(base, r, o, n)
+	-- a cost a rounding above money is money
+	return n, Num.min(Idle.cost(base, r, o, n), money)
 end
 
 -- What perSecond makes over seconds, counting at most capSeconds when it is given.

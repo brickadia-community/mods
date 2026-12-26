@@ -831,7 +831,12 @@ function M.make(P)
 			local groups = node.g
 			local fold = node.i
 			local rep = fold and foldTable().rep
+			local cost = math.max(#groups, 1)
 			return function(i)
+				budget -= cost
+				if budget < 0 then
+					over()
+				end
 				local s, e = 0, 0
 				for _, g in groups do
 					if caps[2 * g] ~= 0 then
@@ -843,7 +848,7 @@ function M.make(P)
 					return nxt(i)
 				end
 				local len = e - s
-				budget -= len + 1
+				budget -= len
 				if budget < 0 then
 					over()
 				end
@@ -889,9 +894,11 @@ function M.make(P)
 				lo, hi = 2 * c1 - 1, 2 * c2
 			end
 			local width = hi - lo + 1
+			-- moving numbers in bulk is cheap: a step for every two groups
+			local cost = 1 + width // 4
 			if node.neg then
 				return function(i)
-					budget -= 1
+					budget -= cost
 					if budget < 0 then
 						over()
 					end
@@ -906,7 +913,7 @@ function M.make(P)
 				end
 			end
 			return function(i)
-				budget -= 1
+				budget -= cost
 				if budget < 0 then
 					over()
 				end
@@ -1366,6 +1373,8 @@ function M.make(P)
 				return nil, nil, budget
 			end
 			local stop = math.min(n, last)
+			-- a step per 16 characters passed over on the way to a start
+			local from = st
 			if head then
 				while st <= stop do
 					if cp[st] == head then
@@ -1374,12 +1383,12 @@ function M.make(P)
 							over()
 						end
 						if main(st) then
-							return st, matchEnd, budget
+							return st, matchEnd, budget - (st - from) // 16
 						end
 					end
 					st += 1
 				end
-				return nil, nil, budget
+				return nil, nil, budget - (st - from) // 16
 			end
 			if headPred then
 				while st <= stop do
@@ -1389,7 +1398,7 @@ function M.make(P)
 							over()
 						end
 						if main(st) then
-							return st, matchEnd, budget
+							return st, matchEnd, budget - (st - from) // 16
 						end
 						if leadPred then
 							st += 1
@@ -1400,7 +1409,7 @@ function M.make(P)
 					end
 					st += 1
 				end
-				return nil, nil, budget
+				return nil, nil, budget - (st - from) // 16
 			end
 			while st <= last do
 				if lineStart and st > 1 and not LINE_TERMINATORS[cp[st - 1]] then
@@ -1412,7 +1421,7 @@ function M.make(P)
 					over()
 				end
 				if main(st) then
-					return st, matchEnd, budget
+					return st, matchEnd, budget - (st - from) // 16
 				end
 				if leadPred and st <= n and leadPred(cp[st]) then
 					st += 1
@@ -1422,7 +1431,7 @@ function M.make(P)
 				end
 				st += 1
 			end
-			return nil, nil, budget
+			return nil, nil, budget - (st - from) // 16
 		end
 
 		-- drops the input, so a cached program does not keep it alive between calls

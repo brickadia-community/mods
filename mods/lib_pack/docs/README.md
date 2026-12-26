@@ -5,13 +5,13 @@ View [In-Game](steam://run/2199420//?galleryMod=b3n-c5t-m5x) or in the [Gallery]
 
 Compression and compact encodings for gates and server Luau. Six gates in the
 **Data - Encoding** category compress text and pack whole Array Vars and Map Vars into one
-text field, so a long log, a scoreboard or a list of positions fits in a single string a
-gate can store, send or save. For Lua there is DEFLATE with zlib and gzip framing,
-MessagePack, CBOR and Z85. Called from a task, every function spreads a big input over as
+text field, so a long log, a scoreboard, or a list of positions fits in a single string a
+gate can store, send, or save. For Lua there is DEFLATE with zlib and gzip framing,
+MessagePack, CBOR, and Z85. Called from a task, every function spreads a big input over as
 many ticks as it needs, so the server keeps ticking.
 
 Everything is pure Luau. The DEFLATE code reads and writes the same data as zlib at every
-level, and the encoders follow MessagePack, CBOR (RFC 8949) and Z85 (ZeroMQ RFC 32). Base64 comes from
+level, and the encoders follow MessagePack, CBOR (RFC 8949), and Z85 (ZeroMQ RFC 32). Base64 comes from
 [lib_helpers](../../lib_helpers/docs/api.md#hex-and-base64) and the gzip CRC-32 from
 [lib_crypto](../../lib_crypto/docs/README.md).
 
@@ -117,7 +117,7 @@ end)
 | Pack Map | Map, Level, Z85 | Text, Count, Error |
 | Unpack Map | Text, Map | Count, Error |
 
-Every gate also has **Exec** in, and **Exec Out**, **Busy** and **Failed** out.
+Every gate also has **Exec** in, and **Exec Out**, **Busy**, and **Failed** out.
 
 ### Compress Text
 
@@ -165,7 +165,7 @@ Packs every element of an Array Var into one text.
 | Error | string out | Why the run failed, or empty. |
 
 The elements keep their type: text, numbers, integers, booleans, Vector3, Rotator, Quat,
-Color and ByteColor all come back as they were. An integer array stays an integer array.
+Color, and ByteColor all come back as they were. An integer array stays an integer array.
 
 ### Unpack Array
 
@@ -215,7 +215,7 @@ same key, or on more than 65,535 entries.
 Compress Text writes a zlib stream (RFC 1950) as standard base64 with `=` padding, or as
 Z85 after adding up to three zero bytes to make its length a multiple of 4 (zlib ignores
 them). Pack Array and Pack Map write the same around MessagePack: an array, or a map, of
-the values, with Vector3, Rotator, Quat and Color as extension types 1 to 4 (three or four
+the values, with Vector3, Rotator, Quat, and Color as extension types 1 to 4 (three or four
 big-endian doubles) and ByteColor as type 5 (four bytes). Any MessagePack and zlib library
 reads it, so a web page or a bot can read what the gates saved, and Unpack Array reads
 base64 MessagePack written by other tools, compressed or not.

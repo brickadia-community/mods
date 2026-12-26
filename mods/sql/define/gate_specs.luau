@@ -1,7 +1,8 @@
 --!strict
 -- Every sql gate, as plain data. define.luau turns each entry into a component and a
 -- gate brick; server/gates.luau runs each id. Gates with exec = true also get an Exec input,
--- an Exec Out output and a Failed boolean output, which the ports lists leave out.
+-- an Exec Out output and a Failed boolean output, which the ports lists leave out; one with
+-- fires = true (SQL Trigger), which runs by itself, gets those two without the Exec input.
 --
 -- Each port is an In.*, Out.*, or Setting.* call from lib_helpers' define/spec module. A
 -- component port takes a Component wire: the Database, Table or Storage output of these
@@ -23,6 +24,7 @@ export type Gate = {
 	category: string,
 	icon: string,
 	exec: boolean,
+	fires: boolean?,
 	summary: string,
 	tags: string,
 	ports: { Port },
@@ -107,7 +109,8 @@ local gates: { Gate } = {
 				"Error",
 				nil,
 				"A problem with the wired tables, such as two tables with one "
-					.. "name or more than 32 tables. Empty when there is none."
+					.. "name, more than 32 tables, or a foreign key to a table that "
+					.. "isn't wired. Empty when there is none."
 			),
 		},
 	},
@@ -449,6 +452,54 @@ local gates: { Gate } = {
 			Out.int("Count", nil, "Rows counted."),
 			Out.str("Error", nil, "Why the last run failed. Empty after a run that worked."),
 			errorPosition("the Where text"),
+		},
+	},
+	{
+		id = "trigger",
+		name = "SQL Trigger",
+		category = CATEGORY,
+		icon = "bell",
+		summary = "Fires by itself when rows of a table are added, changed, or removed, and can "
+			.. "run a SQL statement for each of those rows.",
+		tags = "trigger event watch listen notify changed insert update delete log statement sql",
+		exec = false,
+		fires = true,
+		ports = {
+			In.component("Database", "The Database output of a SQL Database gate."),
+			In.str(
+				"Table",
+				"",
+				"The name of the table to watch, one of those wired to the database.",
+				OPTIONAL
+			),
+			In.bool("OnInsert", true, "Whether to react when rows are added.", OPTIONAL),
+			In.bool("OnUpdate", true, "Whether to react when rows are changed.", OPTIONAL),
+			In.bool("OnDelete", true, "Whether to react when rows are removed.", OPTIONAL),
+			In.str(
+				"Columns",
+				"",
+				"Reacts only to updates that set one of these columns, such as price, stock. "
+					.. "Empty: to every update.",
+				OPTIONAL
+			),
+			In.str(
+				"Statement",
+				"",
+				"One statement to run for each changed row before Exec Out fires. :event is "
+					.. "insert, update, or delete, and :old_price and :new_price are the row's "
+					.. "price before and after. Empty runs nothing.",
+				OPTIONAL
+			),
+			Out.str("Event", nil, "What happened to the rows: insert, update, or delete."),
+			Out.int("Rows", nil, "How many rows it happened to."),
+			Out.int("RowId", nil, "The row id of the first of those rows.", { label = "Row ID" }),
+			Out.str(
+				"Error",
+				nil,
+				"Why the table can't be watched, why Statement failed, or that changes were "
+					.. "dropped because too many were waiting. Empty when all is well."
+			),
+			errorPosition("Statement"),
 		},
 	},
 	{

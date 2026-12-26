@@ -122,6 +122,11 @@ local function rescale(coef, from: number, to: number, mode: string)
 	elseif to > from then
 		return coef * pow10(to - from)
 	end
+	if from - to > Big.digits(coef) then
+		-- below a tenth of the last digit kept: any part of a unit that small rounds the same,
+		-- without the power of ten, which could have more digits than a Big may
+		return roundDiv(Big.new(Big.sign(coef)), pow10(1), mode)
+	end
 	return roundDiv(coef, pow10(from - to), mode)
 end
 
@@ -174,7 +179,7 @@ end
 function Decimal.new(x: any, scale: number?, mode: string?, limits: any?): any
 	local m = checkMode(mode)
 	if scale ~= nil then
-		checkScale(scale, nil, limits)
+		scale = checkScale(scale, nil, limits)
 	end
 	if hasKind(x) then
 		if scale == nil then
@@ -214,7 +219,7 @@ end
 -- Rounds to scale digits after the point (or pads with zeros), by mode.
 function Decimal.round(a: any, scale: number, mode: string?, limits: any?): any
 	a = new(a)
-	checkScale(scale, nil, limits)
+	scale = checkScale(scale, nil, limits)
 	return make(rescale(a.coef, a.scale, scale, checkMode(mode)), scale)
 end
 

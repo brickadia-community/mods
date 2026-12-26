@@ -17,7 +17,7 @@ such as lib_crypto's `Crypto.hex`.
   Messages say what was wrong, such as `incorrect header check` or
   `output is over 10 bytes`.
 - **Wrong arguments** raise an error that names the function: a level that isn't a whole
-  number from 0 to 9, data that isn't a string or a buffer, an unknown option, a negative
+  number from 0 to 9, data that isn't a string or a buffer, an unknown option, or a negative
   `maxBytes`.
 
 ```lua
@@ -37,7 +37,7 @@ print(pcall(Pack.zlib.compress, "x", 12)) --> false	Pack.zlib.compress: level mu
 Past the limit a call returns `nil` and a message, such as
 `the input is 300000 bytes, over Pack.MAX_BYTES (131072); in a task the limit is Pack.MAX_JOB_BYTES`.
 
-## DEFLATE, zlib and gzip
+## DEFLATE, zlib, and gzip
 
 `level` is a whole number from 0 (stored, no compression) to 9 (smallest); it defaults to 6.
 `maxBytes` caps the output: decompression stops and fails as soon as the output would pass
@@ -64,19 +64,19 @@ print(Pack.decompress(Pack.gzip.compress("either"))) --> either
 print(Pack.gzip.decompress(Pack.gzip.compress("ab") .. Pack.gzip.compress("cd"))) --> abcd
 ```
 
-The decoders read stored, fixed and dynamic blocks, every window size, and gzip headers
-with any of the optional name, comment, extra and header CRC fields. They follow zlib's
+The decoders read stored, fixed, and dynamic blocks, every window size, and gzip headers
+with any of the optional name, comment, extra, and header CRC fields. They follow zlib's
 rules for what is valid, and check the Adler-32 or CRC-32 and the length. They fail on
 data after the end of the stream (`1 bytes after the end of the zlib stream`), except that
 gzip allows trailing zero bytes, as `gzip -d` does, and on empty input:
 `Pack.gzip.decompress("")` returns `nil` and `unexpected end of data`. Preset dictionaries
 are not supported.
 Messages include `incorrect header check`, `incorrect data check`,
-`invalid distance too far back`, `invalid block type`, `unexpected end of data` and
+`invalid distance too far back`, `invalid block type`, `unexpected end of data`, and
 `output is over N bytes`.
 
 The encoder makes the same choices as zlib at each level (hash chains, lazy matching from
-level 4) and picks stored, fixed or dynamic Huffman for each block, whichever is smallest.
+level 4) and picks stored, fixed, or dynamic Huffman for each block, whichever is smallest.
 Its output is not byte for byte the same as zlib's, but on text it is the same size to
 within a fraction of a percent.
 
@@ -88,7 +88,7 @@ within a fraction of a percent.
 - `typed`: numbers are always written as floats and the game's integers as integers, so
   a round trip keeps the difference. Decoding gives integer values for MessagePack
   integers. Pack Array and Pack Map use this.
-- `game`: Vector3, Rotator, Quat and Color are written as extension types 1 to 4 (three or
+- `game`: Vector3, Rotator, Quat, and Color are written as extension types 1 to 4 (three or
   four big-endian doubles) and ByteColor as type 5 (four bytes), and read back as game
   values.
 
@@ -153,7 +153,7 @@ print(Pack.msgpack.readTimestamp(Pack.msgpack.decode(Pack.msgpack.encode(ts)))) 
 
 `Pack.cbor.encode(value, options?)` and `Pack.cbor.decode(data, options?)` work like
 MessagePack's, for CBOR (RFC 8949). The encoder uses preferred serialization: the shortest
-head for every integer and length, and the shortest float (half, single or double) that
+head for every integer and length, and the shortest float (half, single, or double) that
 holds the value. The decoder reads definite and indefinite lengths and checks that text is
 UTF-8. Options:
 
@@ -194,7 +194,7 @@ print(Pack.z85.encode("abc")) --> nil	Z85 needs a multiple of 4 bytes, got 3
 
 ## Base64
 
-`Pack.base64.encode`, `Pack.base64.decode`, `Pack.base64url.encode` and
+`Pack.base64.encode`, `Pack.base64.decode`, `Pack.base64url.encode`, and
 `Pack.base64url.decode` are lib_crypto's (see its [Lua API](../../lib_crypto/docs/api.md)),
 here so one library covers every encoding.
 
@@ -230,8 +230,8 @@ print(#bomb, Pack.decompressText(bomb, 32768)) --> 292	nil	output is over 32768 
 | `Pack.float(n)` | `n` written as a float even when it is whole. |
 | `Pack.bytes(s)` | `s` (a string or buffer) written as binary: MessagePack bin, CBOR byte string. |
 | `Pack.ext(type, data)` | A MessagePack extension, `type` from -128 to 127. |
-| `Pack.kindOf(v)` | `"null"`, `"array"`, `"map"`, `"float"`, `"bytes"`, `"ext"`, `"tag"`, `"simple"` or `"undefined"` for the values above, else `nil`. |
-| `Pack.equal(a, b)` | Deep equality of values: kinds must match, NaN equals NaN, and integers and `Pack.float` values equal the numbers they hold. Raises past 256 levels. |
+| `Pack.kindOf(v)` | `"null"`, `"array"`, `"map"`, `"float"`, `"bytes"`, `"ext"`, `"tag"`, `"simple"`, or `"undefined"` for the values above, else `nil`. |
+| `Pack.equal(a, b)` | Deep equality of values: kinds must match, NaN equals NaN, and integers (as keys too) and `Pack.float` values equal the numbers they hold. Raises past 256 levels. |
 
 Fields: `Pack.float(n).value`, `Pack.bytes(s).value`, `Pack.ext(t, d).type` and `.data`,
 a tag's `.tag` and `.value`, a simple value's `.value`. These are frozen. The constructors
@@ -260,7 +260,7 @@ Where a call runs decides how it runs:
 
 | Called from | Waits between slices | Limit |
 |---|---|---|
-| The body of `task.spawn`, `task.defer`, `task.delay` or `task.every`, and the functions it calls | Yes | `Pack.MAX_JOB_BYTES` |
+| The body of `task.spawn`, `task.defer`, `task.delay`, or `task.every`, and the functions it calls | Yes | `Pack.MAX_JOB_BYTES` |
 | A hook handler (`Guard`, `Intercept`, `Observe`, a gate's `Execute`) | No: handlers can't wait | `Pack.MAX_BYTES` |
 | The top of `server.luau` and of the modules it requires | No | `Pack.MAX_BYTES` |
 | A coroutine made with `coroutine.create` or `coroutine.wrap`, even inside a task | No: `task.wait` works only in tasks, so a call never yields to your `coroutine.resume` | `Pack.MAX_BYTES` |
@@ -282,7 +282,7 @@ A call that can't wait runs to the end, as it would in any other library: keep t
   nothing running. Level 9 took 73 ticks, and decompressing took 11. No slice of work went
   past 4.7 ms. Where a call can't wait, 128 KiB at level 9 holds up one tick for about
   75 ms.
-- **Canceling.** `task.cancel`, `task.cancelAll` or a reload of the mod that owns the task
+- **Canceling.** `task.cancel`, `task.cancelAll`, or a reload of the mod that owns the task
   stops a call while it waits: it never returns, it leaves nothing half-written (the codecs
   write only to their own new strings and tables), and its memory is freed with the task.
 - **Values.** Encoding reads the tables you pass while it works, so leave them as they are
@@ -291,7 +291,7 @@ A call that can't wait runs to the end, as it would in any other library: keep t
 ## Jobs
 
 `Pack.job(fn, ...)` runs one of the functions above (any `compress`, `decompress`,
-`deflate`, `inflate`, `encode`, `decode`, `compressText`, `decompressText`, `packText` or
+`deflate`, `inflate`, `encode`, `decode`, `compressText`, `decompressText`, `packText`, or
 `unpackText`) over as many ticks as it needs, with `Pack.MAX_JOB_BYTES` as the limit. It
 checks the arguments at once, raising as the plain call would, and returns a job:
 

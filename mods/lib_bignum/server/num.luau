@@ -9,7 +9,8 @@
 -- gives it) times 10^e. floor, ceil, toBig and formatting use that decimal.
 --
 -- Error, as a fraction of the exact result: add, sub, mul, div and sqrt at most 1e-14
--- (add and sub of the larger operand); pow and exp at most 1e-14 * max(1, |log10 result|);
+-- (add and sub of the larger operand); pow at most 1e-14 * max(1, |y|, |log10 result|), and
+-- exp at most 1e-14 * max(1, |log10 result|);
 -- log10 and ln at most 1e-14 * max(1, |result|) in absolute terms.
 
 local Big = require("./big")
@@ -82,7 +83,14 @@ local function norm(m: number, e1: number, e2: number)
 		if k > 0 then
 			m = if k <= 22 then m / P10[k] else m / 10 ^ k
 		elseif k < 0 then
-			m = if k >= -22 then m * P10[-k] else m * 10 ^ -k
+			if k >= -22 then
+				m *= P10[-k]
+			elseif k >= -300 then
+				m *= 10 ^ -k
+			else
+				-- 10^-k can be past the range of doubles here
+				m = m * 1e300 * 10 ^ (-k - 300)
+			end
 		end
 		while abs(m) >= 10 do
 			m /= 10
@@ -178,8 +186,14 @@ end
 
 local new = Num.new
 
+-- an integer as a number; anything else as it is
+local function plain(x: any): any
+	return if typeof(x) == "integer" then integer.tonumber(x) else x
+end
+
 -- Makes a Num from a mantissa and an exponent, normalizing them: Num.fromParts(15, 2) is 1500.
 function Num.fromParts(m: number, e: number): any
+	m, e = plain(m), plain(e)
 	-- an infinity equals its own floor, and norm would make it 0
 	if e ~= floor(e) or e == math.huge or e == -math.huge then
 		fail("Exponent must be a whole number")
@@ -276,6 +290,9 @@ local function twoProduct(a: number, b: number): (number, number)
 	return p, err
 end
 
+-- past this, twoProduct's split overflows
+local HUGE_POWER = 1e300
+
 -- 10^(hi + lo) for a sum known to near double precision
 local function pow10(hi: number, lo: number, neg: boolean)
 	local ei = floor(hi)
@@ -350,12 +367,13 @@ function Num.pow(a: any, y: any): any
 		local r = wholePower(if y < 0 then Num.div(ONE, Num.abs(a)) else Num.abs(a), abs(y))
 		return if neg then Num.neg(r) else r
 	end
-	if y == math.huge or y == -math.huge then
-		local big = abs(a.m) > 1 or a.e > 0
+	-- a power this large leaves the range for every base but 1 and -1, and twoProduct
+	-- can't take it
+	if abs(y) > HUGE_POWER then
 		if a.e == 0 and abs(a.m) == 1 then
 			return if neg then Num.neg(ONE) else ONE
 		end
-		if (y > 0) == big then
+		if (y > 0) == (a.e >= 0) then
 			outOfRange()
 		end
 		return ZERO
@@ -369,13 +387,12 @@ function Num.exp(x: any): any
 	if type(x) ~= "number" then
 		x = Num.tonumber(new(x))
 	end
-	if x ~= x or x == math.huge then
-		if x == math.huge then
-			outOfRange()
-		end
+	if x ~= x then
 		fail("Exponent is not a number")
 	end
-	if x == -math.huge then
+	if x > HUGE_POWER then
+		outOfRange()
+	elseif x < -HUGE_POWER then
 		return ZERO
 	end
 	local hi, lo = twoProduct(x, LOG10E_HI)
@@ -384,6 +401,7 @@ end
 
 -- 10^x, for x a number.
 function Num.pow10(x: number): any
+	x = plain(x)
 	if x ~= x or x == math.huge or x == -math.huge then
 		if x == -math.huge then
 			return ZERO

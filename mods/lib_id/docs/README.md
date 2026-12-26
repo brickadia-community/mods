@@ -46,10 +46,10 @@ whenever an input changes.
 | Compare IDs | A, B (strings: UUIDs or ULIDs) | Order (integer: -1 when A sorts first, 1 when B does, else 0); Equal (boolean); Error (string) |
 
 Input forms: UUIDs are read in the standard form (`01a3185c-5000-...`), in uppercase, in
-braces (`{01A3185C-...}`) and as URNs (`urn:uuid:01a3185c-...`). ULIDs are read in either
-case; I, L, O and U are not in the ULID alphabet and are refused. Outputs are always in
-the standard form: lowercase UUIDs, uppercase ULIDs. A failed parse, convert or compare
-writes empty strings, 0 and false, with the reason in **Error**.
+braces (`{01A3185C-...}`), and as URNs (`urn:uuid:01a3185c-...`). ULIDs are read in either
+case; I, L, O, and U are not in the ULID alphabet and are refused. Outputs are always in
+the standard form: lowercase UUIDs, uppercase ULIDs. A failed parse, convert, or compare
+writes empty strings, 0, and false, with the reason in **Error**.
 
 Compare IDs orders by the 128-bit value, which is creation order for version 7 UUIDs and
 ULIDs. A ULID and the UUID with the same bits are equal.
@@ -84,7 +84,7 @@ lib_crypto) over timing jitter, the time and memory addresses, and rekeyed from 
 jitter at most every 10 seconds, when it is next used. That is plenty for IDs to be unique,
 but not for them to be secret. Someone who can watch the server may be able to guess the
 seed, version 7 UUIDs and ULIDs show when they were made, and each monotonic ULID is the
-previous one plus 1. **Never use an ID from this library as a password, invite code or
+previous one plus 1. **Never use an ID from this library as a password, invite code, or
 bearer token.**
 
 ## Change the limits

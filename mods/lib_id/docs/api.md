@@ -9,11 +9,11 @@ local Id = require("@lib_id/server/api")
 ```
 
 Functions that can fail return `nil` and a message; they don't raise errors. Every ID
-argument takes a UUID in the standard form, in uppercase, in braces or as a `urn:uuid:`
+argument takes a UUID in the standard form, in uppercase, in braces, or as a `urn:uuid:`
 URN, or a ULID in either case. Results are always in the standard form: lowercase UUIDs,
 uppercase ULIDs.
 
-IDs are unique, not secret: never use one as a password, invite code or bearer token. See
+IDs are unique, not secret: never use one as a password, invite code, or bearer token. See
 [Unique, not secret](README.md#unique-not-secret).
 
 ## Generate IDs
@@ -29,7 +29,7 @@ local id = Id.uuid4() -- "3f0c8a52-91d4-4b6e-a7c3-5e2f9d1b0a64"
 ### `Id.uuid7(): string`
 
 A UUID that sorts by creation time (version 7): a 48-bit Unix time in milliseconds, a
-12-bit counter and 62 random bits. Within one millisecond the counter starts at a random
+12-bit counter, and 62 random bits. Within one millisecond the counter starts at a random
 value below 2,048 and goes up by one per UUID (RFC 9562 section 6.2, method 1), so UUIDs
 from one server always increase, also across a world load or script reload (see `Id.now`). If the counter runs out, the timestamp moves one millisecond ahead of the
 clock. At about 2.6 µs per UUID one copy makes at most about 400 in a millisecond, so that
@@ -96,7 +96,7 @@ Reads a UUID or a ULID. The result has:
 
 - `kind`: `"uuid"` or `"ulid"`;
 - `version` (UUIDs only): 0 to 15, from the version bits;
-- `variant` (UUIDs only): `"rfc"` for RFC 9562 UUIDs, or `"ncs"`, `"microsoft"` or
+- `variant` (UUIDs only): `"rfc"` for RFC 9562 UUIDs, or `"ncs"`, `"microsoft"`, or
   `"future"`;
 - `time`: Unix time in milliseconds, for version 7 UUIDs and ULIDs; `nil` for others;
 - `canonical`: the ID in standard form.

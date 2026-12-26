@@ -132,6 +132,15 @@ return function(T)
 				"2027-11-08T01:30:00-05:00",
 			})
 		end)
+		it("cron across a skipped day", function()
+			local began = os.clock()
+			-- 2011-12-29T23:59:00 in Apia, which skipped the 30th
+			expect(fires("* * * * *", 1325239140, 2, "Pacific/Apia")).toEqual({
+				"2011-12-31T00:00:00+14:00",
+				"2011-12-31T00:01:00+14:00",
+			})
+			expect(os.clock() - began < 0.05).toBe(true)
+		end)
 		it("cron with seconds across the gap", function()
 			expect(fires("*/20 * * * * *", SPRING - 30, 4, NY)).toEqual({
 				"2027-03-14T01:59:40-05:00",

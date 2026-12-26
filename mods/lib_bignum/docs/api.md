@@ -106,10 +106,10 @@ print(Big.powmod(4, 13, 497), Big.sqrt(Big.pow(10, 21)), Big.gcd(48, 180))  --> 
 
 | Function | Result |
 |---|---|
-| `Big.compare(a, b)` | -1, 0 or 1. `==`, `<`, `<=` work between Bigs. |
+| `Big.compare(a, b)` | -1, 0, or 1. `==`, `<`, `<=` work between Bigs. |
 | `Big.eq(a, b)` | whether equal, taking any number form |
 | `Big.min(a, b)`, `Big.max(a, b)` | the smaller or larger, as a Big |
-| `Big.sign(a)` | -1, 0 or 1 |
+| `Big.sign(a)` | -1, 0, or 1 |
 | `Big.isZero(a)`, `Big.isEven(a)` | |
 | `Big.digits(a)` | how many decimal digits (1 for zero) |
 | `Big.isBig(x)` | whether x is a Big |
@@ -129,7 +129,7 @@ print(Big.digits(Big.pow(10, 50)), Big.min(3, -4), Big.eq(3, "3"))      --> 51  
 | `Big.groupDigits(n)` | `1234567` as `"1,234,567"` |
 | `..` | concatenates as text |
 
-`Big.ZERO`, `Big.ONE`, `Big.MAX_DIGITS` (10,000), `Big.MAX_POWMOD_DIGITS` (300) and
+`Big.ZERO`, `Big.ONE`, `Big.MAX_DIGITS` (10,000), `Big.MAX_POWMOD_DIGITS` (300), and
 `Big.KARATSUBA_LIMBS` (64) are there to read.
 
 ### Limits
@@ -138,7 +138,7 @@ The functions that can make a long value take an optional table of limits as the
 argument: `Big.new`, `Big.parse`, `Big.add`, `Big.sub`, `Big.mul`, `Big.pow`,
 `Big.powmod`, `Big.divmod`, `Big.div`, `Big.mod`, `Big.quotrem`, `Big.quot`, `Big.rem`,
 `Big.format`, `Big.parseFormatted`, `Num.toBig`, `Num.format`, the [Format](#format)
-functions and the [Value](#value) functions. A limit left out of the table, or no table,
+functions, and the [Value](#value) functions. A limit left out of the table, or no table,
 uses the module's default: `Big.MAX_DIGITS` for `maxDigits` and `Big.MAX_POWMOD_DIGITS`
 for `maxPowmodDigits`.
 
@@ -219,7 +219,7 @@ print(Decimal.new("0.1") + Decimal.new("0.2"), Decimal.round(Decimal.new("2.675"
 
 | Function | Result |
 |---|---|
-| `Decimal.compare(a, b)` | -1, 0 or 1, by value: 1.50 equals 1.5. `==`, `<`, `<=` work too. |
+| `Decimal.compare(a, b)` | -1, 0, or 1, by value: 1.50 equals 1.5. `==`, `<`, `<=` work too. |
 | `Decimal.eq`, `Decimal.min`, `Decimal.max`, `Decimal.sign`, `Decimal.isZero` | |
 | `Decimal.tostring(a)` | every digit of the scale: `Decimal.new(1, 3)` is `1.000` |
 | `Decimal.tonumber(a)` | the nearest Luau number |
@@ -228,7 +228,7 @@ print(Decimal.new("0.1") + Decimal.new("0.2"), Decimal.round(Decimal.new("2.675"
 | `Decimal.isDecimal(x)` | |
 
 `Decimal.MAX_SCALE` is 1,000, the default for `maxScale`: `Decimal.new`,
-`Decimal.fromParts`, `Decimal.round`, `Decimal.mul` and `Decimal.div` take limits as their
+`Decimal.fromParts`, `Decimal.round`, `Decimal.mul`, and `Decimal.div` take limits as their
 last argument (see [Limits](#limits)).
 
 ## Num
@@ -267,7 +267,7 @@ print(Num.new(1500), Num.new("2.5K"), Num.new("4aa"), Num.new(0.1))  --> 1.5e3  
 - Raises `Not a number: "abc"`, `Unknown suffix "Xy"`, and `Num out of range: past
   1e9007199254740992`. Text below 1e-9007199254740992 reads as 0.
 
-`Num.parse(text)`, `Num.fromBig(b)` and `Num.fromParts(m, e)` (m × 10^e, normalized;
+`Num.parse(text)`, `Num.fromBig(b)`, and `Num.fromParts(m, e)` (m × 10^e, normalized;
 `Exponent must be a whole number`) are the same for one kind of input.
 
 ### Arithmetic
@@ -299,7 +299,7 @@ print(Num.floor(Num.new("12.5")), Num.ceil(Num.new("-12.5")), Num.floor(Num.new(
 
 | Function | Result |
 |---|---|
-| `Num.compare(a, b)` | -1, 0 or 1; `==`, `<`, `<=` work too |
+| `Num.compare(a, b)` | -1, 0, or 1; `==`, `<`, `<=` work too |
 | `Num.eq`, `Num.min`, `Num.max` | |
 | `Num.clamp(a, low, high)` | `Clamp needs low at most high` |
 | `Num.sign(a)`, `Num.isZero(a)`, `Num.isNum(x)` | |
@@ -313,7 +313,7 @@ print(Num.floor(Num.new("12.5")), Num.ceil(Num.new("-12.5")), Num.floor(Num.new(
 print(Num.min("1e5", "2K"), Num.clamp("5e10", 0, "1e9"), Num.toBig(Num.new("1.2345e30")))  --> 2e3  1e9  1234500000000000000000000000000
 ```
 
-`Num.ZERO`, `Num.ONE` and `Num.MAX_EXPONENT` (9007199254740992) are there to read.
+`Num.ZERO`, `Num.ONE`, and `Num.MAX_EXPONENT` (9007199254740992) are there to read.
 
 ### Next to break_infinity.js
 
@@ -403,7 +403,7 @@ letters. Suffixes are case sensitive, so `1.5K` is 1,500 and `1.5k` is letter `k
 
 Reads any number text: optional spaces and sign, digits with commas or underscores
 between them, a fraction, then at most one of an exponent (`e10`, `E-5`), a suffix
-(`K`, `2.5 Qa`) or letters (`4aa`).
+(`K`, `2.5 Qa`), or letters (`4aa`).
 
 - A whole number written in digits only gives a Big; anything else gives a Num.
 
@@ -454,7 +454,7 @@ number n and a Num.
 print(Idle.buyMax(10, 1.07, 0, 1000))  --> 30  9.446078632374338e2
 ```
 
-- cost(n) is at most money and cost(n + 1) is more, within 1e-12 of money.
+- cost(n) is never more than money, and cost(n + 1) is more, within 1e-12 of money.
 - Raises `Rate must be at least 1 for buy max` and `Base must be above 0`.
 
 ### `Idle.offline(perSecond, seconds, capSeconds)`
@@ -491,7 +491,7 @@ takes text or values and returns a Big when every input is exact, else a Num.
 | `Value.add`, `Value.sub`, `Value.mul` | |
 | `Value.divide(a, b, truncate, limits)` | quotient and remainder; for Nums the real quotient and 0 |
 | `Value.power(base, exponent, modulus, limits)` | as the Big Power gate; `A modulus takes exact whole numbers only` |
-| `Value.compare(a, b)` | -1, 0 or 1 |
+| `Value.compare(a, b)` | -1, 0, or 1 |
 | `Value.tonumber(a)` | a Luau number |
 
 Every Value function takes an optional table of limits as its last argument (see
@@ -513,11 +513,11 @@ and `done` runs once the new value is written.
 | Function | Result |
 |---|---|
 | `Var.get(var, key)` | the value, a Big or a Num, counting changes not yet written; a missing key is 0 |
-| `Var.change(var, key, op, amount, done, limits)` | queues a change; op is `"set"`, `"add"`, `"subtract"`, `"multiply"` or 0 to 3; `done(true, value)` or `done(false, reason)` |
+| `Var.change(var, key, op, amount, done, limits)` | queues a change; op is `"set"`, `"add"`, `"subtract"`, `"multiply"`, or 0 to 3; `done(true, value)` or `done(false, reason)` |
 | `Var.spend(var, key, amount, done, limits)` | queues a spend; `done(true, spent, value)` or `done(false, reason)` |
 | `Var.compute(x, op, amount, limits)` | what a change would give from x, without a Var |
 
-- `Var.get`, `Var.change` and `Var.spend` raise `Wire a Var's Var Ref into Var, or a Map
+- `Var.get`, `Var.change`, and `Var.spend` raise `Wire a Var's Var Ref into Var, or a Map
   Var's Map Var Ref into Map with a Key` for anything but a Var or a Map Var,
   `Key must not be empty when Map is wired` for a Map Var without a key,
   `Key is longer than 256 bytes`, and `Key must be UTF-8 text without null characters`.

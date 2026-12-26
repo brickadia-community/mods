@@ -26,6 +26,12 @@ function M.make(P)
 	-- second line is "seq <n>", the highest row id it has given out, which engines that read
 	-- only db1 and db2 would drop, so they refuse these tags as newer
 	local SEQ_FORMAT, PACKED_SEQ_FORMAT = "db3", "db4"
+	-- the tag of a table with constraints that engines before it would drop, which they refuse
+	-- as newer: the header's second line is "needs <words>", what an engine must know to
+	-- read and write the table, and with "seq" among them the third is the seq line
+	local NEEDS_FORMAT = "db5"
+	-- the words of a needs line this engine knows
+	local NEEDS = { packed = true, seq = true, check = true }
 	local PAGE_TARGET = 8192 -- new rows go to a page until it holds this many bytes
 	-- integers past this many don't all have a REAL of their own, so a Map Var key past it is
 	-- kept as it is, as a bad key
@@ -502,6 +508,13 @@ function M.make(P)
 		self.indexes = {}
 		self.corrupt, self.corruptNote, self.badKeys = 0, nil, 0
 		self.cols, self.colIdx, self.pkCol, self.uniques, self.userIndexes = {}, {}, nil, {}, {}
+		-- pkNames: the columns of a primary key that isn't the row id, nil when it is, or
+		-- when there is none or the header doesn't say
+		self.pkNames = nil
+		-- the CHECK constraints in the order they are tested: { name (nil without one), sql,
+		-- col (the column it is part of, 0 for the table's) }; db_exec.luau adds what it
+		-- works out from sql
+		self.checks = {}
 		-- autoinc: the row id is AUTOINCREMENT, and seq the highest row id it has given out
 		self.autoinc, self.seq = false, 0
 		self.writes = 0
@@ -783,7 +796,18 @@ function M.make(P)
 		local tag = if self.autoinc
 			then (if self.packed then PACKED_SEQ_FORMAT else SEQ_FORMAT)
 			else (if self.packed then PACKED_FORMAT else FORMAT)
+		local needs = nil
+		if #self.checks > 0 then
+			tag = NEEDS_FORMAT
+			needs = "needs"
+				.. (if self.packed then " packed" else "")
+				.. (if self.autoinc then " seq" else "")
+				.. " check"
+		end
 		local lines = { string.format("%s %s %d", tag, escWord(self.name), self.writes) }
+		if needs then
+			table.insert(lines, needs)
+		end
 		if self.autoinc then
 			table.insert(lines, string.format("seq %d", self.seq))
 		end
@@ -812,25 +836,31 @@ function M.make(P)
 			end
 			table.insert(lines, s)
 		end
-		for _, u in self.uniques do
-			local names = {}
-			for _, n in u do
-				table.insert(names, escWord(n))
+		local function words(names): string
+			local out = {}
+			for i, n in names do
+				out[i] = escWord(n)
 			end
-			table.insert(lines, "unique " .. table.concat(names, " "))
+			return table.concat(out, " ")
+		end
+		if self.pkNames then
+			table.insert(lines, "pk " .. words(self.pkNames))
+		end
+		for _, u in self.uniques do
+			table.insert(lines, "unique " .. words(u))
+		end
+		for _, c in self.checks do
+			local s = string.format("check %d %s", c.col, escWord(c.sql))
+			table.insert(lines, if c.name then s .. " " .. escWord(c.name) else s)
 		end
 		for _, ix in self.userIndexes do
-			local names = {}
-			for _, n in ix.cols do
-				table.insert(names, escWord(n))
-			end
 			table.insert(
 				lines,
 				string.format(
 					"index %s %d %s",
 					escWord(ix.name),
 					if ix.unique then 1 else 0,
-					table.concat(names, " ")
+					words(ix.cols)
 				)
 			)
 		end
@@ -838,7 +868,8 @@ function M.make(P)
 	end
 
 	-- Parses a header; returns name, writes, schema text, the schema, whether its pages are
-	-- compressed, and the AUTOINCREMENT high mark (nil without one), or nil and why.
+	-- compressed, and the AUTOINCREMENT high mark (nil without one), or nil, why, and the
+	-- table's name when only a newer engine reads the rest.
 	local function parseHeader(text: string)
 		local first, rest = string.match(text, "^([^\n]*)\n?(.*)$")
 		local tag, name, writes = string.match(first, "^(%S+) (%S+) (%d+)$")
@@ -847,14 +878,42 @@ function M.make(P)
 			and tag ~= PACKED_FORMAT
 			and tag ~= SEQ_FORMAT
 			and tag ~= PACKED_SEQ_FORMAT
+			and tag ~= NEEDS_FORMAT
 		then
 			if tag and string.match(tag, "^db%d+$") then
 				return nil, "table format " .. tag .. " is newer than this database engine reads"
 			end
 			return nil, "not a database table"
 		end
+		local hasSeq = tag == SEQ_FORMAT or tag == PACKED_SEQ_FORMAT
+		local packed = tag == PACKED_FORMAT or tag == PACKED_SEQ_FORMAT
+		-- a newer engine's words are refused, as a write here would drop what they mean
+		local strict = tag == NEEDS_FORMAT
+		local function newer(what: string)
+			return nil,
+				string.format(
+					"table %s is newer than this database engine reads: its header has %q",
+					unesc(name),
+					string.sub(what, 1, 32)
+				),
+				unesc(name)
+		end
+		if strict then
+			local words, after = string.match(rest, "^needs ([^\n]*)\n?(.*)$")
+			if not words then
+				return nil, "bad header: no needs line"
+			end
+			for _, w in string.split(words, " ") do
+				if not NEEDS[w] then
+					return newer(w)
+				end
+				hasSeq = hasSeq or w == "seq"
+				packed = packed or w == "packed"
+			end
+			rest = after
+		end
 		local seq = nil
-		if tag == SEQ_FORMAT or tag == PACKED_SEQ_FORMAT then
+		if hasSeq then
 			local n, after = string.match(rest, "^seq (%d+)\n?(.*)$")
 			seq = tonumber(n)
 			if not seq or seq > MAX_ROWID then
@@ -862,7 +921,7 @@ function M.make(P)
 			end
 			rest = after
 		end
-		local schema = { cols = {}, uniques = {}, indexes = {} }
+		local schema = { cols = {}, uniques = {}, indexes = {}, checks = {} }
 		for line in string.gmatch(rest, "[^\n]+") do
 			local words = string.split(line, " ")
 			local kind = words[1]
@@ -892,6 +951,8 @@ function M.make(P)
 					elseif w == "defsql" then
 						i += 1
 						c.defaultSql = unesc(words[i] or "")
+					elseif strict then
+						return newer(w)
 					end
 					i += 1
 				end
@@ -902,6 +963,23 @@ function M.make(P)
 					table.insert(u, unesc(words[j]))
 				end
 				table.insert(schema.uniques, u)
+			elseif kind == "pk" then
+				schema.pkNames = {}
+				for j = 2, #words do
+					table.insert(schema.pkNames, unesc(words[j]))
+				end
+			elseif kind == "check" and strict then
+				local col = tonumber(words[2])
+				if not col or not words[3] then
+					return nil, "bad header: check"
+				elseif words[5] then
+					return newer(words[5])
+				end
+				table.insert(schema.checks, {
+					col = col,
+					sql = unesc(words[3]),
+					name = if words[4] then unesc(words[4]) else nil,
+				})
 			elseif kind == "index" then
 				local cs = {}
 				for j = 4, #words do
@@ -911,17 +989,14 @@ function M.make(P)
 					schema.indexes,
 					{ name = unesc(words[2] or ""), unique = words[3] == "1", cols = cs }
 				)
+			elseif strict then
+				return newer(kind)
 			end
 		end
 		if #schema.cols == 0 then
 			return nil, "bad header: no columns"
 		end
-		return unesc(name),
-			tonumber(writes),
-			rest,
-			schema,
-			tag == PACKED_FORMAT or tag == PACKED_SEQ_FORMAT,
-			seq
+		return unesc(name), tonumber(writes), rest, schema, packed, seq
 	end
 
 	function Tbl:applySchema(name: string, schema)
@@ -953,6 +1028,18 @@ function M.make(P)
 		end
 		self.uniques = schema.uniques
 		self.userIndexes = schema.indexes
+		self.pkNames = schema.pkNames
+		self.checks = schema.checks or {}
+		for _, n in self.pkNames or {} do
+			if not self.colIdx[string.lower(n)] then
+				return false, "bad header: primary key on unknown column " .. n
+			end
+		end
+		for _, c in self.checks do
+			if c.col ~= 0 and not self.cols[c.col] then
+				return false, "bad header: check of unknown column " .. tostring(c.col)
+			end
+		end
 		for _, u in self.uniques do
 			for _, n in u do
 				if not self.colIdx[string.lower(n)] then
@@ -1353,6 +1440,8 @@ function M.make(P)
 				self:reset()
 			end
 			self.status, self.error = "bad", writes
+			-- the third result, when the header can't be read
+			self.badName = schemaText
 			return
 		end
 		if not packApi then
@@ -1815,6 +1904,21 @@ function M.make(P)
 			error(err, 0)
 		end
 		self.status = "empty"
+	end
+
+	-- Whether testing the table's CHECK constraints can call regex.
+	function Tbl:checksUseRegex(): boolean
+		for _, c in self.checks do
+			local uses = c.regex
+			if uses == nil then
+				uses = string.find(c.sql, "[Rr][Ee][Gg][Ee][Xx][Pp]") ~= nil
+				c.regex = uses
+			end
+			if uses then
+				return true
+			end
+		end
+		return false
 	end
 
 	Tbl.TOO_MANY_INDEXES =

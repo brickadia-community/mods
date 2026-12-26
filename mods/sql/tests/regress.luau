@@ -255,6 +255,7 @@ end
 
 -- the checks on in-memory storages
 require("@sql/server/tests/regress")(check, say, want)
+require("@sql/server/tests/constraints")(check)
 
 for _, n in tally.notes do
 	say(n)

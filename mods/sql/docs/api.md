@@ -88,7 +88,8 @@ to. sql also drops these now and then for components that are gone, as more are 
 Returns how many entries sql keeps, as a table of counts: `databases` (database
 objects of components), `storages` (storages over Map Vars and SQL Table Storage bricks),
 `states` (what was read from them), and for its gates `tableGates`, `databaseGates`,
-`heldGates` (SQL Table and SQL Database gates past their owner's cap, not kept up to date),
+`triggerGates` (SQL Trigger gates that watch a table), `heldGates` (SQL Table, SQL Database, and
+SQL Trigger gates past their owner's cap, not kept up to date),
 `orphans` (Map Vars of deleted or rewired SQL Table gates, dropped on the next tick), and
 `loading` (tables still being read).
 Use it to check that your mod calls `Sql.forget` for what it deletes: the counts go back
@@ -234,6 +235,60 @@ print(scores:get(id).points, scores:count("points > 2"))
 scores:delete(id)
 ```
 
+### `table:onChange(callback)`
+
+Calls `callback(event, rows)` after rows of the table changed, and returns a function that stops
+it. Any change counts that would set off a [SQL Trigger](README.md#sql-trigger) gate: from the
+gates, from your mod, and from other mods.
+
+```lua
+local stop = db:table("scores"):onChange(function(event, rows)
+    for _, row in rows do
+        if event == "insert" then
+            print(row.new.player .. " is new")
+        elseif event == "update" then
+            print(row.new.player, row.old.points, row.new.points)
+        else
+            print(row.old.player .. " is gone")
+        end
+    end
+end)
+db:exec("UPDATE scores SET points = points + 1") -- the callback runs on the next tick
+```
+
+Call `stop()` when you no longer need it. No callback runs after that, also not for changes
+that were waiting.
+
+- `event` is `"insert"`, `"update"`, or `"delete"`, and `rows` is a list with one table for each
+  changed row:
+
+  | Field | Value |
+  |---|---|
+  | `id` | the row id (an `integer`), after the change |
+  | `oldId` | the row id before the change, only when an update changed it |
+  | `old` | the row before the change (column name to value, with NULL as `nil`), or `nil` for an insert |
+  | `new` | the row after the change, in the same form, or `nil` for a delete |
+
+- The callback runs on the next tick, once the change is saved, and once for each statement, not
+  for each row. A statement that did several things, such as `INSERT OR REPLACE`, gives a call for
+  each event. Failed statements give none, except for the rows that `OR FAIL` keeps, and neither do
+  changes that are rolled back. A transaction's come when it commits, statement by statement.
+- Each callback gets tables of its own, so it may change them. It runs in a task of its own: it can
+  wait, and an error in it goes to the log and leaves the others alone.
+- A callback gets all the rows of a statement at once. For tens of thousands of rows, making that
+  list takes many milliseconds.
+- A callback may change tables, also the one it is for. Its own changes come back to it on the tick
+  after, so make sure that it stops at some point.
+- It follows the table's name, so it also works for a table that is made later, and it goes on when
+  the table is dropped and made again. After `ALTER TABLE ... RENAME`, it waits for a table with the
+  old name.
+- Changes to a Map Var from outside aren't reported (see
+  [Changes from outside](#changes-from-outside)).
+- When your mod reloads or unloads, its callbacks stop by themselves. A callback also stops when
+  the gate or storage brick that its database was opened on is deleted.
+- When a callback falls behind by 1,000 statements or 100,000 rows, the newest changes are dropped,
+  and the log says so.
+
 ### Several statements
 
 Text with several statements separated by semicolons runs them in order, as SQLite does:
@@ -336,8 +391,9 @@ listed in `Sql.limits`:
 |---|---|---|
 | `sources` | 8 | tables in one `SELECT`, joins included: "too many tables in one SELECT" |
 | `conjuncts` | 64 | terms joined by `AND` in one `WHERE` or `ON`: "too many AND terms" |
-| `columns` | 64 | columns of a table: "too many columns" |
+| `columns` | 64 | columns of a table, and of one key or index: "too many columns" |
 | `indexes` | 8 | indexes of a table, `UNIQUE` and `PRIMARY KEY` constraints included: "too many indexes" |
+| `foreignKeys` | 8 | [foreign keys](#foreign-keys) of a table: "too many foreign keys" |
 | `args` | 127 | arguments of one function call: "too many arguments on function" |
 | `argBytes` | 262,144 | bytes of text the arguments of one function call hold together: "query too large" |
 | `nodes` | 32,768 | terms and operators in one statement: "statement too large" |
@@ -380,8 +436,8 @@ db:exec("COMMIT")
   statements see its changes. Storages are written only when it commits, one write per
   table (see [Rules for both](#rules-for-both) for what a commit checks first).
 - A statement that fails inside it undoes only itself, and the transaction stays open. A
-  broken `UNIQUE` or `NOT NULL` constraint under `OR ROLLBACK` rolls back the whole
-  transaction, as in SQLite.
+  broken `UNIQUE`, `NOT NULL`, or `CHECK` constraint under `OR ROLLBACK` rolls back the
+  whole transaction, as in SQLite. A broken [foreign key](#foreign-keys) doesn't.
 - When nothing runs a statement in it for `maxIdleTime` (10 seconds, see
   [Options and budgets](#options-and-budgets)), it rolls back, and the next statement of
   the database fails with "the transaction was rolled back: no statement ran in it for
@@ -393,8 +449,7 @@ db:exec("COMMIT")
   transaction written. A content reload of another mod alone doesn't end its
   transactions: the idle limit does.
 - A `COMMIT` that fails, such as for "changed outside the transaction" or a table over its
-  limits, ends the transaction with nothing written, except for a storage that refuses its
-  write (see [Rules for both](#rules-for-both)).
+  limits, ends the transaction with nothing written (see [Rules for both](#rules-for-both)).
 - `CREATE`, `DROP`, and `ALTER` fail inside a transaction.
 - The logic gates don't run transaction statements, and while a transaction opened by a
   statement is open on a database object, gate statements on that same object fail with
@@ -461,9 +516,9 @@ end)
   each statement it runs fails the same way.
 - Before writing any table, a commit checks every table it writes: its row and byte limits,
   the pages it needs against the pages its storage holds, and that the storage still
-  exists. When one fails, nothing is written. A storage that refuses its write after that,
-  such as the game rejecting a Map Var write, fails the commit there: tables written before
-  it keep the changes, and the rest don't get them.
+  exists. When one fails, nothing is written. When a storage refuses its write after that,
+  such as the game rejecting a Map Var write, the commit fails, and the tables written before
+  it are put back as they were. If one can't be put back, the error names it.
 - When something writes a changed table's Map Var some other way while the transaction is
   open, the commit fails with "changed outside the transaction" and writes nothing.
 
@@ -526,21 +581,28 @@ Three are built in:
 A storage holds at most 50,000 rows, 4 MiB of text (the header and every page together) and
 4,096 pages, or its `maxPages` (`Sql.tableLimits`, `{ rows, bytes, pages }`). A page holds at
 most 32,700 bytes. A storage past any of them reads as `bad` with "table too large", found
-before its rows are decoded, so a huge or crafted Map Var can't make reads slow. A statement that would take a table past them fails with "table
-too large" and changes nothing.
+before its rows are decoded, so a huge or crafted Map Var can't make reads slow. A statement
+that would take a table past them fails with "table too large" and changes nothing.
 
 `Sql.inspect(storageOrComponent, cached?, maxTime?)` returns what a storage holds without
 running SQL: `{ status = "empty" | "ok" | "loading" | "bad", name, rows, error, corrupt,
-compressed, writes, entries, version }`. `compressed` is whether the table stores its pages
-compressed. `entries` counts the storage's keys, and `version` goes up whenever the engine
-sees its contents change. With `cached` true it answers from the last
-read unless the storage was marked stale. A read decodes for at most `maxTime` milliseconds
-(`maxReadTime`, 4, by default); a table it hasn't read through yet is `"loading"`, and the
-next call goes on from there. Pass `math.huge` to read it whole.
+compressed, references, writes, entries, version }`. `compressed` is whether the table stores
+its pages compressed. `references` lists the names of the other tables its
+[foreign keys](#foreign-keys) point at, and is `nil` when there are none. `entries` counts
+the storage's keys, and `version` goes up whenever the engine sees its contents change. With
+`cached` true it answers from the last read unless the storage was marked stale. A read
+decodes for at most `maxTime` milliseconds (`maxReadTime`, 4, by default); a table it hasn't
+read through yet is `"loading"`, and the next call goes on from there. Pass `math.huge` to
+read it whole.
 
-Key `0` holds the header: the format tag `db1`, the table name, the columns and the indexes.
+Key `0` holds the header: the format tag `db1`, the table name, the columns, the columns of
+a primary key that isn't the row id, and the indexes.
 A table with an [`AUTOINCREMENT`](#autoincrement) row id has the tag `db3`, and its
-header's second line, `seq <n>`, holds the highest row id it has given out.
+header's second line, `seq <n>`, holds the highest row id it has given out. A table with a
+[`CHECK`](#check-constraints) or a [foreign key](#foreign-keys) has the tag `db5`, which
+versions of sql without them refuse as newer than they can read. Its second line, `needs`,
+lists what the table uses. A version that doesn't know a word there, such as `actions` for a
+foreign key's `CASCADE`, refuses the table too.
 Keys `1` and up hold pages of about 8 KB, one row per line. Values carry a type tag (`i42`,
 `r1.5`, `sText`, `n`, `b1`), and text escapes `%`, commas and control characters as `%XX`.
 The format is readable in the Map Var's details panel. Once a storage holds as many pages as
@@ -551,10 +613,10 @@ it may, new rows fill its pages up to 32,700 bytes.
 A table stores its pages compressed when its storage asks for it (`compress = true` in
 `Sql.open` or a slot, or a SQL Table gate's Compress setting) and the
 [Pack Library](../../lib_pack/docs/README.md) is loaded. Its header's tag is then `db2`
-(`db4` with `AUTOINCREMENT`), and each page is either plain or `~z` followed by the page's
-text as zlib data (level 1, the fastest) in Z85; a page that compression doesn't shorten
-stays plain. A table behind SQL Table gates is compressed when any of the gates wired to
-its storage has Compress on.
+(`db4` with `AUTOINCREMENT`, and still `db5` with a `CHECK` or a foreign key), and each page
+is either plain or `~z` followed by the page's text as zlib data (level 1, the fastest) in
+Z85; a page that compression doesn't shorten stays plain. A table behind SQL Table gates is
+compressed when any of the gates wired to its storage has Compress on.
 
 The form changes from the table's next write on: the pages a write changes take the new
 form, and it rewrites the others for up to 4 ms of its `maxTime`, so a large table
@@ -585,6 +647,11 @@ kept as it is when its page is rewritten, so fixing it by hand still works. A ro
 two pages hold is read from the page with the lower key, and the other copy is counted in
 `corrupt`. A Map Var that isn't a table (other keys or value types, or no `db1` header) is
 never written to.
+
+A table that something else writes into an empty Map Var has its
+[foreign keys](#foreign-keys) checked from the first time sql reads it. Until then, a `DELETE`
+on a table it points at doesn't know of its rows. A SQL Database gate reads a new table within
+a few seconds.
 
 Each statement that changes rows writes the Map Var once, at its end, then checks that the
 Map Var kept every entry. A SQL Table Storage brick gets only the pages that changed and its
@@ -631,7 +698,9 @@ DROP TABLE scores
 - Column constraints: `PRIMARY KEY`, `NOT NULL`, `UNIQUE`, `DEFAULT` (a literal,
   `CURRENT_DATE`, `CURRENT_TIME`, `CURRENT_TIMESTAMP`, or an expression in parentheses that
   reads no column, parameter, or subquery).
-  Table constraints: `PRIMARY KEY (...)`, `UNIQUE (...)`.
+  Table constraints: `PRIMARY KEY (...)`, `UNIQUE (...)`. Both take
+  [`CHECK (...)`](#check-constraints) and [foreign keys](#foreign-keys), and
+  `CONSTRAINT <name>` before any of them.
 - An index lists plain columns, with no expressions or `WHERE`. `ASC` and `DESC` after a
   column are accepted and change nothing.
 - A default that can change, one that reads the clock or calls `uuid()`, `uuid7()`, or
@@ -642,6 +711,258 @@ DROP TABLE scores
   INSERT INTO logins (what) VALUES ('joined'), ('left')   -- two ids, one time
   ```
 - Indexes are kept in memory and rebuilt from the rows when a table is first read.
+
+### CHECK constraints
+
+A `CHECK` is a condition that every row must meet. Put it after a column's type, or on its
+own at the end of the table to compare columns:
+
+```sql
+CREATE TABLE items (
+  id INTEGER PRIMARY KEY,
+  name TEXT NOT NULL CHECK (length(name) <= 24),
+  price INTEGER CHECK (price >= 0),
+  sale INTEGER,
+  CONSTRAINT sale_below_price CHECK (sale < price)
+)
+INSERT INTO items (name, price) VALUES ('Sword', 50)
+INSERT INTO items (name, price) VALUES ('Shield', -5)   -- CHECK constraint failed: price >= 0
+UPDATE items SET sale = 60                              -- CHECK constraint failed: sale_below_price
+```
+
+- The error has the constraint's name, or the text of the condition when it has none. As in
+  SQLite, a name also goes to the constraints after it that have none, up to the next column
+  or the comma after a table constraint.
+- A NULL result passes, so `price` above can be NULL. Add `NOT NULL` to refuse NULL.
+- A condition reads the row's values after defaults and type conversion.
+- `UPDATE` tests only the conditions that read a column it sets.
+- A condition can't have a subquery, a parameter, or an aggregate, and can't call `random()`
+  or `uuid()` or read the clock. `date(day) IS NOT NULL` works, but a write fails when `day`
+  is `'now'` or a modifier is `localtime` or `utc`.
+- A condition that uses an optional mod, such as `REGEXP` or a date function, needs it for
+  every write that tests it. Without the mod you can still read the table and delete rows.
+- `ALTER TABLE ... ADD COLUMN` can add a column with a `CHECK`. It tests the rows already
+  there, and changes nothing when one fails.
+
+`ALTER TABLE` can't add a `CHECK` to a column or table that already exists. Wire another
+empty storage to the database, create a table with the `CHECK` in it, and copy the rows:
+
+```sql
+CREATE TABLE new_items (id INTEGER PRIMARY KEY, name TEXT, price INTEGER CHECK (price >= 0))
+INSERT INTO new_items SELECT id, name, price FROM items
+```
+
+Writes that don't go through SQL, such as a Map Var Set gate, aren't tested. A row they break
+still loads, and its other columns can still change. Find such rows with the condition itself:
+
+```sql
+SELECT * FROM items WHERE NOT (price >= 0)
+```
+
+### Foreign keys
+
+A foreign key makes a column hold only values that another table has, such as the team of a
+member. Put `REFERENCES` after the column's type, with the other table and its column:
+
+```sql
+CREATE TABLE teams (id INTEGER PRIMARY KEY, name TEXT UNIQUE)
+CREATE TABLE members (
+  player TEXT PRIMARY KEY,
+  team INTEGER REFERENCES teams (id)
+)
+INSERT INTO teams VALUES (1, 'Red'), (2, 'Blue')
+INSERT INTO members VALUES ('ExamplePlayer', 1)
+INSERT INTO members VALUES ('ExampleTwo', 9)   -- FOREIGN KEY constraint failed
+DELETE FROM teams WHERE id = 1                 -- FOREIGN KEY constraint failed
+DELETE FROM teams WHERE id = 2                 -- works: no member is in it
+```
+
+The error's second line says which key it is, such as `members (team) points at a row that
+isn't in teams (id)` or `members (team) still points at teams (id)`.
+
+- A key points at the other table's primary key or at columns that are `UNIQUE` there
+  together. `REFERENCES teams` with no column means the primary key. Each column needs the
+  same type as the one it points at.
+- For a key of several columns, write it at the end of the table:
+  `FOREIGN KEY (map, round) REFERENCES rounds (map, round)`.
+- A NULL passes, also in one column of several. Add `NOT NULL` to refuse it.
+- A table can point at itself, as in `boss INTEGER REFERENCES staff (id)`, and two tables can
+  point at each other.
+- Keys are checked at the end of each statement, so one statement can add rows that point at
+  each other.
+- A broken key undoes the whole statement under every `OR` clause: `OR IGNORE` doesn't skip
+  the row, and `OR FAIL` keeps its rows only when their keys are good.
+- Each key gets an index on its columns by itself, which also makes queries by them fast. It
+  doesn't count toward the 8 indexes of a table.
+
+**When the other row goes or changes.** By default, a row that others point at can't be
+deleted, and its key can't change. Say what to do instead after `REFERENCES`, with `ON DELETE`
+for a row that is deleted and `ON UPDATE` for a key that changes:
+
+```sql
+CREATE TABLE houses (
+  id INTEGER PRIMARY KEY,
+  owner TEXT REFERENCES members (player) ON DELETE CASCADE ON UPDATE CASCADE,
+  guest TEXT REFERENCES members (player) ON DELETE SET NULL
+)
+UPDATE members SET player = 'ExampleThree' WHERE player = 'ExampleTwo'   -- their houses follow
+DELETE FROM members WHERE player = 'ExamplePlayer'                       -- their houses go too
+```
+
+| Action | The rows that point at it |
+|---|---|
+| `CASCADE` | are deleted too, or get the new key |
+| `SET NULL` | get NULL in the key's columns |
+| `SET DEFAULT` | get the columns' defaults, which must be NULL or a row that is there |
+| `RESTRICT` | stay, and the statement fails at once |
+| `NO ACTION` (the default) | stay, and the statement fails unless they point at a row again at its end |
+
+- An action can start others. Delete a team with `CASCADE` on `members`, and its members'
+  houses go as well.
+- When a changed row breaks a constraint of its own table, or another key stops the change,
+  the whole statement is undone, under every `OR` clause.
+- `INSERT OR REPLACE` deletes the row it replaces, so with `ON DELETE CASCADE` the rows that
+  pointed at the old row are deleted, even when the new row has the same key. To change a row and
+  keep them, use `UPDATE` or `ON CONFLICT ... DO UPDATE`.
+- `changes` and `RETURNING` cover only the statement's own rows, not the ones its actions
+  change. All of them count toward the 50,000 rows a statement may change.
+- A chain of rows that each point at the one before, such as a list of bosses, can be 1,000
+  long. Deleting the first row of a longer one fails with "too many levels of trigger
+  recursion" and changes nothing.
+- A logic gate has little time to run, enough to change several hundred rows this way. A bigger
+  change fails with "query too large" and changes nothing, so run it from Lua, or delete the
+  rows in smaller steps first.
+
+**Finding the other table.** Tables find each other by name, among those wired to the same
+SQL Database gate.
+
+- `CREATE TABLE` works before the other table exists. Adding a row with a key then fails with
+  "no such table: teams" until you wire that table. A row whose key is NULL still works. The
+  SQL Database gate's **Error** also names the missing table.
+- If a table isn't wired, nothing can check its keys or run their actions. Delete a team while
+  `members` isn't wired, and its members point at a team that is gone.
+- SQL Set Row, SQL Delete Row, and Lua code that opens one table look in every SQL Database
+  gate that the table is wired to. When two of those have different tables of the name, a
+  write that needs one fails and says so.
+- When two tables on one SQL Database gate have the same name, only the first counts. Nothing
+  points at the other, and only its keys to itself are checked.
+- A `DELETE` reads the tables that point at this one, and the ones its actions reach. When one
+  of them can't be read, or a transaction elsewhere has changed it, the `DELETE` fails and names
+  it.
+
+**Changing tables.**
+
+- `DROP TABLE` deletes the table's rows first, with their `ON DELETE` actions. With `CASCADE`,
+  the rows that point at them go too. Without an action, it fails while rows of other tables
+  point at the table.
+- `ALTER TABLE ... RENAME` of a table or a column also changes the keys that point at it. A
+  table that isn't wired then keeps the old name in its key.
+- `ALTER TABLE ... ADD COLUMN` can add a column with `REFERENCES`. On a table with rows, its
+  default must be NULL.
+- `DROP COLUMN` takes the column's own `REFERENCES` with it, and fails for a column in a
+  `FOREIGN KEY (...)`.
+- A table made with an older version of sql may not say which column is its primary key, unless
+  that is an `INTEGER PRIMARY KEY`. The error then asks you to name the column:
+  `REFERENCES players (player)`.
+
+`DEFERRABLE INITIALLY DEFERRED`, `MATCH FULL`, and `MATCH PARTIAL` aren't supported. When
+several keys point at one row, `RESTRICT` is checked before any action runs.
+
+Writes that don't go through SQL, such as a Map Var Set gate, aren't checked. Find rows that
+point at nothing with a query:
+
+```sql
+SELECT * FROM members WHERE team IS NOT NULL AND team NOT IN (SELECT id FROM teams)
+```
+
+### Many-to-many tables
+
+A student can take many courses, and a course can have many students. This is called
+many-to-many, and players and badges or shops and items work the same way. It takes three
+tables: one for each side, and a third with one row for each pair that belongs together.
+
+Give each table its own SQL Table gate, and wire all three to the same SQL Database gate. The
+third table points at the other two with [foreign keys](#foreign-keys):
+
+```sql
+CREATE TABLE students (id INTEGER PRIMARY KEY, name TEXT UNIQUE)
+CREATE TABLE courses (id INTEGER PRIMARY KEY, title TEXT)
+CREATE TABLE enrollments (
+  student_id INTEGER NOT NULL REFERENCES students ON DELETE CASCADE,
+  course_id INTEGER NOT NULL REFERENCES courses ON DELETE CASCADE,
+  PRIMARY KEY (student_id, course_id)
+)
+INSERT INTO students VALUES (1, 'ExamplePlayer'), (2, 'ExampleTwo'), (3, 'ExampleThree')
+INSERT INTO courses VALUES (1, 'Masonry'), (2, 'Wiring'), (3, 'Flying')
+INSERT INTO enrollments VALUES (1, 1), (1, 2), (2, 1)
+```
+
+The primary key of both columns allows each pair once. Each foreign key makes looking up its
+column fast, so you can ask from either side.
+
+**Find rows from either side.** Start with the table you know something about, then join the
+others:
+
+```sql
+-- the courses of student 1
+SELECT c.title FROM enrollments e JOIN courses c ON c.id = e.course_id WHERE e.student_id = 1
+-- the students of course 1
+SELECT s.name FROM enrollments e JOIN students s ON s.id = e.student_id WHERE e.course_id = 1
+-- the courses of a student you know by name
+SELECT c.title FROM students s JOIN enrollments e ON e.student_id = s.id
+  JOIN courses c ON c.id = e.course_id WHERE s.name = 'ExamplePlayer'
+```
+
+Tables are read in the order you write them. The first query reads the two enrollments of
+student 1, and one course for each. Written as `FROM courses c JOIN enrollments e ...`, it gives
+the same courses, but reads every course and everyone enrolled in it first.
+
+When you only need columns of one side, `IN` works too. In a long table, it looks up just the
+students it needs:
+
+```sql
+SELECT name FROM students WHERE id IN (SELECT student_id FROM enrollments WHERE course_id = 1)
+```
+
+**Count per side.** `LEFT JOIN` keeps the courses that nobody takes, and counting a column of
+`enrollments` gives them 0:
+
+```sql
+SELECT c.title, count(e.student_id) AS students FROM courses c
+  LEFT JOIN enrollments e ON e.course_id = c.id GROUP BY c.id
+SELECT s.name, count(e.course_id) AS courses FROM students s
+  LEFT JOIN enrollments e ON e.student_id = s.id GROUP BY s.id
+SELECT count(*) FROM enrollments WHERE course_id = 1   -- for one course
+```
+
+**Add a pair once.** `OR IGNORE` skips a pair that is there already. **Changes** then shows 0.
+It still fails when the student or the course doesn't exist:
+
+```sql
+INSERT OR IGNORE INTO enrollments (student_id, course_id) VALUES (3, 1)   -- adds the pair
+INSERT OR IGNORE INTO enrollments (student_id, course_id) VALUES (3, 1)   -- changes nothing
+```
+
+**Keep more about a pair.** Something that belongs to the pair, such as a grade, is a column of
+the third table. This adds the column, then sets a grade whether or not the pair is there yet:
+
+```sql
+ALTER TABLE enrollments ADD COLUMN grade INTEGER
+INSERT INTO enrollments (student_id, course_id, grade) VALUES (1, 2, 5)
+  ON CONFLICT (student_id, course_id) DO UPDATE SET grade = excluded.grade
+```
+
+**Remove a pair, or one side.** `ON DELETE CASCADE` removes the pairs of a row you delete, and
+leaves the other side alone:
+
+```sql
+DELETE FROM enrollments WHERE student_id = 2 AND course_id = 1   -- one pair
+DELETE FROM students WHERE id = 1   -- the student and their enrollments; the courses stay
+```
+
+Without `ON DELETE CASCADE`, the second one fails until you delete the student's enrollments. See
+[When the other row goes or changes](#foreign-keys) for the other choices, and for why `INSERT
+OR REPLACE` on `students` would delete enrollments as well.
 
 ### Change rows
 
@@ -661,18 +982,28 @@ DELETE FROM scores WHERE points = 0
   column has no default.
 - Values with subqueries are all worked out before the first row goes in, so each one reads
   the table as it was before the statement.
-- On a broken `UNIQUE` or `NOT NULL` constraint, `OR IGNORE` skips the row, `OR REPLACE`
-  deletes the rows it collides with (and puts a `NOT NULL` column's default in place of a
-  NULL; a column with no default fails), `OR FAIL` stops the statement but keeps the rows
-  it changed before, and `OR ABORT` (the default) undoes the whole statement. `OR
-  ROLLBACK` works as `OR ABORT`, and inside a transaction opened with `BEGIN` or
-  `SAVEPOINT` also rolls the transaction back (see
+- On a broken `UNIQUE`, `NOT NULL`, or `CHECK` constraint, `OR IGNORE` skips the row, `OR
+  REPLACE` deletes the rows it collides with (and puts a `NOT NULL` column's default in
+  place of a NULL; a column with no default fails, and so does a broken `CHECK`), `OR FAIL`
+  stops the statement but keeps the rows it changed before, and `OR ABORT` (the default)
+  undoes the whole statement. `OR ROLLBACK` works as `OR ABORT`, and inside a transaction
+  opened with `BEGIN` or `SAVEPOINT` also rolls the transaction back (see
   [Transaction statements](#transaction-statements)).
 - A value of the wrong type is an error that undoes the statement under every `OR`
   clause, as in SQLite's `STRICT` tables. As in SQLite, each row's `NOT NULL` constraints
   are checked first, then an `INSERT`'s row id, then the values' types, then the `UNIQUE`
   constraints, so `OR IGNORE` skips a row with a NULL in a `NOT NULL` column before its
-  types are checked.
+  types are checked. On a table with a `CHECK`, those come right after the types, and the row
+  id after them.
+- An upsert tests the `CHECK` constraints on the new row first, then on the row it changes.
+- `ON CONFLICT (player)` is only for a row that collides on `player`. A collision on another
+  `UNIQUE` column goes by the `OR` clause: an error without one, skipped with `OR IGNORE`, and
+  replaced with `OR REPLACE`. `ON CONFLICT` without a column is for every `UNIQUE` constraint. When
+  the new row collides with two rows, `DO UPDATE` changes the one with its row id, or else the one
+  that breaks the `UNIQUE` constraint added last.
+- A broken [foreign key](#foreign-keys) is an error under every `OR` clause too. Be careful
+  with `OR REPLACE` on a table that others point at with `ON DELETE CASCADE`: it deletes the row
+  it replaces, and so the rows that point at it.
 - `UPDATE` takes the same `OR ...` clauses: `UPDATE OR IGNORE scores SET player =
   trim(player)` leaves the rows whose new name another row has.
 
@@ -763,10 +1094,13 @@ ALTER TABLE team_best DROP COLUMN most
 - `RENAME TO` keeps the table in its storage. It fails when a table or an index has the
   name, the table's own name in another case included. A SQL Table gate's Table Name
   matters only for `CREATE TABLE` in an empty storage, so the gate needn't change.
-- `RENAME [COLUMN]` renames a column in the indexes and constraints that name it too.
+- `RENAME [COLUMN]` renames a column in the indexes and constraints that name it too, and
+  both kinds of `RENAME` change the names inside a `CHECK` and in the
+  [foreign keys](#foreign-keys) that point at the table or column.
 - `DROP [COLUMN]` writes every row again. It fails, as in SQLite, for the `PRIMARY KEY`, a
   `UNIQUE` column, a column in a table's `UNIQUE (...)` or in an index (drop the index
-  first), and a table's only column.
+  first), a column that another `CHECK` reads, a column in a `FOREIGN KEY (...)`, and a
+  table's only column. The column's own `CHECK` and `REFERENCES` go with it.
 
 ### RETURNING
 
@@ -836,6 +1170,9 @@ SELECT rowid, * FROM scores ORDER BY best NULLS LAST
   then `HAVING`.
 - A lookup by row id, by a `UNIQUE` column or by an indexed column (with `=`, `IN`, or a row
   id range) visits only the matching rows. Anything else visits every row.
+- `IN (SELECT ...)` is such a lookup when nothing else in the query narrows the table's rows, the
+  subquery gives a column of the same type and reads no column of the queries around it, and at
+  most a quarter of the table's rows match. For more than that, reading every row is as fast.
 
 ### Subqueries
 
@@ -1232,18 +1569,22 @@ Quote names only. Values, such as text a player typed, go in parameters.
 Each of these is an error, never silently ignored. The [Support](README.md#support) table
 lists them next to what works.
 
-- Statements: views, triggers, virtual tables, `PRAGMA` and the other database commands
-  (`db:tableNames()` and `db:table()` describe the schema), `CREATE`, `DROP`, and `ALTER` inside a transaction, and, in the logic gates, transaction
-  statements and more than one statement per run.
+- Statements: views, `CREATE TRIGGER` (use a [SQL Trigger](README.md#sql-trigger) gate or
+  [`table:onChange`](#tableonchangecallback)), virtual tables, `PRAGMA` and the other database
+  commands (`db:tableNames()` and `db:table()` describe the schema), `CREATE`, `DROP`, and
+  `ALTER` inside a transaction, and, in the logic gates, transaction statements and more than
+  one statement per run.
 - Queries: `VALUES` as a query, `RIGHT`, `FULL`, and `NATURAL` joins, `JOIN ... USING`, window functions and
   `FILTER`, row values, `x IN table`, table-valued functions such as `json_each` and
   `json_tree`, `INDEXED BY` and `NOT INDEXED`, and an aggregate of only an outer query's
   columns inside a subquery.
 - Changing rows: more than one `ON CONFLICT` clause, and an aggregate in the `SET` of
   `UPDATE ... FROM`.
-- Tables: `CHECK` and foreign key constraints, named constraints, generated columns,
-  `ON CONFLICT` in a constraint, `WITHOUT ROWID`, `TEMP` tables, indexes of expressions,
-  partial indexes, and empty table and column names, also in `ALTER TABLE ... RENAME`.
+- Tables: `DEFERRABLE INITIALLY DEFERRED`, `MATCH FULL`, and `MATCH PARTIAL` in a
+  [foreign key](#foreign-keys), generated columns, `ON CONFLICT` in a constraint, a constraint
+  added to a table that exists (see [CHECK constraints](#check-constraints) for a way around
+  it), `WITHOUT ROWID`, `TEMP` tables, indexes of expressions, partial indexes, and empty table
+  and column names, also in `ALTER TABLE ... RENAME`.
 - Types and collations: `BLOB` and `ANY`, blob literals (`x'...'`), sizes such as
   `VARCHAR(20)`, `COLLATE NOCASE` and `RTRIM`, and `COLLATE` in a column definition.
 - Functions: the core functions not listed under [Functions](#functions), `iif` with other

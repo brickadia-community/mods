@@ -817,7 +817,7 @@ end
 -- is odd, which a number that large can't tell.
 local function exponentOf(e: any): (number, boolean)
 	if typeof(e) == "integer" then
-		e = integer.tonumber(e)
+		return integer.tonumber(e), integer.rem(e, integer.create(2)) ~= integer.create(0)
 	end
 	if type(e) == "number" then
 		-- an infinity equals its own floor but has no parity

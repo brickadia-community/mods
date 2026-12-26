@@ -741,6 +741,26 @@ return function(T)
 			and cmap:sweep() == 2
 			and dropped == 10
 	)
+	do
+		local called = 0
+		local raising = Components.map({
+			onDrop = function()
+				called += 1
+				error(`drop {called}`, 0)
+			end,
+		})
+		for k = 1, 3 do
+			raising:set(Vector3(k, 0, 0), "x")
+		end
+		local ok, err = pcall(function()
+			raising:sweep()
+		end)
+		check(
+			"component map drops the rest when onDrop raises",
+			not ok and err == "drop 1" and called == 3 and raising:count() == 0,
+			`{called} calls, {err}`
+		)
+	end
 	check(
 		"component map take",
 		cmap:take(keep) == "k" and cmap:count() == 1 and cmap:get(keep) == nil

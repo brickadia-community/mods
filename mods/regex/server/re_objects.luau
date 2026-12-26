@@ -21,7 +21,6 @@ function M.make(P)
 	local Regex, Class, RegExp = P.Regex, P.Class, P.RegExp
 	local throw, OVER = P.throw, P.OVER
 	local BUDGET_MESSAGE, COMPILE_MESSAGE = P.BUDGET_MESSAGE, P.COMPILE_MESSAGE
-	local MAX_OUTPUT = P.MAX_OUTPUT
 	local C = P.chars
 	local decode, utf8char, input, slice = C.decode, C.utf8char, C.input, C.slice
 	local inRanges, SPACE = C.inRanges, C.SPACE
@@ -223,25 +222,44 @@ function M.make(P)
 		return math.floor(v)
 	end
 
-	-- the step budget left for the current call; nil outside one
-	local callSteps: number? = nil
-	-- the most bytes the current call's replace output may hold
-	local callOutput: number = MAX_OUTPUT
+	-- A call with a budget: its thread, whether it still runs, the steps it has left, and the
+	-- most bytes its replace output may hold.
+	type Call = { thread: thread, open: boolean, steps: number, output: number }
+	-- The current call; nil outside one. A function given to Regex.budget or Regex.replace may
+	-- wait, and other threads' calls get their own budget then.
+	local call: Call? = nil
 	-- programs run in the current call, which drop their input when it ends
 	local touched = {}
 
 	local function charge(k: number)
-		local left = (callSteps :: number) - k
-		callSteps = left
-		if left < 0 then
+		local mine = call :: Call
+		mine.steps -= k
+		if mine.steps < 0 then
 			error(OVER, 0)
 		end
 	end
 
+	-- Runs a compiled program on the current call's steps. A search that fails has none left.
+	local function runProgram(prog, s: string, cp, n: number, ascii: boolean, at, sticky: boolean)
+		touched[prog] = true
+		local mine = call :: Call
+		local steps = mine.steps
+		mine.steps = 0
+		local st, en, left = prog.run(s, cp, n, ascii, at, sticky, steps)
+		mine.steps = left
+		return st, en
+	end
+
 	local function run(steps: number, outputBytes: number, fn, ...)
-		callSteps, callOutput = steps, outputBytes
+		local outer = call
+		local mine =
+			{ thread = coroutine.running(), open = true, steps = steps, output = outputBytes }
+		call = mine
 		local ok, a, b = pcall(fn, ...)
-		callSteps = nil
+		mine.open = false
+		if call == mine then
+			call = if outer and outer.open then outer else nil
+		end
 		for prog in touched do
 			prog.release()
 		end
@@ -258,8 +276,13 @@ function M.make(P)
 		return a, b
 	end
 
+	-- Whether this thread is inside a call that has a budget.
+	local function inCall(): boolean
+		return call ~= nil and call.thread == coroutine.running()
+	end
+
 	local function protect(fn, ...)
-		if callSteps then
+		if inCall() then
 			return fn(...)
 		end
 		return run(Regex.limits.steps, Regex.limits.outputBytes, fn, ...)
@@ -283,7 +306,7 @@ function M.make(P)
 			throw("TypeError", "options must be a table")
 		end
 		local steps, outputBytes = readLimit(options, "steps"), readLimit(options, "outputBytes")
-		if not callSteps then
+		if not inCall() then
 			return run(
 				steps or Regex.limits.steps,
 				outputBytes or Regex.limits.outputBytes,
@@ -294,10 +317,11 @@ function M.make(P)
 		if outputBytes == nil then
 			return fn(...)
 		end
-		local saved = callOutput
-		callOutput = outputBytes
+		local mine = call :: Call
+		local saved = mine.output
+		mine.output = outputBytes
 		local ok, a, b = pcall(fn, ...)
-		callOutput = saved
+		mine.output = saved
 		if not ok then
 			error(a, 0)
 		end
@@ -343,10 +367,7 @@ function M.make(P)
 			end
 			return nil
 		end
-		touched[entry.prog] = true
-		local st, en, left =
-			entry.prog.run(s, cp, n, offs == nil, lastIndex + 1, fl.y == true, callSteps :: number)
-		callSteps = left
+		local st, en = runProgram(entry.prog, s, cp, n, offs == nil, lastIndex + 1, fl.y == true)
 		if not st then
 			if gy then
 				re.lastIndex = 0
@@ -555,14 +576,14 @@ function M.make(P)
 
 	-- Output text, kept under the call's output limit
 	local function outputError()
-		throw("RangeError", "Output longer than " .. callOutput .. " bytes")
+		throw("RangeError", "Output longer than " .. (call :: Call).output .. " bytes")
 	end
 	local function emit(out, total: number, piece: string): number
 		if piece == "" then
 			return total
 		end
 		total += #piece
-		if total > callOutput then
+		if total > (call :: Call).output then
 			outputError()
 		end
 		table.insert(out, piece)
@@ -572,7 +593,7 @@ function M.make(P)
 	local function emitSub(out, total: number, s: string, a: number, b: number): number
 		if b >= a then
 			total += b - a + 1
-			if total > callOutput then
+			if total > (call :: Call).output then
 				outputError()
 			end
 			table.insert(out, string.sub(s, a, b))
@@ -693,7 +714,11 @@ function M.make(P)
 						count += 1
 						args[count] = m.groups
 					end
-					total = emit(out, total, tostring(replacement(table.unpack(args, 1, count))))
+					local mine = call
+					local text = tostring(replacement(table.unpack(args, 1, count)))
+					-- if it waited, another thread's call may have begun
+					call = mine
+					total = emit(out, total, text)
 				else
 					charge(cost)
 					if dollars == 0 then
@@ -754,7 +779,7 @@ function M.make(P)
 			local bytes = 0
 			-- appends the text from code point a to b (exclusive), or a nil hole. A step
 			-- per 64 characters copied, as buildMatch charges, and the parts' bytes in
-			-- all count against callOutput.
+			-- all count against the call's output limit.
 			local function push(a: number?, b: number?)
 				out.n += 1
 				if out.n > Regex.limits.results then
@@ -762,7 +787,7 @@ function M.make(P)
 				end
 				if a and b then
 					bytes += if offs then offs[b] - offs[a] else b - a
-					if bytes > callOutput then
+					if bytes > (call :: Call).output then
 						outputError()
 					end
 					charge((b - a) // 64)
@@ -771,13 +796,10 @@ function M.make(P)
 			end
 			local prog = entry.prog
 			local ng = entry.ngroups
-			touched[prog] = true
 			-- The spec tries a sticky match at each position from q; the first one that
 			-- matches is the first match a search from q finds.
 			local function search(q: number, sticky: boolean)
-				local st, en, left = prog.run(s, cp, n, offs == nil, q, sticky, callSteps :: number)
-				callSteps = left
-				return st, en
+				return runProgram(prog, s, cp, n, offs == nil, q, sticky)
 			end
 			if n == 0 then
 				if search(1, true) then

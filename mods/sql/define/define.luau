@@ -75,7 +75,7 @@ for _, g in GateSpecs do
 			optional[p.name] = true
 		end
 	end
-	if g.exec then
+	if g.exec or g.fires then
 		table.insert(fields, {
 			name = "ExecOut",
 			type = "exec",
@@ -89,10 +89,17 @@ for _, g in GateSpecs do
 			saved = false,
 			default = false,
 			displayName = text("gate_failed", "Failed"),
-			tooltip = text(
-				"gate_failed_tip",
-				"True when the last run failed, false when it worked. Exec Out fires either way."
-			),
+			tooltip = if g.fires
+				then text(
+					g.id .. "_failed_tip",
+					"True when Statement failed for the last change, false when it worked. "
+						.. "Exec Out fires either way."
+				)
+				else text(
+					"gate_failed_tip",
+					"True when the last run failed, false when it worked. "
+						.. "Exec Out fires either way."
+				),
 		})
 	end
 	-- a gate with pages keeps Header and its first part's pages in its own component, and each

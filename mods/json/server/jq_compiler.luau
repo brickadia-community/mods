@@ -17,7 +17,7 @@ function M.make(P)
 	local V = P.values
 	local checkBytes, dumpTrunc, jqFail, keysOf = V.checkBytes, V.dumpTrunc, V.jqFail, V.keysOf
 	local kind, newArray, objectFrom, spend = V.kind, V.newArray, V.objectFrom, V.spend
-	local tick, tojson, truthy = V.tick, V.tojson, V.truthy
+	local layer, tick, tojson, truthy = V.layer, V.tick, V.tojson, V.truthy
 	local Pa = P.parser
 	local syntaxError = Pa.syntaxError
 	local Pt = P.paths
@@ -77,10 +77,20 @@ function M.make(P)
 	end
 
 	local function frameAt(env, depth: number)
+		if depth >= 8 then
+			spend(depth // 8)
+		end
 		for _ = 1, depth do
 			env = env.up
 		end
 		return env
+	end
+
+	-- a name's distance from its use, which looking it up walks
+	local function lookupCost(depth: number)
+		if counting and depth >= 8 then
+			spend(depth // 8)
+		end
 	end
 
 	-- Scopes at compile time: { kind = "var"|"func"|"param", name, arity, up, ... }; each
@@ -89,6 +99,7 @@ function M.make(P)
 		local depth = 0
 		while scope do
 			if scope.kind == "var" and scope.name == name then
+				lookupCost(depth)
 				return depth
 			end
 			if not scope.static then
@@ -96,6 +107,7 @@ function M.make(P)
 			end
 			scope = scope.up
 		end
+		lookupCost(depth)
 		return nil
 	end
 
@@ -107,6 +119,7 @@ function M.make(P)
 				and scope.name == name
 				and scope.arity == arity
 			then
+				lookupCost(depth)
 				return scope, depth
 			end
 			if not scope.static then
@@ -114,6 +127,7 @@ function M.make(P)
 			end
 			scope = scope.up
 		end
+		lookupCost(depth)
 		return nil, nil
 	end
 
@@ -130,12 +144,22 @@ function M.make(P)
 		return out
 	end
 
+	-- parts that are one value, and pay for it as soon as they run. A part that starts with one
+	-- pays nothing itself to start; any other pays layer(), so that starting many parts inside
+	-- each other is never free.
+	local ONE_VALUE = { id = true, lit = true, var = true }
+
 	-- binary operators with generator operands: the right side runs outermost
-	local function binaryGen(fa, fb, op)
+	local function binaryGen(node, scope, op)
+		local fa, fb = compile(node.a, scope), compile(node.b, scope)
+		local paid = ONE_VALUE[node.b.k]
 		return function(input, env, emit)
-			tick()
+			if not paid then
+				layer()
+			end
 			return fb(input, env, function(b)
 				return fa(input, env, function(a)
+					tick()
 					return emit(op(a, b))
 				end)
 			end)
@@ -184,6 +208,7 @@ function M.make(P)
 			end
 			return s,
 				function(value, input, env, k)
+					spend(n)
 					local function step(i, e)
 						if i < 1 then
 							return k(e)
@@ -241,8 +266,10 @@ function M.make(P)
 	local function tryWrap(f, catchF)
 		-- errors raised by the continuation pass through: only f's own errors are caught
 		return function(input, env, emit)
+			tick()
 			local token = {}
 			local ok, res = pcall(f, input, env, function(v)
+				tick()
 				local ok2, r2 = pcall(emit, v)
 				if ok2 then
 					return r2
@@ -253,6 +280,7 @@ function M.make(P)
 				return res
 			end
 			if type(res) == "table" and res.token == token then
+				spend(V.FAIL_STEPS)
 				error(res.passthrough, 0)
 			end
 			-- an outer try's passthrough, a work limit or a Lua error: not for this try
@@ -285,6 +313,7 @@ function M.make(P)
 			if entry.kind == "param" then
 				-- a filter parameter: { fn, env } in the frame
 				return function(input, env, emit)
+					layer()
 					local cl = frameAt(env, depth).v
 					return cl[1](input, cl[2], emit)
 				end
@@ -295,8 +324,9 @@ function M.make(P)
 				argPaths[i] = lazyPath(a, scope)
 			end
 			local def = entry
+			local cost = 1 + arity // 2
 			return function(input, env, emit)
-				tick()
+				spend(cost)
 				local defEnv = if def.static then def.static else frameAt(env, depth)
 				local callEnv = defEnv
 				for i = 1, arity do
@@ -388,6 +418,7 @@ function M.make(P)
 		local s, binder = bindPattern(node.pat, scope)
 		local updF = compile(node.update, s)
 		return function(input, env, emit)
+			layer()
 			return initF(input, env, function(init)
 				local state = init
 				srcF(input, env, function(x)
@@ -413,6 +444,7 @@ function M.make(P)
 		local updF = compile(node.update, s)
 		local extF = if node.extract then compile(node.extract, s) else nil
 		return function(input, env, emit)
+			layer()
 			return initF(input, env, function(init)
 				local state = init
 				return srcF(input, env, function(x)
@@ -422,6 +454,7 @@ function M.make(P)
 							if extF then
 								return extF(v, e, emit)
 							end
+							layer()
 							return emit(v)
 						end)
 					end)
@@ -437,11 +470,23 @@ function M.make(P)
 			entries[i] = { compile(e[1], scope), compile(e[2], scope) }
 		end
 		local n = #entries
+		if n == 0 then
+			return function(input, env, emit)
+				tick()
+				return emit(objectFrom({}, {}))
+			end
+		end
 		return function(input, env, emit)
 			tick()
 			local keys, vals = table.create(n), table.create(n)
+			-- the entries pay for the first object by running; each one after that pays here
+			local again = false
 			local function step(i)
 				if i > n then
+					if again then
+						spend(n)
+					end
+					again = true
 					local ks, map = {}, {}
 					for j = 1, n do
 						local k = keys[j]
@@ -479,9 +524,15 @@ function M.make(P)
 		return function(input, env, emit)
 			tick()
 			local vals = table.create(n)
+			-- as in objectNode, each text after the first pays for its parts
+			local again = false
 			-- the last interpolation runs outermost
 			local function step(i)
 				if i < 1 then
+					if again then
+						spend(n)
+					end
+					again = true
 					local size = 0
 					for j = 1, n do
 						size += #vals[j]
@@ -598,6 +649,9 @@ function M.make(P)
 		return false, nil
 	end
 
+	-- a slice makes an object of its two ends, and a new value
+	local SLICE_STEPS = 2
+
 	local function iterError(t)
 		local kt = kind(t)
 		jqFail(
@@ -609,10 +663,7 @@ function M.make(P)
 		)
 	end
 
-	function compile(node, scope)
-		if counting then
-			tick()
-		end
+	local function compileNode(node, scope)
 		local k = node.k
 		if k == "id" then
 			return function(input, env, emit)
@@ -628,6 +679,7 @@ function M.make(P)
 		elseif k == "pipe" then
 			local fa, fb = compile(node.a, scope), compile(node.b, scope)
 			return function(input, env, emit)
+				layer()
 				return fa(input, env, function(v)
 					return fb(v, env, emit)
 				end)
@@ -635,22 +687,29 @@ function M.make(P)
 		elseif k == "comma" then
 			local fa, fb = compile(node.a, scope), compile(node.b, scope)
 			return function(input, env, emit)
+				layer()
 				return fa(input, env, emit) or fb(input, env, emit)
 			end
 		elseif k == "neg" then
 			local fa = compile(node.a, scope)
 			return function(input, env, emit)
+				layer()
 				return fa(input, env, function(v)
+					tick()
 					return emit(negate(v))
 				end)
 			end
 		elseif k == "index" then
 			local fa, fk = compile(node.a, scope), compile(node.key, scope)
 			local opt = node.opt
+			local paid = ONE_VALUE[node.key.k]
 			return function(input, env, emit)
-				tick()
+				if not paid then
+					layer()
+				end
 				return fk(input, env, function(key)
 					return fa(input, env, function(t)
+						tick()
 						if opt then
 							local ok, v = tryIndex(t, key)
 							return ok and emit(v)
@@ -670,10 +729,11 @@ function M.make(P)
 			fhi = fhi or nullF
 			local opt = node.opt
 			return function(input, env, emit)
-				tick()
+				layer()
 				return flo(input, env, function(lo)
 					return fhi(input, env, function(hi)
 						return fa(input, env, function(t)
+							spend(SLICE_STEPS)
 							if opt then
 								local ok, v = tryIndex(t, sliceObject(lo, hi))
 								return ok and emit(v)
@@ -687,7 +747,9 @@ function M.make(P)
 			local fa = compile(node.a, scope)
 			local opt = node.opt
 			return function(input, env, emit)
+				layer()
 				return fa(input, env, function(t)
+					layer()
 					local kt = kind(t)
 					if kt == "array" then
 						for i = 1, #t do
@@ -741,6 +803,7 @@ function M.make(P)
 			local name = node.name
 			if name == "ENV" then
 				return function(input, env, emit)
+					tick()
 					return emit(objectFrom({}, {}))
 				end
 			end
@@ -755,6 +818,7 @@ function M.make(P)
 		elseif k == "loc" then
 			local line = node.line
 			return function(input, env, emit)
+				tick()
 				return emit(objectFrom({ "file", "line" }, { file = "<top-level>", line = line }))
 			end
 		elseif k == "bin" then
@@ -763,14 +827,14 @@ function M.make(P)
 				local fa, fb = compile(node.a, scope), compile(node.b, scope)
 				local isAnd = op == "and"
 				return function(input, env, emit)
-					tick()
+					layer()
 					return fa(input, env, function(a)
-						if isAnd and not truthy(a) then
-							return emit(false)
-						elseif not isAnd and truthy(a) then
-							return emit(true)
+						if truthy(a) ~= isAnd then
+							tick()
+							return emit(not isAnd)
 						end
 						return fb(input, env, function(b)
+							tick()
 							return emit(truthy(b))
 						end)
 					end)
@@ -778,9 +842,10 @@ function M.make(P)
 			elseif op == "//" then
 				local fa, fb = compile(node.a, scope), compile(node.b, scope)
 				return function(input, env, emit)
-					tick()
+					layer()
 					local any = false
 					local stop = fa(input, env, function(v)
+						tick()
 						if truthy(v) then
 							any = true
 							return emit(v)
@@ -796,9 +861,9 @@ function M.make(P)
 					return fb(input, env, emit)
 				end
 			elseif ARITH[op] then
-				return binaryGen(compile(node.a, scope), compile(node.b, scope), ARITH[op])
+				return binaryGen(node, scope, ARITH[op])
 			elseif CMP[op] then
-				return binaryGen(compile(node.a, scope), compile(node.b, scope), CMP[op])
+				return binaryGen(node, scope, CMP[op])
 			end
 			return updateNode(node, scope)
 		elseif k == "if" then
@@ -813,6 +878,7 @@ function M.make(P)
 					if els then
 						return els(input, env, emit)
 					end
+					layer()
 					return emit(input)
 				end
 				return br[1](input, env, function(c)
@@ -831,6 +897,7 @@ function M.make(P)
 			local s, binder = bindPattern(node.pat, scope)
 			local body = compile(node.body, s)
 			return function(input, env, emit)
+				layer()
 				return src(input, env, function(v)
 					return binder(v, input, env, function(e)
 						return body(input, e, emit)
@@ -841,8 +908,8 @@ function M.make(P)
 			local entry = defineFunc(node.def, scope)
 			local body = compile(node.body, entry)
 			return function(input, env, emit)
-				local frame = { v = true, up = env }
-				return body(input, frame, emit)
+				layer()
+				return body(input, { v = true, up = env }, emit)
 			end
 		elseif k == "reduce" then
 			return reduceNode(node, scope)
@@ -885,10 +952,7 @@ function M.make(P)
 		end
 	end
 
-	function compilePath(node, scope)
-		if counting then
-			tick()
-		end
+	local function compilePathNode(node, scope)
 		local k = node.k
 		if k == "id" then
 			return function(input, path, env, emit)
@@ -898,6 +962,7 @@ function M.make(P)
 		elseif k == "pipe" then
 			local fa, fb = compilePath(node.a, scope), compilePath(node.b, scope)
 			return function(input, path, env, emit)
+				layer()
 				return fa(input, path, env, function(v, p)
 					return fb(v, p, env, emit)
 				end)
@@ -905,15 +970,20 @@ function M.make(P)
 		elseif k == "comma" then
 			local fa, fb = compilePath(node.a, scope), compilePath(node.b, scope)
 			return function(input, path, env, emit)
+				layer()
 				return fa(input, path, env, emit) or fb(input, path, env, emit)
 			end
 		elseif k == "index" then
 			local fa, fk = compilePath(node.a, scope), compile(node.key, scope)
 			local opt = node.opt
+			local paid = ONE_VALUE[node.key.k]
 			return function(input, path, env, emit)
-				tick()
+				if not paid then
+					layer()
+				end
 				return fk(input, env, function(key)
 					return fa(input, path, env, function(t, p)
+						tick()
 						checkAccess(t, p, key)
 						if opt then
 							local ok, v = tryIndex(t, key)
@@ -934,10 +1004,11 @@ function M.make(P)
 			fhi = fhi or nullF
 			local opt = node.opt
 			return function(input, path, env, emit)
-				tick()
+				layer()
 				return flo(input, env, function(lo)
 					return fhi(input, env, function(hi)
 						return fa(input, path, env, function(t, p)
+							spend(SLICE_STEPS)
 							local key = sliceObject(lo, hi)
 							checkAccess(t, p, key)
 							if opt then
@@ -952,7 +1023,9 @@ function M.make(P)
 		elseif k == "each" then
 			local fa = compilePath(node.a, scope)
 			return function(input, path, env, emit)
+				layer()
 				return fa(input, path, env, function(t, p)
+					layer()
 					checkIterate(t, p)
 					local kt = kind(t)
 					if kt == "array" then
@@ -1013,6 +1086,7 @@ function M.make(P)
 					if els then
 						return els(input, path, env, emit)
 					end
+					layer()
 					return emit(input, path)
 				end
 				return br[1](input, env, function(c)
@@ -1029,9 +1103,10 @@ function M.make(P)
 		elseif k == "bin" and node.op == "//" then
 			local fa, fb = compilePath(node.a, scope), compilePath(node.b, scope)
 			return function(input, path, env, emit)
-				tick()
+				layer()
 				local any = false
 				local stop = fa(input, path, env, function(v, p)
+					tick()
 					if truthy(v) then
 						any = true
 						return emit(v, p)
@@ -1051,6 +1126,7 @@ function M.make(P)
 			local s, binder = bindPattern(node.pat, scope)
 			local body = compilePath(node.body, s)
 			return function(input, path, env, emit)
+				layer()
 				return src(input, env, function(v)
 					return binder(v, input, env, function(e)
 						return body(input, path, e, emit)
@@ -1061,6 +1137,7 @@ function M.make(P)
 			local entry = defineFunc(node.def, scope)
 			local body = compilePath(node.body, entry)
 			return function(input, path, env, emit)
+				layer()
 				return body(input, path, { v = true, up = env }, emit)
 			end
 		elseif k == "reduce" or k == "foreach" then
@@ -1071,6 +1148,7 @@ function M.make(P)
 			local extP = if node.extract then compilePath(node.extract, s) else nil
 			local isReduce = k == "reduce"
 			return function(input, path, env, emit)
+				layer()
 				return initP(input, path, env, function(iv, ip)
 					local sv, sp = iv, ip
 					local stop = src(input, env, function(x)
@@ -1085,6 +1163,7 @@ function M.make(P)
 								if extP then
 									return extP(v, p, e, emit)
 								end
+								layer()
 								return emit(v, p)
 							end)
 							if isReduce then
@@ -1114,6 +1193,7 @@ function M.make(P)
 				if entry.kind == "param" then
 					-- a filter argument in path mode: its own path closure
 					return function(input, path, env, emit)
+						layer()
 						local cl = frameAt(env, depth).v
 						local pf = cl[3]
 						if not pf then
@@ -1127,8 +1207,9 @@ function M.make(P)
 					argFns[i] = compile(a, scope)
 					argPaths[i] = lazyPath(a, scope)
 				end
+				local cost = 1 + arity // 2
 				return function(input, path, env, emit)
-					tick()
+					spend(cost)
 					local defEnv = if entry.static then entry.static else frameAt(env, depth)
 					local callEnv = defEnv
 					for i = 1, arity do
@@ -1153,6 +1234,32 @@ function M.make(P)
 		return notPath(compile(node, scope), node)
 	end
 
+	-- A node compiles once in each mode and keeps the closure: value mode and path mode ask for
+	-- the same parts again, and a part always sees the same names.
+	function compile(node, scope)
+		local f = node.valueFn
+		if not f then
+			if counting then
+				tick()
+			end
+			f = compileNode(node, scope)
+			node.valueFn = f
+		end
+		return f
+	end
+
+	function compilePath(node, scope)
+		local f = node.pathFn
+		if not f then
+			if counting then
+				tick()
+			end
+			f = compilePathNode(node, scope)
+			node.pathFn = f
+		end
+		return f
+	end
+
 	-- compiles path(f) specially: f in path mode
 	local basePathCall = compileCall
 	compileCall = function(node, scope)
@@ -1161,7 +1268,9 @@ function M.make(P)
 			return function(input, env, emit)
 				tick()
 				return fp(input, newArray({}), env, function(v, p)
-					return emit(newArray(table.clone(realPath(v, p))))
+					local at = realPath(v, p)
+					spend(#at // 8)
+					return emit(newArray(table.clone(at)))
 				end)
 			end
 		end

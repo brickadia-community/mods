@@ -264,7 +264,9 @@ each match replaced takes one step, plus 8 for each `$` in the template and one 
 bytes of it. Split takes a step for each 64 characters it copies into the parts. In Match
 All, Replace All and Split, each empty match takes 3 more steps. Escape takes a step for
 every 2 bytes of input plus one for each character it escapes, or 2 steps per byte when
-the input isn't UTF-8: 32 KB of punctuation costs about 49,000 steps (2.4 ms).
+the input isn't UTF-8: 32 KB of punctuation costs about 49,000 steps (2.4 ms). A lookaround
+takes one more step for every two groups inside it, and a search takes one for each 16
+characters it passes over.
 
 Ordinary patterns use far fewer steps: `(\w+)@(\w+)\.com` over a full 32 KB input takes
 about 43,000 steps (3 ms) and stays inside the budget. Patterns that start with a

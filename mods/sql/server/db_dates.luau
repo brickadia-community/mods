@@ -82,8 +82,11 @@ function M.make(P)
 	------------------------------------------------------------------------------
 	-- DateTime: SQLite's struct of the same name, as a table
 
-	local function newDT()
+	-- pure: the function's name in a CHECK constraint, where a time value can't read the clock
+	-- or a time zone; else nil
+	local function newDT(pure: string?)
 		return {
+			pure = pure,
 			iJD = 0,
 			Y = 0,
 			M = 0,
@@ -252,8 +255,16 @@ function M.make(P)
 		end
 	end
 
+	-- In a CHECK constraint, fails as SQLite does, as a row that passed could then break it.
+	local function needImpure(p)
+		if p.pure then
+			fail("non-deterministic use of %s() in a CHECK constraint", p.pure)
+		end
+	end
+
 	-- 'now': the server's clock, to the second, the same throughout one statement
 	local function setNow(p): boolean
+		needImpure(p)
 		local ctx = run.ctx
 		local jd = ctx and ctx.nowJD
 		if not jd then
@@ -513,6 +524,7 @@ function M.make(P)
 			if l ~= "localtime" then
 				return false
 			end
+			needImpure(p)
 			toLocaltime(p)
 			return true
 		elseif c0 == 117 then -- u: unixepoch, utc
@@ -530,6 +542,7 @@ function M.make(P)
 				end
 				return false
 			elseif l == "utc" then
+				needImpure(p)
 				if not p.tzSet then
 					computeJD(p)
 					local orig = p.iJD
@@ -796,8 +809,8 @@ function M.make(P)
 		return floor(x.iJD / 1000) - 210866760000
 	end
 
-	defFunc("julianday", 0, nil, function(a, n)
-		local x = newDT()
+	defFunc("julianday", 0, nil, function(a, n, pure)
+		local x = newDT(pure)
 		if not isDate(a, 1, n, x) then
 			return NULL
 		end
@@ -805,8 +818,8 @@ function M.make(P)
 		return x.iJD / 86400000.0
 	end)
 
-	defFunc("unixepoch", 0, nil, function(a, n)
-		local x = newDT()
+	defFunc("unixepoch", 0, nil, function(a, n, pure)
+		local x = newDT(pure)
 		if not isDate(a, 1, n, x) then
 			return NULL
 		end
@@ -817,8 +830,8 @@ function M.make(P)
 		return toInt(unixSeconds(x))
 	end)
 
-	local function datetimeOf(a, n)
-		local x = newDT()
+	local function datetimeOf(a, n, pure: string?)
+		local x = newDT(pure)
 		if not isDate(a, 1, n, x) then
 			return NULL
 		end
@@ -827,8 +840,8 @@ function M.make(P)
 	end
 	defFunc("datetime", 0, nil, datetimeOf)
 
-	local function timeOf(a, n)
-		local x = newDT()
+	local function timeOf(a, n, pure: string?)
+		local x = newDT(pure)
 		if not isDate(a, 1, n, x) then
 			return NULL
 		end
@@ -837,8 +850,8 @@ function M.make(P)
 	end
 	defFunc("time", 0, nil, timeOf)
 
-	local function dateOf(a, n)
-		local x = newDT()
+	local function dateOf(a, n, pure: string?)
+		local x = newDT(pure)
 		if not isDate(a, 1, n, x) then
 			return NULL
 		end
@@ -857,12 +870,12 @@ function M.make(P)
 		return dateOf({}, 0)
 	end)
 
-	defFunc("strftime", 0, nil, function(a, n)
+	defFunc("strftime", 0, nil, function(a, n, pure)
 		if n == 0 or a[1] == NULL then
 			return NULL
 		end
 		local fmt = textArg(a[1])
-		local x = newDT()
+		local x = newDT(pure)
 		if not isDate(a, 2, n, x) then
 			return NULL
 		end
@@ -971,8 +984,8 @@ function M.make(P)
 		return table.concat(out)
 	end)
 
-	defFunc("timediff", 2, 2, function(a)
-		local d1, d2 = newDT(), newDT()
+	defFunc("timediff", 2, 2, function(a, _, pure)
+		local d1, d2 = newDT(pure), newDT(pure)
 		if not isDate(a, 1, 1, d1) or not isDate(a, 2, 2, d2) then
 			return NULL
 		end
@@ -1054,8 +1067,9 @@ function M.make(P)
 	end)
 
 	-- Whether a call to a date function reads the clock: when its time value is missing, or
-	-- isn't a literal, or is 'now', 'subsec', or 'subsecond'.
-	local function readsClock(n): boolean
+	-- isn't a literal, or is 'now', 'subsec', or 'subsecond'. With sure set, one that isn't a
+	-- literal doesn't count, as it may not.
+	local function readsClock(n, sure: boolean?): boolean
 		local name = n.name
 		if string.sub(name, 1, 8) == "current_" then
 			return true
@@ -1064,7 +1078,7 @@ function M.make(P)
 		local last = if name == "timediff" then 2 else first
 		for i = first, last do
 			local arg = n.args[i]
-			if arg == nil or arg.k ~= "lit" then
+			if arg == nil or (arg.k ~= "lit" and not sure) then
 				return true
 			end
 			local v = arg.v

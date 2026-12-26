@@ -100,22 +100,37 @@ local function mapKeys(t, limit: number)
 			end
 		end
 	end
-	local rest = {}
+	-- strings on their own, which sort much faster in their usual order
+	local strings, rest = {}, {}
 	for k in t do
 		if not (seen and seen[k]) then
-			if RANK[typeof(k)] == nil then
+			local rank = RANK[typeof(k)]
+			if rank == nil then
 				fail("map keys must be strings, numbers or booleans, not " .. typeof(k))
 			end
-			table.insert(rest, k)
-			if (n + #rest) * 2 > limit then
+			table.insert(if rank == 2 then strings else rest, k)
+			if (n + #rest + #strings) * 2 > limit then
 				fail("output is over " .. limit .. " bytes")
 			end
 		end
 	end
+	check()
+	table.sort(strings)
+	check()
 	table.sort(rest, keyLess)
+	local added = false
 	for _, k in rest do
+		if RANK[typeof(k)] == 3 and not added then
+			table.move(strings, 1, #strings, n + 1, out)
+			n += #strings
+			added = true
+		end
 		n += 1
 		out[n] = k
+	end
+	if not added then
+		table.move(strings, 1, #strings, n + 1, out)
+		n += #strings
 	end
 	return out, n
 end

@@ -304,6 +304,43 @@ return function(T)
 		"unpackText raw msgpack",
 		P.equal(P.unpackText(P.base64.encode(P.msgpack.encode({ 1, 2 }))), { 1, 2 })
 	)
+	local big = integer.fromstring("9007199254740993")
+	check(
+		"equal takes an integer key for the number it equals",
+		P.equal({
+			[1i] = "a",
+			[7i] = "b",
+		}, { [1] = "a", [7] = "b" })
+			and P.equal({ [1] = "a", [7] = "b" }, {
+				[1i] = "a",
+				[7i] = "b",
+			})
+			and P.equal({ [integer.create(2 ^ 60)] = 1 }, { [2 ^ 60] = 1 })
+			and P.equal({ [2 ^ 60] = 1 }, { [integer.create(2 ^ 60)] = 1 })
+			and P.equal({ [big] = 1 }, { [big] = 1 })
+	)
+	check(
+		"2^53 + 1 isn't 2^53",
+		not P.equal(big, 2 ^ 53)
+			and P.equal(integer.create(2 ^ 53), 2 ^ 53)
+			and tostring(P.msgpack.decode(P.msgpack.encode(big))) == "9007199254740993"
+			and tostring(P.cbor.decode(P.cbor.encode(big))) == "9007199254740993"
+	)
+	check(
+		"equal tells other keys apart",
+		not P.equal({
+				[1i] = "a",
+			}, { [2] = "a" })
+			and not P.equal({
+				[1i] = "a",
+			}, { ["1"] = "a" })
+			and not P.equal({
+				[1i] = "a",
+				x = 1,
+			}, { [1] = "a" })
+			and not P.equal({ [big] = 1 }, { [2 ^ 53] = 1 })
+			and not P.equal({ [2 ^ 53] = 1 }, { [big] = 1 })
+	)
 
 	-- jobs ------------------------------------------------------------------------
 	local j = P.job(P.msgpack.encode, { 1, 2, 3 })

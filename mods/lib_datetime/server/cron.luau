@@ -933,13 +933,9 @@ local function calcAware(s: Schedule, z: Time.Zone, now: Aware, fields: { Field 
 	local aware, ok = addZone(z, w, now)
 	if not ok and (not (instant(z, aware) > instant(z, now)) or hoursStar) then
 		while not ok do
-			if fields[SECOND] then
-				-- every match inside the gap is skipped too: go to the first one after it,
-				-- which a second at a time could take thousands of steps to reach
-				w = calcNaive(s, gapEnd(z, w, aware.wall) - 1, fields, ctx)
-			else
-				w = calcNaive(s, w, fields, ctx)
-			end
+			-- every match inside the gap is skipped too: go to the first one after it, which one
+			-- at a time could take thousands of steps to reach, each looking for the gap's end
+			w = calcNaive(s, gapEnd(z, w, aware.wall) - 1, fields, ctx)
 			aware, ok = addZone(z, w, now)
 		end
 	end

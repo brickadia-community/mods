@@ -107,7 +107,6 @@ local function build()
 		OVER = OVER,
 		BUDGET_MESSAGE = BUDGET_MESSAGE,
 		COMPILE_MESSAGE = COMPILE_MESSAGE,
-		MAX_OUTPUT = MAX_OUTPUT,
 		Class = RegExp,
 		-- the parts add RegExp's methods here, which RegExp forwards to
 		RegExp = {},

@@ -19,8 +19,9 @@ function M.make(P)
 	local KIND_TYPE, kindOf, TEXT = V.KIND_TYPE, V.kindOf, V.TEXT
 	local newClock, numeric, overTime, store = V.newClock, V.numeric, V.overTime, V.store
 	local tick, tickN, toInt, truthy = V.tick, V.tickN, V.toInt, V.truthy
-	local intFromReal, wholeNumber = V.intFromReal, V.wholeNumber
+	local intFromReal, ownValue, wholeNumber = V.intFromReal, V.ownValue, V.wholeNumber
 	local St = P.storage
+	local chargeKeys, indexKey = St.chargeKeys, St.indexKey
 	local normKey, ROWID_NAMES = St.normKey, St.ROWID_NAMES
 	local C = P.compile
 	local affinityOf, AGGS, colAffinity, compile = C.affinityOf, C.AGGS, C.colAffinity, C.compile
@@ -28,6 +29,11 @@ function M.make(P)
 	local independent, numAff, SUBS, textAff = C.independent, C.numAff, C.SUBS, C.textAff
 	local misusedCall, withAliases = C.misusedCall, C.withAliases
 	local aliasAgg, FRESH = C.aliasAgg, C.FRESH
+	local K = P.keys
+	local changing, finishKeys, gone, keysSet = K.changing, K.finish, K.gone, K.keysSet
+	local linksTo, sameKey = K.linksTo, K.sameKey
+	local Tr = P.triggers
+	local deliver, dropEvents, moveEvents, note = Tr.deliver, Tr.dropEvents, Tr.moveEvents, Tr.note
 
 	------------------------------------------------------------------------------
 	-- Planning: which rows of a source to visit
@@ -123,6 +129,111 @@ function M.make(P)
 		return ids
 	end
 
+	-- The sorted ids of the rows whose key in ix (as lookupKey makes them) is one of keys;
+	-- count is about how many they are, or 0 when that isn't known.
+	local function lookupAll(tbl, ix, keys, ck, count: number)
+		if ix ~= "rowid" and not ix.unique and #keys == 1 then
+			-- one key: its sorted ids, kept for the next lookup of it
+			local hit = ix.map[keys[1]]
+			if not hit then
+				return NO_IDS
+			end
+			local ids = ix.ids[keys[1]]
+			if not ids then
+				ids = sortedIds(hit, ck)
+				ix.ids[keys[1]] = ids
+			end
+			return ids
+		end
+		local set = {}
+		for _, key in keys do
+			if ix == "rowid" then
+				if tbl.rows[key] then
+					set[key] = true
+				end
+			else
+				local hit = ix.map[key]
+				if ix.unique then
+					if hit ~= nil then
+						set[hit] = true
+					end
+				elseif hit then
+					for id in hit do
+						tick(ck)
+						set[id] = true
+					end
+				end
+			end
+		end
+		if count * 8 < tbl.count then
+			return sortedIds(set, ck)
+		end
+		-- many of the rows: picking them from all the ids, in order, is faster than sorting
+		local out = table.create(count)
+		tickN(ck, tbl.count)
+		for _, id in tbl:ordered() do
+			if set[id] then
+				table.insert(out, id)
+			end
+		end
+		return out
+	end
+
+	-- The ids of the rows whose column ci, with index ix, has one of the values of set (see
+	-- subquery), or nil when they are more than a quarter of the rows: beyond that, finding
+	-- them soon takes as long as reading every row.
+	local function listIds(tbl, ci: number, ix, set, ck)
+		local most = tbl.count // 4
+		if set.nan or set.count > most then
+			return nil
+		end
+		local keys, count = table.create(set.count), 0
+		local map = if ix ~= "rowid" and not ix.unique then ix.map else nil
+		for _, vals in set.buckets do
+			for _, v in vals do
+				tick(ck)
+				local key = lookupKey(tbl, ci, ix, v)
+				if key == nil then
+					continue
+				end
+				table.insert(keys, key)
+				if not map then
+					count += 1
+				elseif map[key] then
+					local before = count
+					for _ in map[key] do
+						count += 1
+					end
+					tickN(ck, count - before)
+					if count > most then
+						return nil
+					end
+				end
+			end
+		end
+		return lookupAll(tbl, ix, keys, ck, count)
+	end
+
+	-- A plan for a source whose column ci, with index ix, is IN a subquery's list (see
+	-- scope.lists).
+	local function planList(tbl, ci: number, ix, list, ck)
+		-- the ids, or false for every row, kept while the statement only reads
+		local kept
+		return function(env)
+			if kept ~= nil then
+				return kept or nil
+			elseif tbl.count == 0 then
+				return NO_IDS
+			end
+			local set = list.get(env)
+			local ids = set and listIds(tbl, ci, ix, set, ck)
+			if run.ctx.readOnly then
+				kept = ids or false
+			end
+			return ids
+		end
+	end
+
 	-- First position in sorted ids whose id is >= x (or > x when strict).
 	local function lowerBound(ids, x: number, strict: boolean): number
 		local lo, hi = 1, #ids + 1
@@ -143,6 +254,8 @@ function M.make(P)
 		local scope = ctx.scope
 		local ck = ctx.clock
 		local best, bestRank = nil, math.huge
+		-- an IN (SELECT ...), for when nothing else narrows the rows
+		local inList, listRank = nil, math.huge
 		local lo, hi -- row id range bounds: { fn, strict }
 		for _, c in conj do
 			tick(ck)
@@ -208,43 +321,20 @@ function M.make(P)
 										table.insert(keys, key)
 									end
 								end
-								if ix ~= "rowid" and not ix.unique and #keys == 1 then
-									-- one key: its sorted ids, kept for the next lookup of it
-									local hit = ix.map[keys[1]]
-									if not hit then
-										return NO_IDS
-									end
-									local ids = ix.ids[keys[1]]
-									if not ids then
-										ids = sortedIds(hit, ck)
-										ix.ids[keys[1]] = ids
-									end
-									return ids
-								end
-								local set = {}
-								for _, key in keys do
-									if ix == "rowid" then
-										if tbl.rows[key] then
-											set[key] = true
-										end
-									else
-										local hit = ix.map[key]
-										if ix.unique then
-											if hit ~= nil then
-												set[hit] = true
-											end
-										elseif hit then
-											for id in hit do
-												tick(ck)
-												set[id] = true
-											end
-										end
-									end
-								end
-								return sortedIds(set, ck)
+								return lookupAll(tbl, ix, keys, ck, 0)
 							end
 							bestRank = rank
 						end
+					end
+				end
+			elseif c.k == "insel" and not c.neg then
+				local list = scope.lists and scope.lists[c]
+				local ci = list and colOf(c.a, scope, si)
+				if ci and list.type == (if ci == 0 then INT else tbl.cols[ci].type) then
+					local ix = if ci == 0 or ci == tbl.pkCol then "rowid" else singleIndex(tbl, ci)
+					local rank = if ix == "rowid" then 1 elseif ix and ix.unique then 2 else 3
+					if ix and rank < listRank then
+						inList, listRank = planList(tbl, ci, ix, list, ck), rank
 					end
 				end
 			elseif
@@ -301,7 +391,7 @@ function M.make(P)
 				return table.move(ids, a, b, 1, table.create(b - a + 1))
 			end
 		end
-		return best
+		return best or inList
 	end
 
 	------------------------------------------------------------------------------
@@ -319,6 +409,7 @@ function M.make(P)
 	end
 
 	local function touch(tx, tbl, rowid: number)
+		chargeKeys()
 		local t = tx.t[tbl]
 		if not t then
 			t = {}
@@ -414,7 +505,7 @@ function M.make(P)
 				logTick(ck, count)
 			end
 			tbl.orderDirty = true
-			tbl.maxRowid = nil
+			tbl.maxRowid, tbl.wasMax = nil, nil
 		end
 		if tx.seqs then
 			for tbl, old in tx.seqs do
@@ -425,6 +516,7 @@ function M.make(P)
 			tx.seqs = nil
 		end
 		tx.t = {}
+		dropEvents(tx)
 	end
 
 	-- The pages of each table of plans ({ table, texts }), made and checked (see planWrite)
@@ -435,8 +527,14 @@ function M.make(P)
 		end
 	end
 
-	local function commit(tx)
-		if next(tx.t) == nil then
+	-- Writes what a statement or transaction changed. dropped is a table that goes away with
+	-- it: its storage is emptied, whatever its log says.
+	local function commit(tx, dropped)
+		if next(tx.t) == nil and not dropped then
+			-- rows can have come and gone again
+			if tx.lists or tx.events then
+				deliver(tx, nil)
+			end
 			return
 		end
 		local ck = run.clock
@@ -448,6 +546,9 @@ function M.make(P)
 		end
 		local plans = {}
 		for tbl, t in tx.t do
+			if tbl == dropped then
+				continue
+			end
 			-- the size the changed rows take at least, before any time goes into encoding them:
 			-- each value takes a byte or more, text its bytes and its tag, and commas join them
 			local n, raw, count = #tbl.cols, 0, 0
@@ -538,23 +639,49 @@ function M.make(P)
 		-- every table's pages are made and checked (its limits, the pages its storage holds,
 		-- that the storage still exists) before any is written; on a failure, memory went ahead
 		-- of the storages, so the tables are read again on the next statement
-		local dirty = table.create(#plans)
+		local dirty, before = table.create(#plans), nil
+		if #plans > 1 or dropped then
+			before = table.create(#plans)
+			for i, p in plans do
+				before[i] = table.clone(p[1].entries)
+			end
+		end
 		local ok, err = pcall(planAll, plans, dirty)
 		if not ok then
 			for _, p in plans do
 				p[1]:forget()
 			end
+			if dropped then
+				dropped:forget()
+			end
 			error(err, 0)
 		end
-		-- a storage that refuses its write now leaves the tables written before it written
-		for i, p in plans do
-			local wrote, why = pcall(p[1].applyWrite, p[1], dirty[i])
+		if before then
+			-- when a storage refuses its write now, the tables written before it go back to
+			-- what they were
+			local writes = table.create(#plans)
+			for i, p in plans do
+				writes[i] = { p[1], dirty[i], before[i] }
+			end
+			if dropped then
+				table.insert(writes, dropped:planClear())
+			end
+			St.writeTables(writes)
+			if dropped then
+				dropped:cleared()
+			end
+		elseif plans[1] then
+			local tbl = plans[1][1]
+			local wrote, why = pcall(tbl.applyWrite, tbl, dirty[1])
 			if not wrote then
-				p[1]:forget()
+				tbl:forget()
 				error(why, 0)
 			end
 		end
 		tx.t, tx.seqs = {}, nil
+		if tx.lists or tx.events then
+			deliver(tx, dropped)
+		end
 	end
 
 	-- Transactions: a log of the rows changed since a level began (t, as a statement's), with
@@ -670,6 +797,9 @@ function M.make(P)
 			root.counts[tbl] = mine[3]
 		end
 		moveSeqs(stx, level)
+		if stx.events then
+			moveEvents(stx, level)
+		end
 		stx.t = {}
 	end
 
@@ -705,6 +835,9 @@ function M.make(P)
 			end
 		end
 		moveSeqs(level, into)
+		if level.lists then
+			moveEvents(level, into)
+		end
 		level.t = {}
 	end
 
@@ -829,13 +962,29 @@ function M.make(P)
 		return d
 	end
 
+	-- What follows a changed row, and OR REPLACE where foreign keys have actions: see "Foreign
+	-- key actions" below.
+	local afterRow, replaceEach
+
 	-- Deletes the rows a row would collide with, for OR REPLACE: msg and other are the first
 	-- collision, as Tbl:conflict gives it.
 	local function replaceConflicts(tx, tbl, rowid: number, vals, selfId: number?, msg, other)
+		local db, ctx = run.db, run.ctx
 		local guard = 0
 		while msg do
 			touch(tx, tbl, other)
-			tbl:removeRow(other)
+			local links = changing(db, ctx, tbl, nil)
+			if links and links.acts then
+				replaceEach(db, ctx, tx, tbl, links, rowid, vals, selfId)
+				return
+			end
+			local old = tbl:removeRow(other)
+			if tbl.box.delete then
+				note(tx, tbl, "delete", other, old, false, false, false)
+			end
+			if links then
+				gone(links, old, nil)
+			end
 			msg, other = tbl:conflict(rowid, vals, selfId)
 			guard += 1
 			if guard > 64 then
@@ -846,8 +995,8 @@ function M.make(P)
 
 	-- Checks and applies a changed row. nv is a new values array. A row that would collide
 	-- with another is an error, or with orAction "ignore" left as it is (returning false), or
-	-- with "replace" takes the other's place.
-	local function updateRow(tx, tbl, rowid: number, nv, orAction: string?): boolean
+	-- with "replace" takes the other's place. sets has the columns that change (compileSets).
+	local function updateRow(tx, tbl, rowid: number, nv, sets, orAction: string?): boolean
 		local newId = rowid
 		if tbl.pkCol then
 			newId = integer.tonumber(nv[tbl.pkCol])
@@ -865,8 +1014,16 @@ function M.make(P)
 				fail("%s", msg)
 			end
 			replaceConflicts(tx, tbl, newId, nv, rowid, msg, other)
+			-- an action of a replaced row can have removed this one
+			if not tbl.rows[rowid] then
+				return false
+			end
 		end
 		touch(tx, tbl, rowid)
+		if tbl.box.update then
+			local was = if newId ~= rowid then rowid else false
+			note(tx, tbl, "update", newId, tbl.rows[rowid], nv, was, sets)
+		end
 		if newId ~= rowid then
 			touch(tx, tbl, newId)
 			tbl:removeRow(rowid)
@@ -887,36 +1044,33 @@ function M.make(P)
 		return nil
 	end
 
-	-- For each list of SET terms, the terms that set a NOT NULL column other than the row id's.
+	-- For each list of SET terms, the terms that set a NOT NULL column other than the row id's,
+	-- and in ids those that set the row id.
 	local notNullSets = setmetatable({}, { __mode = "k" })
 
 	-- Sets the new values of a changed row. With orAction "ignore", a NULL in a NOT NULL column
 	-- leaves the row as it is: returns false.
 	local function applySets(tbl, nv, sets, values, orAction: string?): boolean
-		-- as in SQLite, a broken NOT NULL constraint comes before a value of the wrong type
-		if orAction ~= "replace" then
-			local nn = notNullSets[sets]
-			if not nn then
-				nn = {}
-				for i, s in sets do
-					local ci = s.ci
-					if ci ~= 0 and ci ~= tbl.pkCol and tbl.cols[ci].notnull then
-						table.insert(nn, i)
-					end
-				end
-				notNullSets[sets] = nn
-			end
-			for _, i in nn do
-				if values[i] == NULL then
-					if orAction == "ignore" then
-						return false
-					end
-					fail("NOT NULL constraint failed: %s.%s", tbl.name, tbl.cols[sets[i].ci].name)
+		-- as in SQLite, the row id comes first, then the NOT NULL constraints in the order of
+		-- the columns, then values of the wrong type
+		local nn = notNullSets[sets]
+		if not nn then
+			nn = { ids = {} }
+			for i, s in sets do
+				local ci = s.ci
+				if ci == 0 or ci == tbl.pkCol then
+					table.insert(nn.ids, i)
+				elseif tbl.cols[ci].notnull then
+					table.insert(nn, i)
 				end
 			end
+			table.sort(nn, function(a, b)
+				return sets[a].ci < sets[b].ci
+			end)
+			notNullSets[sets] = nn
 		end
-		for i, s in sets do
-			local ci, v = s.ci, values[i]
+		for _, i in nn.ids do
+			local ci, v = sets[i].ci, values[i]
 			if ci == 0 then
 				if v == NULL then
 					fail("datatype mismatch: the row id can't be NULL")
@@ -932,27 +1086,35 @@ function M.make(P)
 			else
 				local col = tbl.cols[ci]
 				if v == NULL then
-					if ci == tbl.pkCol then
-						fail("datatype mismatch: %s.%s can't be NULL", tbl.name, col.name)
-					end
-					if col.notnull then
-						if orAction == "ignore" then
-							return false
-						end
-						local d = replaceNull(orAction, col)
-						if d == nil then
-							fail("NOT NULL constraint failed: %s.%s", tbl.name, col.name)
-						end
-						nv[ci] = d
-					else
-						nv[ci] = NULL
-					end
-				else
-					nv[ci] = store(tbl, col, v)
-					if ci == tbl.pkCol then
-						nv[0] = nv[ci]
-					end
+					fail("datatype mismatch: %s.%s can't be NULL", tbl.name, col.name)
 				end
+				nv[ci] = store(tbl, col, v)
+				nv[0] = nv[ci]
+			end
+		end
+		-- the defaults that take the place of NULL, by term
+		local filled = nil
+		for _, i in ipairs(nn) do
+			if values[i] == NULL then
+				if orAction == "ignore" then
+					return false
+				end
+				local col = tbl.cols[sets[i].ci]
+				local d = replaceNull(orAction, col)
+				if d == nil then
+					fail("NOT NULL constraint failed: %s.%s", tbl.name, col.name)
+				end
+				filled = filled or {}
+				filled[i] = d
+			end
+		end
+		for i, s in sets do
+			local ci, v = s.ci, values[i]
+			if ci ~= 0 and ci ~= tbl.pkCol then
+				if filled and filled[i] ~= nil then
+					v = filled[i]
+				end
+				nv[ci] = if v == NULL then NULL else store(tbl, tbl.cols[ci], v)
 			end
 		end
 		return true
@@ -979,14 +1141,17 @@ function M.make(P)
 		return sets
 	end
 
-	-- Whether an error is a broken UNIQUE or NOT NULL constraint, after which OR FAIL keeps the
-	-- rows changed before it, as SQLite does (a value of the wrong type undoes them all).
-	local function isConstraintError(e): boolean
-		local msg = type(e) == "table" and e.dbError
+	-- Whether an error is a broken UNIQUE, NOT NULL, or CHECK constraint that the statement's OR
+	-- clause answers: after one, OR FAIL keeps the rows changed before it, as SQLite does (a
+	-- value of the wrong type undoes them all). One marked nested isn't the clause's, nor is
+	-- one that comes while a foreign key action runs (ctx.acting).
+	local function isConstraintError(e, ctx): boolean
+		local msg = type(e) == "table" and not e.nested and not ctx.acting and e.dbError
 		return type(msg) == "string"
 			and (
 				string.find(msg, "^UNIQUE constraint failed") ~= nil
 				or string.find(msg, "^NOT NULL constraint failed") ~= nil
+				or string.find(msg, "^CHECK constraint failed") ~= nil
 			)
 	end
 
@@ -1007,6 +1172,327 @@ function M.make(P)
 
 	local function sourceScope(tbl, alias: string?)
 		return { sources = { { tbl = tbl, alias = string.lower(alias or tbl.name) } } }
+	end
+
+	-- CHECK constraints: tbl.checks holds them (see Tbl:reset in db_storage.luau).
+
+	-- The expression e of a CHECK constraint of tbl, compiled over a row of it.
+	local function compileCheck(tbl, e, clock)
+		return compile(e, { scope = sourceScope(tbl, nil), clock = clock, check = true })
+	end
+
+	-- Runs fn; a position in an error it raises, one in a constraint's text, is taken out, as it
+	-- is none in the statement's.
+	local function inCheck(fn, ...)
+		local ok, res = pcall(fn, ...)
+		if not ok then
+			if type(res) == "table" then
+				res.position = nil
+			end
+			error(res, 0)
+		end
+		return res
+	end
+
+	-- The expression of constraint c, read from its text the first time.
+	local function checkExpr(c, clock)
+		local e = c.e
+		if not e then
+			e = inCheck(P.parser.parseExpr, c.sql, clock)
+			c.e = e
+		end
+		return e
+	end
+
+	-- The columns constraint c reads, as a set of their numbers, 0 for the row id.
+	local function checkReads(tbl, c)
+		local reads = c.reads
+		if not reads then
+			reads = {}
+			for _, n in P.parser.columnRefs(c.e) do
+				local ci = tbl.colIdx[string.lower(n.name)] or 0
+				reads[if ci == tbl.pkCol then 0 else ci] = true
+			end
+			c.reads = reads
+		end
+		return reads
+	end
+
+	-- What tests a new row of tbl: every CHECK constraint, or with sets (an UPDATE's), the
+	-- ones that read a column it sets, as in SQLite. nil when there is none to test. Compiled
+	-- for each statement, so that its limits hold for them.
+	local function prepareChecks(tbl, clock, sets)
+		local list = tbl.checks
+		if #list == 0 then
+			return nil
+		end
+		local out = nil
+		for _, c in list do
+			local e = checkExpr(c, clock)
+			local due = sets == nil
+			if sets then
+				local reads = checkReads(tbl, c)
+				for _, s in sets do
+					if reads[if s.ci == tbl.pkCol then 0 else s.ci] then
+						due = true
+						break
+					end
+				end
+			end
+			if due then
+				out = out or {}
+				table.insert(out, {
+					fn = inCheck(compileCheck, tbl, e, clock),
+					work = 1 + #c.sql // 16,
+					name = c.name or c.sql,
+				})
+			end
+		end
+		return out
+	end
+
+	-- The name of the first of checks (from prepareChecks) that row vals breaks, or nil. NULL
+	-- passes.
+	local function brokenCheck(checks, vals, ck): string?
+		local env = { vals }
+		for _, c in checks do
+			tickN(ck, c.work)
+			local v = c.fn(env)
+			if v ~= NULL and not truthy(v) then
+				return c.name
+			end
+		end
+		return nil
+	end
+	local CHECK_FAILED = "CHECK constraint failed: %s"
+
+	-- Foreign key actions ----------------------------------------------------------------------
+	--
+	-- CASCADE, SET NULL, and SET DEFAULT change the rows that pointed at a row that is gone or
+	-- has another key, right after it changes, and those rows' own actions run before the next
+	-- one changes, as in SQLite. A row changed so keeps its own constraints, or the statement
+	-- fails, whatever its OR clause says. ctx.steps holds what each action needs, made once per
+	-- statement: by table for the rows that CASCADE deletes, { tbl, links (the keys that point
+	-- at it, false for none) }, and by foreign key for the ones an action updates, { tbl, sets
+	-- (the columns it sets, as compileSets gives them), checks (from prepareChecks), links
+	-- (the keys that point at one of those columns) }.
+
+	-- How many actions run inside each other, as in SQLite.
+	local MAX_ACTIONS = 1000
+	local TOO_DEEP = "too many levels of trigger recursion\nthe statement changes a chain of more "
+		.. "than %d rows that point at each other"
+
+	-- What a statement raises, before it runs again with a regex budget, when an action comes to
+	-- a CHECK constraint that uses REGEXP and none is open.
+	local NEEDS_REGEX = { dbError = "a CHECK constraint needs regex" }
+
+	local function stepsOf(ctx)
+		local steps = ctx.steps
+		if not steps then
+			steps = {}
+			ctx.steps = steps
+		end
+		return steps
+	end
+
+	local function deleteStep(db, ctx, tbl)
+		local steps = stepsOf(ctx)
+		local step = steps[tbl]
+		if not step then
+			step = {
+				tbl = tbl,
+				links = if tbl == ctx.target then changing(db, ctx, tbl, nil) else linksTo(db, tbl),
+			}
+			steps[tbl] = step
+		end
+		return step
+	end
+
+	local function updateStep(db, ctx, link)
+		local steps = stepsOf(ctx)
+		local fk, tbl = link.fk, link.child
+		local step = steps[fk]
+		if not step then
+			if not ctx.regexOpen and tbl:checksUseRegex() then
+				error(NEEDS_REGEX, 0)
+			end
+			local sets = {}
+			for i, c in fk.cs do
+				sets[i] = { ci = c }
+			end
+			step = {
+				tbl = tbl,
+				sets = sets,
+				checks = prepareChecks(tbl, ctx.clock, sets),
+				links = linksTo(db, tbl, sets),
+			}
+			steps[fk] = step
+		end
+		return step
+	end
+
+	-- The sorted ids of the rows that link's key makes point at a row with the values old, or nil
+	-- when there are none. Don't change the list (see lookup).
+	local function pointingIds(link, old, ck)
+		local key = indexKey(link.parentKey, old)
+		chargeKeys()
+		if key == nil then
+			return nil
+		end
+		local tbl, ix = link.child, link.childIx
+		if ix == "rowid" then
+			local id = integer.tonumber(key)
+			return if tbl.rows[id] then { id } else nil
+		end
+		local hit = ix.map[key]
+		if hit == nil then
+			return nil
+		elseif ix.unique then
+			return { hit }
+		end
+		local ids = ix.ids[key]
+		if not ids then
+			ids = sortedIds(hit, ck)
+			ix.ids[key] = ids
+		end
+		return ids
+	end
+
+	-- Deletes the rows of table tbl with these ids, those that are still there.
+	local function cascadeDelete(db, ctx, tx, tbl, ids, depth: number)
+		local links = deleteStep(db, ctx, tbl).links
+		for _, id in ids do
+			tick(ctx.clock)
+			if tbl.rows[id] then
+				touch(tx, tbl, id)
+				local old = tbl:removeRow(id)
+				if tbl.box.delete then
+					note(tx, tbl, "delete", id, old, false, false, false)
+				end
+				if links then
+					afterRow(db, ctx, tx, links, old, nil, depth)
+				end
+			end
+		end
+	end
+
+	-- Updates the columns of link's key in the rows with these ids, those that are still there:
+	-- to the ones row new of the parent has, or to NULL or their defaults for those actions.
+	local function cascadeUpdate(db, ctx, tx, link, ids, action: string, new, depth: number)
+		local tbl, to = link.child, link.to
+		local step = updateStep(db, ctx, link)
+		local sets, checks, links = step.sets, step.checks, step.links
+		local ck = ctx.clock
+		for _, id in ids do
+			tick(ck)
+			local old = tbl.rows[id]
+			if not old then
+				continue
+			end
+			local values = table.create(#sets)
+			for i, s in sets do
+				values[i] = if action == "cascade"
+					then new[to[i]]
+					elseif action == "default" then defaultOf(tbl.cols[s.ci])
+					else NULL
+			end
+			local nv = table.clone(old)
+			applySets(tbl, nv, sets, values)
+			local broken = checks and brokenCheck(checks, nv, ck)
+			if broken then
+				fail(CHECK_FAILED, broken)
+			end
+			updateRow(tx, tbl, id, nv, sets)
+			if links then
+				afterRow(db, ctx, tx, links, old, nv, depth)
+			end
+		end
+	end
+
+	-- After a row of the table that links (from changing or a step) point at went away (new is
+	-- nil) or changed: fails when a RESTRICT key still points at old, then runs the actions.
+	-- depth is how many actions this one is inside, nil for a row the statement changed itself.
+	function afterRow(db, ctx, tx, links, old, new, depth: number?)
+		local level = depth or 0
+		if level >= MAX_ACTIONS then
+			for _, link in ipairs(links) do
+				if if new then link.fk.upd else link.fk.del then
+					fail(TOO_DEEP, MAX_ACTIONS)
+				end
+			end
+		end
+		gone(links, old, new)
+		if not links.acts then
+			return
+		end
+		ctx.acting = true
+		for _, link in ipairs(links) do
+			local action = if new then link.fk.upd else link.fk.del
+			if action and action ~= "restrict" and not (new and sameKey(link.to, old, new)) then
+				local ids = pointingIds(link, old, ctx.clock)
+				if ids and action == "cascade" and not new then
+					cascadeDelete(db, ctx, tx, link.child, ids, level + 1)
+				elseif ids then
+					cascadeUpdate(db, ctx, tx, link, ids, action, new, level + 1)
+				end
+			end
+		end
+		if not depth then
+			ctx.acting = nil
+		end
+	end
+
+	-- OR REPLACE on a table with foreign key actions: replaces the row that each constraint in
+	-- turn collides with, in SQLite's order. An action can bring back a collision that was
+	-- passed already, which then fails.
+	function replaceEach(db, ctx, tx, tbl, links, rowid: number, vals, selfId: number?)
+		local function replace(only)
+			local msg, other = tbl:conflict(rowid, vals, selfId, only)
+			if msg then
+				touch(tx, tbl, other)
+				local old = tbl:removeRow(other)
+				if tbl.box.delete then
+					note(tx, tbl, "delete", other, old, false, false, false)
+				end
+				afterRow(db, ctx, tx, links, old, nil)
+			end
+		end
+		replace("rowid")
+		for i = #tbl.indexes, 1, -1 do
+			if tbl.indexes[i].unique then
+				replace(tbl.indexes[i])
+			end
+		end
+		local msg = tbl:conflict(rowid, vals, selfId)
+		if msg then
+			fail("%s", msg)
+		end
+	end
+
+	-- DROP TABLE of tbl: when foreign keys point at it, its rows are deleted first, in the order
+	-- of their ids, with the actions and checks of a DELETE. Those rows count as none of the
+	-- statement's changes. As in SQLite, a key that tbl no longer has doesn't count.
+	local function dropTable(db, ctx, tx, tbl)
+		local links = linksTo(db, tbl, nil, true)
+		if links and tbl.count > 0 then
+			ctx.target, ctx.links, ctx.allLinks = tbl, links, true
+			local rows, log = tbl.rows, {}
+			local ids = table.clone(tbl:ordered())
+			for _, id in ids do
+				log[id] = rows[id]
+			end
+			tx.t[tbl] = log
+			for _, id in ids do
+				tick(ctx.clock)
+				local old = rows[id]
+				if old then
+					tbl:removeRow(id)
+					afterRow(db, ctx, tx, links, old, nil)
+				end
+			end
+			finishKeys(db, ctx, tx, tbl, db.lastInsertId)
+		end
+		commit(tx, tbl)
 	end
 
 	-- Compiles a SELECT once (see prepareSelect below), and a compound select.
@@ -1059,6 +1545,8 @@ function M.make(P)
 				vals[i] = v
 				if type(v) == "string" then
 					bytes += #v
+				elseif type(v) == "userdata" then
+					vals[i] = ownValue(v)
 				end
 			end
 			if bytes > maxBytes then
@@ -1079,7 +1567,7 @@ function M.make(P)
 		if st.with then
 			ctx.ctes = withFrame(st.with, nil, nil, nil)
 		end
-		local tbl = db:findTable(st.table) or failAt(st.tableAt, "no such table: %s", st.table)
+		local tbl = ctx.target or failAt(st.tableAt, "no such table: %s", st.table)
 		local cols = tbl.cols
 		local targets = {}
 		if st.cols then
@@ -1105,7 +1593,7 @@ function M.make(P)
 			end
 		end
 		local up = st.upsert
-		local target, usets, uwhere
+		local target, usets, uwhere, uchecks
 		if up then
 			if up.target then
 				local want = {}
@@ -1151,6 +1639,7 @@ function M.make(P)
 				}
 				usets = compileSets(tbl, up.sets, uctx)
 				uwhere = up.where and compile(up.where, uctx)
+				uchecks = prepareChecks(tbl, ctx.clock, usets)
 			end
 		end
 		local vctx = { scope = { sources = {} }, params = ctx.params, clock = ctx.clock }
@@ -1164,7 +1653,61 @@ function M.make(P)
 				table.insert(notnull, ci)
 			end
 		end
+		local checks = prepareChecks(tbl, ck, nil)
 		local returned, finish = prepareReturning(tbl, st, ctx, res)
+		if #tbl.fkeys > 0 then
+			ctx.keys = tbl.fkeys
+			-- whether SQLite checks the keys of the one row before it adds it: not with
+			-- RETURNING, nor when a conflict could delete a row or change a key
+			ctx.oneRow = function(): boolean
+				if st.select or #st.rows ~= 1 or st.returning then
+					return false
+				elseif orAction == "replace" then
+					for _, ci in targets do
+						if ci == 0 or ci == pk then
+							return false
+						end
+					end
+					for _, ix in tbl.indexes do
+						if ix.unique then
+							return false
+						end
+					end
+				end
+				if usets then
+					local ok, links = pcall(changing, db, ctx, tbl, usets)
+					return #keysSet(tbl, usets) == 0 and not (ok and links and #links > 0)
+				end
+				return true
+			end
+		end
+		-- an upsert's change of the row other that vals collides with
+		local function changeExisting(other: number, vals)
+			local existing = tbl.rows[other]
+			local env = { existing, excluded = vals }
+			if uwhere and not truthy(uwhere(env)) then
+				return
+			end
+			local values = {}
+			for i, s in usets do
+				values[i] = s.fn(env)
+			end
+			local nv = table.clone(existing)
+			applySets(tbl, nv, usets, values)
+			local broken = uchecks and brokenCheck(uchecks, nv, ck)
+			if broken then
+				fail(CHECK_FAILED, broken)
+			end
+			changing(db, ctx, tbl, usets)
+			updateRow(tx, tbl, other, nv, usets)
+			if ctx.links then
+				afterRow(db, ctx, tx, ctx.links, existing, nv)
+			end
+			res.changes += 1
+			if returned then
+				returned(nv)
+			end
+		end
 		-- the rows of INSERT ... SELECT, all worked out before the first one goes in, as are
 		-- values with subqueries
 		local early
@@ -1255,9 +1798,9 @@ function M.make(P)
 			end
 			noteSeq(tx, tbl, rowid)
 			-- as in SQLite, the NOT NULL constraints come first, then the row id's (outside an
-			-- upsert), then the values' types, then the UNIQUE constraints; a new row id is
-			-- never taken
-			local filled
+			-- upsert), then the values' types, then the UNIQUE constraints; with CHECK
+			-- constraints, those come after the types and the row id's after them; a new row id
+			-- is never taken
 			for _, ci in notnull do
 				if vals[ci] == NULL then
 					local col = cols[ci]
@@ -1269,11 +1812,9 @@ function M.make(P)
 						fail("NOT NULL constraint failed: %s.%s", tbl.name, col.name)
 					end
 					vals[ci] = d
-					filled = filled or {}
-					filled[ci] = true
 				end
 			end
-			if chosen and not up and orAction ~= "replace" and tbl.rows[rowid] then
+			if chosen and not up and not checks and orAction ~= "replace" and tbl.rows[rowid] then
 				if orAction == "ignore" then
 					return
 				end
@@ -1282,7 +1823,7 @@ function M.make(P)
 			for ci, col in cols do
 				if ci == pk then
 					vals[ci] = toInt(rowid)
-				elseif not (filled and filled[ci]) then
+				else
 					local v = vals[ci]
 					if v ~= NULL then
 						vals[ci] = store(tbl, col, v)
@@ -1290,36 +1831,36 @@ function M.make(P)
 				end
 			end
 			vals[0] = toInt(rowid)
-			local msg, other
-			if target then
-				msg, other = tbl:conflict(rowid, vals, nil, target)
-				if not msg then
-					local m2 = tbl:conflict(rowid, vals, nil)
-					if m2 then
-						fail("%s", m2)
-					end
+			local broken = checks and brokenCheck(checks, vals, ck)
+			if broken then
+				if orAction == "ignore" then
+					return
 				end
-			else
+				fail(CHECK_FAILED, broken)
+			end
+			-- as in SQLite, the constraint that ON CONFLICT names comes before the others, which
+			-- are left to the OR clause
+			local msg, other = tbl:conflict(rowid, vals, nil, target)
+			local upserts = up ~= nil
+			if target and not msg then
 				msg, other = tbl:conflict(rowid, vals, nil)
+				upserts = false
 			end
 			if msg then
-				if up then
-					if not up.nothing then
-						local existing = tbl.rows[other]
-						local env = { existing, excluded = vals }
-						if not uwhere or truthy(uwhere(env)) then
-							local values = {}
-							for i, s in usets do
-								values[i] = s.fn(env)
-							end
-							local nv = table.clone(existing)
-							applySets(tbl, nv, usets, values)
-							updateRow(tx, tbl, other, nv)
-							res.changes += 1
-							if returned then
-								returned(nv)
-							end
+				if upserts then
+					if up.nothing then
+						return
+					elseif orAction ~= "fail" and orAction ~= "rollback" then
+						changeExisting(other, vals)
+						return
+					end
+					local ok, err = pcall(changeExisting, other, vals)
+					if not ok then
+						-- as in SQLite, the OR clause is only for the new row
+						if type(err) == "table" then
+							err.nested = true
 						end
+						error(err, 0)
 					end
 					return
 				elseif orAction == "ignore" then
@@ -1331,6 +1872,9 @@ function M.make(P)
 			end
 			touch(tx, tbl, rowid)
 			tbl:addRow(rowid, vals)
+			if tbl.box.insert then
+				note(tx, tbl, "insert", rowid, false, vals, false, false)
+			end
 			res.changes += 1
 			db.lastInsertId = toInt(rowid)
 			if returned then
@@ -1342,7 +1886,7 @@ function M.make(P)
 				-- a broken constraint stops the statement and keeps the rows before it
 				local ok, err = pcall(insertRow, r)
 				if not ok then
-					if not isConstraintError(err) then
+					if not isConstraintError(err, ctx) then
 						error(err, 0)
 					end
 					keepFailed(tx, res, err)
@@ -1440,7 +1984,7 @@ function M.make(P)
 		if st.with then
 			ctx.ctes = withFrame(st.with, nil, nil, nil)
 		end
-		local tbl = db:findTable(st.table) or failAt(st.tableAt, "no such table: %s", st.table)
+		local tbl = ctx.target or failAt(st.tableAt, "no such table: %s", st.table)
 		local orAction = st.orAction
 		local sets
 		local returned, finish
@@ -1455,6 +1999,13 @@ function M.make(P)
 			sets = compileSets(tbl, st.sets, ctx)
 			returned, finish = prepareReturning(tbl, st, ctx, res)
 			work = matchingIds(tbl, st.where, ctx)
+		end
+		local checks = prepareChecks(tbl, ctx.clock, sets)
+		if #work > 0 then
+			changing(db, ctx, tbl, sets)
+			if #tbl.fkeys > 0 then
+				ctx.keys = keysSet(tbl, sets)
+			end
 		end
 		local env = {}
 		local ck = ctx.clock
@@ -1482,8 +2033,18 @@ function M.make(P)
 			if not applySets(tbl, nv, sets, values, orAction) then
 				return
 			end
-			if not updateRow(tx, tbl, id, nv, orAction) then
+			local broken = checks and brokenCheck(checks, nv, ck)
+			if broken then
+				if orAction == "ignore" then
+					return
+				end
+				fail(CHECK_FAILED, broken)
+			end
+			if not updateRow(tx, tbl, id, nv, sets, orAction) then
 				return
+			end
+			if ctx.links then
+				afterRow(db, ctx, tx, ctx.links, old, nv)
 			end
 			res.changes += 1
 			if returned then
@@ -1495,7 +2056,7 @@ function M.make(P)
 				-- a broken constraint stops the statement and keeps the rows before it
 				local ok, err = pcall(updateOne, item)
 				if not ok then
-					if not isConstraintError(err) then
+					if not isConstraintError(err, ctx) then
 						error(err, 0)
 					end
 					keepFailed(tx, res, err)
@@ -1515,16 +2076,24 @@ function M.make(P)
 			ctx.ctes = withFrame(st.with, nil, nil, nil)
 		end
 		local tbl = db:findTable(st.table) or failAt(st.tableAt, "no such table: %s", st.table)
+		ctx.target = tbl
 		ctx.scope = sourceScope(tbl, st.alias)
 		local returned, finish = prepareReturning(tbl, st, ctx, res)
 		local ids = matchingIds(tbl, st.where, ctx)
 		local ck = ctx.clock
+		local links = #ids > 0 and changing(db, ctx, tbl, nil)
 		for _, id in ids do
 			local old = tbl.rows[id]
 			if old then
 				tick(ck)
 				touch(tx, tbl, id)
 				tbl:removeRow(id)
+				if tbl.box.delete then
+					note(tx, tbl, "delete", id, old, false, false, false)
+				end
+				if links then
+					afterRow(db, ctx, tx, links, old, nil)
+				end
 				res.changes += 1
 				-- the old values, read once the row is gone, as SQLite does
 				if returned then
@@ -1957,7 +2526,7 @@ function M.make(P)
 		return nil, nil
 	end
 
-	local EXPR_POS = { s = true, e = true, h = true, written = true }
+	local EXPR_POS = { s = true, e = true, h = true, written = true, te = true, cs = true }
 
 	-- Whether two expression trees are the same, wherever they are in the statement.
 	local function sameExpr(a, b): boolean
@@ -3002,9 +3571,11 @@ function M.make(P)
 			local maxBytes, bytes = maxResultBytes, 0
 			for i = offset + 1, last do
 				local vals = rowsOut[i].vals
-				for _, v in vals do
+				for j, v in vals do
 					if type(v) == "string" then
 						bytes += #v
+					elseif type(v) == "userdata" then
+						vals[j] = ownValue(v)
 					end
 				end
 				if bytes > maxBytes then
@@ -3396,9 +3967,11 @@ function M.make(P)
 			local bytes = 0
 			for i = offset + 1, last do
 				local vals = all[i]
-				for _, v in vals do
+				for j, v in vals do
 					if type(v) == "string" then
 						bytes += #v
+					elseif type(v) == "userdata" then
+						vals[j] = ownValue(v)
 					end
 				end
 				if bytes > maxResultBytes then
@@ -3580,6 +4153,34 @@ function M.make(P)
 		end
 	end
 
+	-- The types whose values an index finds exactly where a comparison would.
+	local LIST_TYPES = { [INT] = true, [REAL] = true, [TEXT] = true, [BOOL] = true }
+
+	-- The type of a prepared SELECT's first result column when it is a plain column of one of
+	-- LIST_TYPES, or nil. A compound select has none, as its rows come from several columns.
+	local function listType(sub): string?
+		if sub.scope.parts then
+			return nil
+		end
+		local oc = sub.outCols[1]
+		local src, ci = oc.src, oc.ci
+		if oc.e then
+			local e = oc.e
+			while e.k == "paren" do
+				e = e.a
+			end
+			if e.k ~= "col" then
+				return nil
+			end
+			_, ci, src = findColumn(sub.scope, e.tbl, e.name, true, e.s)
+			if not src then
+				return nil
+			end
+		end
+		local ty = if ci == 0 then INT else src.tbl.cols[ci].type
+		return if LIST_TYPES[ty] then ty else nil
+	end
+
 	-- Compiles a subquery node (n.k "subq", "exists" or "insel") in the compile context cctx,
 	-- whose scope is the query around it.
 	local function subquery(n, cctx)
@@ -3667,7 +4268,8 @@ function M.make(P)
 		local neg = n.neg
 		local ck = cctx.clock or root.clock
 		local function build(e)
-			local set = { buckets = {}, n = 0, null = false, nan = false, all = {} }
+			-- buckets has each value once, by hashKey, and count is how many buckets there are
+			local set = { buckets = {}, count = 0, n = 0, null = false, nan = false, all = {} }
 			for _, r in runSub(e) do
 				tick(ck)
 				local v = r[1]
@@ -3685,10 +4287,11 @@ function M.make(P)
 					else
 						local b = set.buckets[key]
 						if not b then
-							b = {}
-							set.buckets[key] = b
+							set.buckets[key] = { v }
+							set.count += 1
+						elseif b[1] ~= v then
+							table.insert(b, v)
 						end
-						table.insert(b, v)
 					end
 				end
 			end
@@ -3699,14 +4302,39 @@ function M.make(P)
 				return valuesBytes(set.all) + 8 * set.n
 			end)
 			else build
-		local cached
+		-- the set of a subquery that reads no outer query, made once, or the error it failed with
+		local cached, broken = nil, nil
+		local function once(e)
+			if broken then
+				error(broken, 0)
+			end
+			cached = build(e)
+			return cached
+		end
+		-- the planner looks up the rows of such a list (see planList). When the subquery fails,
+		-- it reads every row, as only a row whose other terms are true comes to the error.
+		local ty = if correlated or neg or sub.scope.volatile then nil else listType(sub)
+		if ty then
+			local scope = cctx.scope
+			scope.lists = scope.lists or {}
+			scope.lists[n] = {
+				type = ty,
+				get = function(e)
+					if not cached and not broken then
+						local scanned = root.scanned
+						local ok, err = pcall(once, e)
+						if not ok then
+							broken, root.scanned = err, scanned
+						end
+					end
+					return cached
+				end,
+			}
+		end
 		return function(e)
 			local set = cached
 			if not set then
-				set = buildSet(e)
-				if not correlated then
-					cached = set
-				end
+				set = if correlated then buildSet(e) else once(e)
 			end
 			if set.n == 0 then
 				return if neg then I1 else I0
@@ -3750,12 +4378,18 @@ function M.make(P)
 	end
 
 	return {
+		brokenCheck = brokenCheck,
+		checkExpr = checkExpr,
 		commit = commit,
+		dropTable = dropTable,
+		compileCheck = compileCheck,
 		endTransaction = endTransaction,
 		evalConst = evalConst,
 		isConstraintError = isConstraintError,
 		joinLevel = joinLevel,
 		keep = keep,
+		NEEDS_REGEX = NEEDS_REGEX,
+		prepareChecks = prepareChecks,
 		rollback = rollback,
 		selectForTable = selectForTable,
 		undoLevel = undoLevel,

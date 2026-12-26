@@ -105,7 +105,8 @@ local function gone(key): boolean
 end
 
 -- Drops the entries of components that are gone, calling onDrop(key, value) for each, and
--- returns how many entries are left.
+-- returns how many entries are left. When onDrop raises, the other entries still get their
+-- call, and then the first error goes on.
 function Map:sweep(): number
 	local entries, onDrop = self.entries, self.onDrop
 	local left = 0
@@ -113,24 +114,31 @@ function Map:sweep(): number
 	for k, v in entries do
 		if gone(k) then
 			dropped = dropped or {}
-			table.insert(dropped, k)
+			table.insert(dropped, { k, v })
 		else
 			left += 1
 		end
 	end
-	if dropped then
-		for _, k in dropped do
-			local v = entries[k]
-			entries[k] = nil
-			if onDrop then
-				onDrop(k, v)
-			end
-		end
+	-- the map is up to date before onDrop runs, which may change it
+	for _, pair in dropped or {} do
+		entries[pair[1]] = nil
 	end
 	self.n = left
 	self.made = 0
 	self.sweepAt = math.max(self.least, left)
-	return left
+	if onDrop then
+		local failed, reason = false, nil
+		for _, pair in dropped or {} do
+			local ok, err = pcall(onDrop, pair[1], pair[2])
+			if not ok and not failed then
+				failed, reason = true, err
+			end
+		end
+		if failed then
+			error(reason, 0)
+		end
+	end
+	return self.n
 end
 
 function Map:count(): number

@@ -69,12 +69,8 @@ local function size(v): number
 	return 0 -- nil, or a type buf() refuses with its own error
 end
 
--- nil when the inputs fit in MAX_BYTES, else the message to return.
-local function tooBig(name: string, ...): string?
-	local n = 0
-	for i = 1, select("#", ...) do
-		n += size((select(i, ...)))
-	end
+-- nil when n bytes of input fit in MAX_BYTES, else the message to return.
+local function overLimit(name: string, n: number): string?
 	if n > Crypto.MAX_BYTES then
 		return string.format(
 			"%s: %d bytes of input, over Crypto.MAX_BYTES (%d)",
@@ -84,6 +80,20 @@ local function tooBig(name: string, ...): string?
 		)
 	end
 	return nil
+end
+
+-- The same for the inputs together.
+local function tooBig(name: string, ...): string?
+	local n = 0
+	for i = 1, select("#", ...) do
+		n += size((select(i, ...)))
+	end
+	return overLimit(name, n)
+end
+
+-- The bytes of an input that is hashed again for each block of len bytes of output.
+local function perBlock(H, v, len: number): number
+	return size(v) * math.max(math.ceil(len / H.SIZE), 1)
 end
 
 Crypto.hex = Bytes.hex
@@ -159,7 +169,7 @@ end
 function Crypto.hkdf(name: string, ikm, salt, info, length: number): (string?, string?)
 	local H = hashOf(name)
 	local len = lengthOf("hkdf", length)
-	local err = tooBig("hkdf", ikm, salt, info)
+	local err = overLimit("hkdf", size(ikm) + size(salt) + perBlock(H, info, len))
 	if err then
 		return nil, err
 	end
@@ -179,7 +189,7 @@ end
 function Crypto.hkdfExpand(name: string, prk, info, length: number): (string?, string?)
 	local H = hashOf(name)
 	local len = lengthOf("hkdfExpand", length)
-	local err = tooBig("hkdfExpand", prk, info)
+	local err = overLimit("hkdfExpand", size(prk) + perBlock(H, info, len))
 	if err then
 		return nil, err
 	end
@@ -190,6 +200,7 @@ end
 -- The checks pbkdf2 and pbkdf2Job share: the message to return, or nil when the arguments
 -- are good, then the iteration count and length as plain numbers.
 local function pbkdf2Problem(
+	H,
 	name: string,
 	password,
 	salt,
@@ -213,7 +224,7 @@ local function pbkdf2Problem(
 			0,
 			0
 	end
-	return tooBig(name, password, salt), n, len
+	return overLimit(name, size(password) + perBlock(H, salt, len)), n, len
 end
 
 -- Slow by design: each iteration is two compressions, and it runs to the end
@@ -228,7 +239,7 @@ function Crypto.pbkdf2(
 ): (string?, string?)
 	local H = hashOf(name)
 	local err
-	err, iterations, length = pbkdf2Problem("pbkdf2", password, salt, iterations, length)
+	err, iterations, length = pbkdf2Problem(H, "pbkdf2", password, salt, iterations, length)
 	if err then
 		return nil, err
 	end
@@ -310,7 +321,7 @@ end
 function Crypto.pbkdf2Job(name: string, password, salt, iterations: number, length: number, resume)
 	local H = hashOf(name)
 	local err
-	err, iterations, length = pbkdf2Problem("pbkdf2Job", password, salt, iterations, length)
+	err, iterations, length = pbkdf2Problem(H, "pbkdf2Job", password, salt, iterations, length)
 	if err then
 		return nil, err
 	end

@@ -4,7 +4,7 @@ Share code: `g0g-z7z-m5x`.
 View [In-Game](steam://run/2199420//?galleryMod=g0g-z7z-m5x) or in the [Gallery](https://brickadia.com/gallery/g0g-z7z-m5x).
 
 Big Numbers adds numbers of any size to gates and to server Luau, for idle games,
-scores and anything else that grows past what a regular number holds. It adds 15 gates
+scores, and anything else that grows past what a regular number holds. It adds 15 gates
 in the **Math - Big Numbers** category and a Lua API with four kinds of number:
 
 - **Big**: exact whole numbers of up to 10,000 digits, with `+ - * // % ^`, integer
@@ -13,7 +13,7 @@ in the **Math - Big Numbers** category and a Lua API with four kinds of number:
   rounding mode you pick (half even, half up, half down, up, down, ceiling, floor).
 - **Num**: a fast approximate number, a double mantissa and a whole exponent, reaching
   1e9007199254740992 (10 to the 2^53). About 16 significant digits.
-- **Format**: display text such as `1.23M`, `1.23e45`, `12.3e45`, `4.5aa` and
+- **Format**: display text such as `1.23M`, `1.23e45`, `12.3e45`, `4.5aa`, and
   `1,234,567`, and the reader that turns such text back into numbers.
 
 There are also idle game helpers (upgrade costs, buy max, offline earnings, progress
@@ -110,7 +110,7 @@ notation, where `a` is a thousand and `k` is 10^33. So `1.5K` is 1,500 but `1.5k
 | Change Big Var | exec | Exec, Var, Map, Key, Operation, Amount | Value, Exec Out, Failed, Error |
 | Spend Big Var | exec | Exec, Var, Map, Key, Amount | Spent, Value, Exec Out, Failed, Error |
 
-Big to Number, Big Percent, Upgrade Cost and Buy Max are there because regular gates
+Big to Number, Big Percent, Upgrade Cost, and Buy Max are there because regular gates
 need regular numbers, progress bars need a percent, and nearly every idle game prices
 upgrades that way. Change Big Var and Spend Big Var change a value kept in a Var or a Map
 Var, and any number of them can share one.
@@ -120,7 +120,7 @@ Var, and any number of them can share one.
 | Port | Type | Meaning |
 |---|---|---|
 | A, B | string in | The numbers. Default `0`. |
-| Result | string out | A + B, A - B or A × B. |
+| Result | string out | A + B, A - B, or A × B. |
 | Error | string out | Why the last run failed, or empty. |
 
 ### Big Divide
@@ -138,8 +138,8 @@ Var, and any number of them can share one.
 | Port | Type | Meaning |
 |---|---|---|
 | Base | string in | The number to raise. |
-| Exponent | string in | A whole number at least 0 keeps an exact Base exact. A fraction, a negative or an approximate exponent gives an approximate result (`2` to `0.5` is `1.4142135623730951e0`). |
-| Modulus | string in | Empty for a plain power. When set, Base, Exponent and Modulus must be exact, Modulus and Exponent at most 300 digits, and the result is Base to Exponent modulo Modulus (4 to 13 modulo 497 is 445). |
+| Exponent | string in | A whole number at least 0 keeps an exact Base exact. A fraction, a negative, or an approximate exponent gives an approximate result (`2` to `0.5` is `1.4142135623730951e0`). |
+| Modulus | string in | Empty for a plain power. When set, Base, Exponent, and Modulus must be exact, Modulus and Exponent at most 300 digits, and the result is Base to Exponent modulo Modulus (4 to 13 modulo 497 is 445). |
 | Result | string out | The power. |
 | Error | string out | Why the last run failed, or empty. |
 
@@ -193,7 +193,7 @@ value to a whole number and take at most 10,000 digits.
 
 | Port | Type | Meaning |
 |---|---|---|
-| Text | string in | Any number text: digits, commas, an exponent (`2.3e10`), a suffix (`1.5K`, `2 Qa`) or letters (`4aa`). |
+| Text | string in | Any number text: digits, commas, an exponent (`2.3e10`), a suffix (`1.5K`, `2 Qa`), or letters (`4aa`). |
 | Whole | boolean in | Whether the result is an exact whole number: `1.5K` gives `1500`. Text with a fraction left over (`1.5`) then fails. |
 | Value | string out | The number in the form the other gates use. |
 | Exact | boolean out | Whether Value is exact. |
@@ -277,7 +277,7 @@ most 256 bytes. In a Map Var keyed by numbers, Key must be a whole number such a
 and forms such as `007`, fail the run.
 
 A run fails, and leaves the value as it was, when the Var holds a number that isn't a
-whole number (a fraction, NaN or an infinity), a whole number past that range, or
+whole number (a fraction, NaN, or an infinity), a whole number past that range, or
 anything that is neither a number nor text, and when its text isn't a number (an empty
 text included). The Error says which, such as `The Var holds the number 1.5, not a whole
 number. Set its value to text instead`; the text `1.5` works. A Map Var holds values of
@@ -293,7 +293,7 @@ same value wait for it. For a set order between gates, wire one gate's Exec Out 
 next one's Exec.
 
 The game doesn't let gates write a Var while it runs them, so the new value is written
-right after, in the same tick when there is time. **Value**, **Spent**, **Failed** and
+right after, in the same tick when there is time. **Value**, **Spent**, **Failed**, and
 **Error** change and **Exec Out** fires once the value is written, so a gate wired to
 Exec Out reads the new value. A gate pulsed again before then fires Exec Out once for
 those pulses, and each pulse still changes the value.

@@ -19,8 +19,8 @@ function M.make(P)
 		Helpers.percentEncode, Helpers.percentDecode, Helpers.isUtf8
 	local run = P.run
 	local V = P.values
-	local byteCursor, checkBytes, cpLength, jqFail =
-		V.byteCursor, V.checkBytes, V.cpLength, V.jqFail
+	local byteCursor, checkBytes, cpLength, dumpTrunc, jqFail =
+		V.byteCursor, V.checkBytes, V.cpLength, V.dumpTrunc, V.jqFail
 	local kind, newArray, objectFrom, sanitize = V.kind, V.newArray, V.objectFrom, V.sanitize
 	local spend, tick, tojson, typeError = V.spend, V.tick, V.tojson, V.typeError
 	local walk = V.walk
@@ -52,6 +52,7 @@ function M.make(P)
 	-- character's unused bits ignored
 	FORMATS.base64d = function(v)
 		local s = textOf(v)
+		spend(#s // 4 * 3)
 		local out = unbase64(s, LOOSE_BASE64)
 		if out == nil then
 			local text = string.match(s, "^[^=]*")
@@ -62,7 +63,6 @@ function M.make(P)
 					else "trailing base64 byte found"
 			)
 		end
-		spend(#out)
 		return sanitize(out)
 	end
 	-- a format's text: its size checked and its bytes charged
@@ -74,7 +74,7 @@ function M.make(P)
 
 	FORMATS.html = function(v)
 		local s = textOf(v)
-		walk(#s)
+		spend(#s // 8)
 		return formatted((string.gsub(s, "[<>&'\"]", {
 			["<"] = "&lt;",
 			[">"] = "&gt;",
@@ -121,6 +121,7 @@ function M.make(P)
 			if k == "number" then
 				out[i] = jqNumber(x)
 			elseif k == "string" then
+				spend(#x // 8)
 				out[i] = '"' .. string.gsub(x, '"', '""') .. '"'
 			elseif k == "boolean" then
 				out[i] = if x then "true" else "false"
@@ -141,6 +142,7 @@ function M.make(P)
 			if k == "number" then
 				out[i] = jqNumber(x)
 			elseif k == "string" then
+				spend(#x // 8)
 				out[i] = (
 					string.gsub(
 						x,
@@ -166,6 +168,7 @@ function M.make(P)
 		for i, x in items do
 			local k = kind(x)
 			if k == "string" then
+				spend(#x // 8)
 				out[i] = "'" .. string.gsub(x, "'", "'\\''") .. "'"
 			elseif k == "array" or k == "object" then
 				typeError(x, "can not be escaped for shell")
@@ -184,6 +187,9 @@ function M.make(P)
 
 	-- What compiling a pattern charges: this many steps, and as many again for each byte
 	local PATTERN_STEPS, PATTERN_BYTE_STEPS = 100, 4
+	-- What a search charges, on top of the regex steps it takes; a match found charges one more
+	-- step for each of its groups
+	local SEARCH_STEPS = 3
 
 	-- Runs fn() with every search in it sharing one budget of steps regex steps.
 	local function withRegexBudget(steps: number, fn)
@@ -286,6 +292,8 @@ function M.make(P)
 		if kind(pattern) ~= "string" then
 			typeError(pattern, "cannot be matched, as it is not a string")
 		end
+		-- making the key copies both
+		walk(#pattern + if kind(flags) == "string" then #flags else 0)
 		local key = nil
 		if flags == null then
 			key = "\0" .. pattern
@@ -302,6 +310,8 @@ function M.make(P)
 			if kind(flags) ~= "string" then
 				typeError(flags, "is not a string")
 			end
+			spend(#flags)
+			local shown = if #flags > 24 then dumpTrunc(flags) else flags
 			for c in string.gmatch(flags, ".") do
 				if c == "g" then
 					global = true
@@ -316,9 +326,9 @@ function M.make(P)
 				elseif c == "s" then
 					-- JavaScript's $ already matches only at the very end
 				elseif c == "l" then
-					jqFail(flags .. " is not a valid modifier string: the l flag is not supported")
+					jqFail(shown .. " is not a valid modifier string: the l flag is not supported")
 				else
-					jqFail(flags .. " is not a valid modifier string")
+					jqFail(shown .. " is not a valid modifier string")
 				end
 			end
 		end
@@ -355,11 +365,12 @@ function M.make(P)
 		local len = cpLength(s)
 		local ok, err = pcall(function()
 			while true do
-				tick()
+				spend(SEARCH_STEPS)
 				local m = re:exec(s)
 				if not m then
 					break
 				end
+				spend(m.n)
 				local whole = m.indices[0]
 				local mlen = whole[2] - whole[1]
 				if not (rx.skipEmpty and mlen == 0) then

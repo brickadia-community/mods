@@ -15,6 +15,9 @@ function M.make(P)
 	local St = P.storage
 	local indexKey, Tbl = St.indexKey, St.Tbl
 	local evalConst, selectForTable = P.exec.evalConst, P.exec.selectForTable
+	local brokenCheck, checkExpr, compileCheck, prepareChecks =
+		P.exec.brokenCheck, P.exec.checkExpr, P.exec.compileCheck, P.exec.prepareChecks
+	local columnRefs, plainName = P.parser.columnRefs, P.parser.plainName
 
 	local AUTOINCREMENT_ONLY = "AUTOINCREMENT is only allowed on an INTEGER PRIMARY KEY"
 	local VOLATILE = P.functions.VOLATILE
@@ -70,6 +73,64 @@ function M.make(P)
 		end
 		local sql = if c.defaultExpr and callsVolatile(c.defaultExpr) then c.defaultText else nil
 		return v, sql
+	end
+
+	-- CHECK constraints --------------------------------------------------------------------
+
+	-- Fails when one of checks (a statement's, from the parser) can't be a constraint of a table
+	-- of this name and these columns.
+	local function validateChecks(name: string, cols, checks)
+		if #checks == 0 then
+			return
+		end
+		local colIdx = {}
+		for i, c in cols do
+			colIdx[string.lower(c.name)] = i
+		end
+		local tbl = { name = name, cols = cols, colIdx = colIdx }
+		for _, c in checks do
+			compileCheck(tbl, c.e, run.clock)
+		end
+	end
+
+	-- Constraint c as a table keeps it, for column col (0 for the table's own), with none of
+	-- what was worked out from it for the columns the table had.
+	local function newCheck(c, col: number, sql: string?)
+		return { name = c.name, col = col, sql = sql or c.sql }
+	end
+
+	local function quoted(name: string): string
+		return '"' .. string.gsub(name, '"', '""') .. '"'
+	end
+
+	-- The table's CHECK constraints with new text for some of the names in them, as SQLite
+	-- rewrites them: edit(node) gives where a column's node has the name to replace (its first
+	-- and last byte) or nil, and bare is the new name for the ones written without quotes, nil
+	-- to quote each.
+	local function rewriteChecks(tbl, name: string, bare: string?, edit)
+		local out = {}
+		for i, c in tbl.checks do
+			local sql = c.sql
+			local parts, from = {}, 1
+			for _, n in columnRefs(checkExpr(c, run.clock)) do
+				local s, e = edit(n)
+				if s then
+					local new = bare
+					if not new or not string.find(sql, "^[%w_\128-\255]", s) then
+						new = quoted(name)
+						if string.sub(sql, e + 1, e + 1) == '"' then
+							new ..= " "
+						end
+					end
+					table.insert(parts, string.sub(sql, from, s - 1))
+					table.insert(parts, new)
+					from = e + 1
+				end
+			end
+			table.insert(parts, string.sub(sql, from))
+			out[i] = newCheck(c, c.col, table.concat(parts))
+		end
+		return out
 	end
 
 	-- Schema statements --------------------------------------------------------------------
@@ -167,9 +228,10 @@ function M.make(P)
 			failAt(st.nameAt, "table %s already exists", st.name)
 		end
 		local tbl = emptySlotFor(db, st.name)
-		local schema = { cols = {}, uniques = {}, indexes = {} }
+		local schema = { cols = {}, uniques = {}, indexes = {}, checks = {} }
 		local names = {}
 		local pkSeen = false
+		local checks = {}
 		for _, c in st.cols do
 			local lname = string.lower(c.name)
 			if names[lname] then
@@ -186,6 +248,7 @@ function M.make(P)
 					col.pk, col.autoinc = true, c.autoinc
 				else
 					col.unique, col.notnull = true, true
+					schema.pkNames = { c.name }
 				end
 			end
 			if c.hasDefault then
@@ -196,6 +259,14 @@ function M.make(P)
 				col.defaultSql = sql
 			end
 			table.insert(schema.cols, col)
+			for _, check in c.checks do
+				table.insert(checks, check)
+				table.insert(schema.checks, newCheck(check, #schema.cols))
+			end
+		end
+		for _, check in st.checks do
+			table.insert(checks, check)
+			table.insert(schema.checks, newCheck(check, 0))
 		end
 		if st.pk then
 			if pkSeen then
@@ -234,6 +305,7 @@ function M.make(P)
 					end
 				end
 				table.insert(schema.uniques, st.pk)
+				schema.pkNames = st.pk
 			end
 		end
 		for i, u in st.uniques do
@@ -253,6 +325,7 @@ function M.make(P)
 		if indexes > LIMITS.indexes then
 			fail(Tbl.TOO_MANY_INDEXES, st.name, LIMITS.indexes)
 		end
+		validateChecks(st.name, schema.cols, checks)
 		tbl:reset()
 		local ok, why = tbl:applySchema(st.name, schema)
 		if not ok then
@@ -423,22 +496,54 @@ function M.make(P)
 		if #tbl.cols >= LIMITS.columns then
 			fail("too many columns on %s: the most is %d", tbl.name, LIMITS.columns)
 		end
+		local col = {
+			name = c.name,
+			type = c.type,
+			notnull = c.notnull,
+			default = if default == NULL then nil else default,
+			defaultSql = defaultSql,
+		}
+		local cols = table.clone(tbl.cols)
+		table.insert(cols, col)
+		local valid, err = pcall(validateChecks, tbl.name, cols, c.checks)
+		if not valid then
+			if type(err) == "table" and err.dbError then
+				err.dbError =
+					string.format("error in table %s after add column: %s", tbl.name, err.dbError)
+			end
+			error(err, 0)
+		end
 		tbl:change(function()
-			table.insert(tbl.cols, {
-				name = c.name,
-				type = c.type,
-				notnull = c.notnull,
-				default = if default == NULL then nil else default,
-				defaultSql = defaultSql,
-			})
+			table.insert(tbl.cols, col)
 			tbl.colIdx[string.lower(c.name)] = #tbl.cols
+			-- the columns' constraints come before the table's
+			local checks = {}
+			for _, x in tbl.checks do
+				if x.col ~= 0 then
+					table.insert(checks, newCheck(x, x.col))
+				end
+			end
+			for _, x in c.checks do
+				table.insert(checks, newCheck(x, #tbl.cols))
+			end
+			for _, x in tbl.checks do
+				if x.col == 0 then
+					table.insert(checks, newCheck(x, 0))
+				end
+			end
+			tbl.checks = checks
 			local ck = run.clock
+			-- as in SQLite, every constraint is tested on the rows already there
+			local tests = if tbl.count > 0 then prepareChecks(tbl, ck, nil) else nil
 			for id, vals in tbl.rows do
 				if ck then
 					tick(ck)
 				end
 				local nv = table.clone(vals)
 				nv[#tbl.cols] = default
+				if tests and brokenCheck(tests, nv, ck) then
+					fail("CHECK constraint failed")
+				end
 				tbl.rows[id] = nv
 			end
 			tbl.nullRow = nil
@@ -457,6 +562,12 @@ function M.make(P)
 			failAt(st.newNameAt, "there is already another table or index with this name: %s", name)
 		end
 		tbl:change(function()
+			tbl.checks = rewriteChecks(tbl, name, nil, function(n)
+				if n.tbl then
+					return n.s, n.te
+				end
+				return nil
+			end)
 			tbl.name = name
 		end)
 		tbl:writeSchema()
@@ -502,7 +613,17 @@ function M.make(P)
 			end
 			return out
 		end
+		local bare = if st.newNameQuoted or not plainName(name) then nil else name
 		tbl:change(function()
+			tbl.checks = rewriteChecks(tbl, name, bare, function(n)
+				if string.lower(n.name) == lold then
+					return n.cs or n.s, n.e
+				end
+				return nil
+			end)
+			if tbl.pkNames then
+				tbl.pkNames = renamed(tbl.pkNames)
+			end
 			tbl.cols[ci] = table.clone(tbl.cols[ci])
 			tbl.cols[ci].name = name
 			tbl.colIdx[lold] = nil
@@ -548,6 +669,23 @@ function M.make(P)
 				)
 			end
 		end
+		-- the column's own CHECK constraints go with it
+		local checks = {}
+		for _, c in tbl.checks do
+			if c.col ~= ci then
+				for _, n in columnRefs(checkExpr(c, run.clock)) do
+					if string.lower(n.name) == lname then
+						failAt(
+							st.colAt,
+							"error in table %s after drop column: no such column: %s",
+							tbl.name,
+							if n.tbl then n.tbl .. "." .. n.name else n.name
+						)
+					end
+				end
+				table.insert(checks, newCheck(c, if c.col > ci then c.col - 1 else c.col))
+			end
+		end
 		for _, ix in tbl.userIndexes do
 			if listHas(ix.cols, lname) then
 				failAt(
@@ -569,6 +707,7 @@ function M.make(P)
 			if tbl.pkCol and tbl.pkCol > ci then
 				tbl.pkCol -= 1
 			end
+			tbl.checks = checks
 			local texts = {}
 			for id, vals in tbl.rows do
 				if ck then
@@ -593,8 +732,8 @@ function M.make(P)
 		dropColumn = dropColumn,
 	}
 
-	local function runAlter(db, st)
-		local tbl = db:findTable(st.table) or failAt(st.tableAt, "no such table: %s", st.table)
+	local function runAlter(db, st, ctx)
+		local tbl = ctx.target or failAt(st.tableAt, "no such table: %s", st.table)
 		ALTER[st.action](db, tbl, st)
 	end
 

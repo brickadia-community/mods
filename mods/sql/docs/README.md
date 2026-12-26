@@ -28,6 +28,8 @@ and SQL runs against those.
 - Every statement is atomic: if it fails, nothing it did is kept. In Lua, `BEGIN`,
   `COMMIT`, `ROLLBACK`, and savepoints, and [`db:transaction`](api.md#transactions), run
   several statements as one, and one call can run several statements.
+- Something can happen by itself when rows change: a [SQL Trigger](#sql-trigger) gate fires and
+  can run SQL, and Lua code gets a [callback](api.md#tableonchangecallback).
 - Large tables can go in a SQL Table Storage brick, where a write costs the same however big
   the table is, and any table can store its pages compressed when the
   [Pack Library](../../lib_pack/docs/README.md) is loaded (see [Storage](#storage)).
@@ -135,6 +137,11 @@ You get the library's own table, so nothing is copied and calls cost the same as
   rows, so a SQL Table gate wired to it later picks the table back up.
 - `CREATE TABLE` fills an empty storage behind a SQL Table gate whose Table Name matches. It
   fails if no empty storage is wired. `DROP TABLE` empties the storage and keeps the brick.
+- A table can point at rows of another with a [foreign key](api.md#foreign-keys), and its rows
+  can go or change with the ones they point at. Wire both tables to the same SQL Database gate,
+  so that each can find the other. Two tables whose rows each belong to many of the other's,
+  such as players and badges, need [a third one](api.md#many-to-many-tables).
+- A **SQL Trigger** gate watches a table and fires when its rows change, whoever changed them.
 - Two SQL Database gates are two separate databases, even when their tables share names: queries
   reach only the tables wired to their own SQL Database gate.
 - Changes made to a Map Var from outside, such as another mod, a base Map Var Set gate, or
@@ -199,7 +206,10 @@ You get the library's own table, so nothing is copied and calls cost the same as
   A gate past that has Ready false, Row Count or Table Count 0, and Error
   `This owner has too many SQL Table gates: the outputs of at most 256 are kept up to date`
   (or SQL Database gates), until one of the owner's others is removed. Statements through
-  it still run.
+  it still run. One owner may also have 256 SQL Trigger gates that work, and a restricted
+  owner 64.
+- SQL Trigger gates and Lua callbacks take from the same 4 ms. While other gates wait for
+  database time, they get half of it.
 
 ### Finding an error
 
@@ -318,6 +328,7 @@ Exec gates also have these ports:
 | SQL Set Row | exec | Writes a row by row id. |
 | SQL Delete Row | exec | Removes a row by row id. |
 | SQL Count Rows | exec | Counts rows, all or those matching a condition. |
+| SQL Trigger | fires by itself | Fires when rows of a table are added, changed, or removed, and can run a SQL statement for each of them. |
 | SQL Quote Name | pure | Quotes a table, column or index name for SQL text. For names only: values, such as text a player typed, belong in Parameters, never in quoted SQL. |
 
 Each gate run is one statement, and its own transaction. A gate's SQL with more than one
@@ -337,7 +348,7 @@ Groups SQL Table gates into one database that SQL Query gates run SQL against.
 | Label | setting (text) | A label for this database. Only shown in the details panel. |
 | Database | output (Component) | Plugs into the Database input of SQL Table and SQL Query gates. |
 | Table Count | output (integer), menu | SQL Table gates wired to this database whose storage is ready. 0 when more than 32 are wired. |
-| Error | output (text) | A problem with the wired tables, such as two tables with one name or more than 32 tables. Empty when there is none. |
+| Error | output (text) | A problem with the wired tables, such as two tables with one name, more than 32 tables, or a foreign key to a table that isn't wired. Empty when there is none. |
 
 ### SQL Table
 
@@ -518,6 +529,111 @@ Counts the rows of a table, or only those that match a SQL condition.
 | Error | output (text) | Why the last run failed. Empty after a run that worked. |
 | Error Position | output (integer), menu | Where in the Where text the last error is, as the number of characters before it. -1 when the last run worked, or when the error has no one place. See [Finding an error](#finding-an-error). |
 
+### SQL Trigger
+
+Fires by itself when rows of a table are added, changed, or removed, and can run a SQL
+statement for each of those rows. Use it to open a door when a score changes, to keep a log, or
+to count what was sold.
+
+| Port | Kind | Description |
+|---|---|---|
+| Database | input (Component) | The Database output of a SQL Database gate. |
+| Table | input (text), menu | The name of the table to watch, one of those wired to the database. |
+| On Insert | input (boolean), menu | Whether to react when rows are added. On at first. |
+| On Update | input (boolean), menu | Whether to react when rows are changed. On at first. |
+| On Delete | input (boolean), menu | Whether to react when rows are removed. On at first. |
+| Columns | input (text), menu | Reacts only to updates that set one of these columns, such as `price, stock`. Empty: to every update. |
+| Statement | input (text), menu | One statement to run for each changed row before Exec Out fires, see [below](#run-sql-for-each-changed-row). Empty runs nothing. |
+| Exec Out | output (exec) | Fires after rows changed, and after Statement ran for them, worked or failed. |
+| Failed | output (boolean) | True when Statement failed for the last change, false when it worked. |
+| Event | output (text) | What happened to the rows: `insert`, `update`, or `delete`. |
+| Rows | output (integer) | How many rows it happened to. |
+| Row ID | output (integer) | The row id of the first of those rows. |
+| Error | output (text) | Why the table can't be watched, why Statement failed, or that changes were dropped because too many were waiting. Empty when all is well. |
+| Error Position | output (integer), menu | Where in Statement the last error is, as the number of characters before it. -1 when the last run worked, or when the error has no one place. See [Finding an error](#finding-an-error). |
+
+**What sets it off.** Any change made with SQL, SQL Set Row, SQL Delete Row, or the Lua API,
+through any SQL Database gate the table is wired to.
+
+- It fires once for each statement that changed rows, not once for each row: **Rows** says how
+  many there were. A statement that changes nothing doesn't set it off.
+- `INSERT OR REPLACE` removes the old row and adds a new one, so it fires twice: once for
+  `delete` and once for `insert`. An upsert counts as what it did to each row.
+- Rows that a [foreign key](api.md#foreign-keys) action changes count too, for the gates that
+  watch their table.
+- An `UPDATE` that sets a column to the value it already had is still an update.
+- A failed statement doesn't set it off, except for the rows that `OR FAIL` keeps, and neither
+  does anything that is rolled back. What a Lua transaction changes counts once it is committed.
+- `DROP TABLE`, `ALTER TABLE`, and `CREATE TABLE ... AS` don't set it off. When `DROP TABLE`
+  deletes or changes rows of other tables, the gates that watch those do react.
+- Changes to a Map Var from outside, such as by a Map Var Set gate or in the details panel,
+  don't set it off: sql can't tell which rows they changed.
+
+**When it fires.** On the next tick, once the change is saved. It fires at most once a tick, so
+when several statements ran, it fires for each in turn, in the order they ran.
+
+The table may be made after the gate, renamed, or dropped and made again: the gate watches
+whichever table has the name in **Table**, and Error says when there is none. To stop a gate,
+delete it, clear its Table, or turn off On Insert, On Update, and On Delete. Removing the wire to
+its Database input isn't enough, as the input keeps its last value.
+
+#### Run SQL for each changed row
+
+**Statement** runs on the same database, once for each row that changed. These stand for what
+happened to the row:
+
+| Name | Holds |
+|---|---|
+| `:event` | `insert`, `update`, or `delete` |
+| `:old_price` | the row's `price` before the change, or NULL for a new row |
+| `:new_price` | the row's `price` after the change, or NULL for a removed row |
+
+Every column has its `:old_` and `:new_` name. For example, to keep a log of prices, make two
+tables:
+
+```sql
+CREATE TABLE items (id INTEGER PRIMARY KEY, name TEXT, price INTEGER)
+CREATE TABLE price_log (item_id INTEGER, was INTEGER, now INTEGER)
+```
+
+Set a SQL Trigger's **Table** to `items`, **Columns** to `price`, turn off **On Insert** and
+**On Delete**, and set its **Statement** to:
+
+```sql
+INSERT INTO price_log (item_id, was, now) VALUES (:new_id, :old_price, :new_price)
+```
+
+Now every price change adds a row to `price_log`:
+
+```sql
+INSERT INTO items (name, price) VALUES ('Lamp', 10), ('Chair', 25)
+UPDATE items SET price = price + 5
+SELECT * FROM price_log   -- 1, 10, 15 and 2, 25, 30
+```
+
+- Capital letters don't matter in these names, and a character that can't be in one, such as a
+  space, becomes `_`: the column `Unit Price` is `:new_unit_price`. When two columns end up with
+  the same name, such as `unit price` and `unit_price`, a Statement that uses it fails until you
+  rename one of them.
+- `:old_rowid` and `:new_rowid` hold the row id, also in a table without a column for it.
+- To run it only for some rows, use `INSERT ... SELECT` with a `WHERE`:
+
+  ```sql
+  INSERT INTO price_log (item_id, was, now) SELECT :new_id, :old_price, :new_price WHERE :new_price > :old_price
+  ```
+
+- The runs for one change belong together: if the Statement fails for one row, it changes nothing
+  for any of them. The change that set it off stays, Exec Out still fires, and **Error** says
+  why. To stop a bad change, use a [`CHECK`](api.md#check-constraints) or a
+  [foreign key](api.md#foreign-keys).
+- A Statement can't use `CREATE`, `DROP`, or `ALTER`.
+- A Statement shares the gates' database time, which is enough for a few hundred changed rows. A
+  bigger change fails with "query too large". To handle many rows, leave Statement empty and wire
+  Exec Out into a SQL Execute gate, which changes them all at once.
+- What a Statement changes can set off other SQL Trigger gates, and the gate itself when it writes
+  to the table it watches. Such a loop goes on, one round a tick, until you clear Statement or its
+  Table.
+
 ### SQL Quote Name
 
 Puts Identifier in double quotes for SQL, doubling each double quote inside, so any text
@@ -549,9 +665,9 @@ and the sections of the [Lua API](api.md#sql) give the differences.
 | Window functions and `FILTER` | 0% | All |
 | Writing: `INSERT`, `UPDATE`, `DELETE`, upserts, and `RETURNING` | 92% | More than one `ON CONFLICT` per statement |
 | Tables, indexes, and `ALTER TABLE` | 76% | `WITHOUT ROWID`, `TEMP`, and expression and partial indexes |
-| Views, triggers, and virtual tables | 0% | All |
+| Views, `CREATE TRIGGER`, and virtual tables | 0% | All. The [SQL Trigger](#sql-trigger) gate does what most triggers are for. |
 | Transactions and several statements per call (Lua only) | 88% | `CREATE`, `DROP`, and `ALTER` inside a transaction |
-| Constraints | 45% | `CHECK`, foreign keys, named constraints, generated columns, `COLLATE`, and `ON CONFLICT` in a constraint |
+| Constraints | 82% | `DEFERRABLE INITIALLY DEFERRED`, generated columns, `COLLATE`, and `ON CONFLICT` in a constraint |
 | Types | 50% | `BLOB`, `ANY`, type affinity (tables are strict), and sizes such as `VARCHAR(20)` |
 | Collations | 33% | `NOCASE` and `RTRIM` |
 | Operators | 90% | Row values and blob literals |
@@ -576,7 +692,7 @@ and [compressed pages](#compressed-pages).
 | Rows visited per statement | 50,000 | the statement fails with "query too large" and changes nothing |
 | Result rows per statement | 10,000 | "query too large" |
 | Database time per tick, all gates and table checks together | 4 ms | later gates wait for the next tick; a statement that runs out of time runs once more with the whole 4 ms, then fails with "query too large" |
-| Rows added, changed, or removed per statement | 50,000 | "query too large" |
+| Rows added, changed, or removed per statement, by foreign key actions too | 50,000 | "query too large" |
 | Regex steps per statement, all rows together | 200,000, and at most 12,000 per millisecond of the statement's time | "query too large" |
 | One text value, a parameter's included, or the result of `\|\|`, `replace`, `group_concat`, `strftime`, `compress`, `uncompress`, or a JSON function | 32,768 bytes | "string or blob too big" |
 | Text in one statement's result, all cells together | 1 MiB | "query too large" |
@@ -595,8 +711,10 @@ and [compressed pages](#compressed-pages).
 | Tables in one `SELECT`, joins included | 8 | "too many tables in one SELECT" |
 | Terms joined by `AND` in one `WHERE` or `ON` | 64 | "too many AND terms" |
 | SQL Table gates of one SQL Database gate | 32 | "too many tables" |
-| Columns of a table | 64 | "too many columns" |
+| Columns of a table, and of one key or index | 64 | "too many columns" |
 | Indexes of a table, `UNIQUE` and `PRIMARY KEY` constraints included | 8 | "too many indexes" |
+| Foreign keys of a table | 8 | "too many foreign keys" |
+| Rows that point at each other in a chain, for one `ON DELETE` or `ON UPDATE` action to follow | 1,000 | "too many levels of trigger recursion" |
 | Regex pattern length | 4,096 characters | error |
 | Text a regex reads | 32,768 bytes | error |
 | One row, encoded | 32,699 bytes | "row too large" |
@@ -608,12 +726,17 @@ and [compressed pages](#compressed-pages).
 | Text in a table kept in a Map Var or a SQL Table Storage brick | valid UTF-8, as a text field holds | "can't write table scores: a row would hold text that isn't UTF-8, which its storage can't keep; store such text as hex()" |
 | SQL Table gates of one owner kept up to date | 256, 64 for a restricted owner and for PUBLIC while `enforceLimits` is on | the gate's outputs aren't updated, and its Error says why |
 | SQL Database gates of one owner kept up to date | 64, 16 for a restricted owner and for PUBLIC while `enforceLimits` is on | the same |
+| SQL Trigger gates of one owner that work | 256, 64 for a restricted owner and for PUBLIC while `enforceLimits` is on | the gate doesn't fire, and its Error says why |
+| Changes that wait for one SQL Trigger gate or Lua callback | those of 1,000 statements, and 100,000 rows | the newest are dropped, and the gate's Error says of how many statements |
+| Changes that wait for all SQL Trigger gates and Lua callbacks together | those of 50,000 statements, each counted for every gate and callback it waits for, and 500,000 rows | the same, for the gates with more than 100 statements or 1,000 rows waiting |
 
 The rows-visited limit counts every row a statement reads, those of the `SELECT` in
 `INSERT ... SELECT` and `CREATE TABLE ... AS` and of the `FROM` tables in `UPDATE ... FROM`
-included, and the rows they add or change count toward the rows-changed limit. A lookup on
-the row id, a `UNIQUE` column or an indexed column reads only the matching rows, so it
-stays fast in a large table. Anything else reads the whole table.
+included, and the rows they add or change count toward the rows-changed limit, as do the rows
+a [foreign key](api.md#foreign-keys)'s actions change. A lookup on the row id, a `UNIQUE`
+column or an indexed column reads only the matching rows, so it stays fast in a large table.
+`IN (SELECT ...)` can be such a lookup too (see [Queries](api.md#queries)). Anything else reads
+the whole table.
 
 Subqueries and `WITH` tables count toward the same limits as the statement they are in. A
 subquery that reads no column of the query around it runs once. A correlated one runs again

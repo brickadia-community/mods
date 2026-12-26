@@ -235,6 +235,9 @@ local function readString(s: string, p: number, n: number, major: number, hi, lo
 			end
 			table.insert(parts, chunk)
 			p += len
+			if #parts % 256 == 0 then
+				check()
+			end
 		end
 		return table.concat(parts), p
 	end

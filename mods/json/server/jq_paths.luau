@@ -430,7 +430,7 @@ function M.make(P)
 		elseif ka == "array" and kb == "array" then
 			local out = table.clone(a)
 			table.move(b, 1, #b, #a + 1, out)
-			spend(#out)
+			spend(1 + #out)
 			return newArray(out)
 		elseif ka == "object" and kb == "object" then
 			local keys = table.clone(keysOf(a))
@@ -444,7 +444,7 @@ function M.make(P)
 				end
 				map[k] = b[k]
 			end
-			spend(#keys)
+			spend(1 + #keys)
 			return objectFrom(keys, map)
 		end
 		typeError2(a, b, "cannot be added")
@@ -535,10 +535,10 @@ function M.make(P)
 			return newArray(out)
 		end
 		if sep == "" then
+			spend(utf8.len(s) or #s)
 			for _, c in utf8.codes(sanitize(s)) do
 				out[#out + 1] = utf8Encode(c)
 			end
-			spend(#out)
 			return newArray(out)
 		end
 		searchCost(#s, #sep)

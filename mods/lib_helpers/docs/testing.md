@@ -14,7 +14,7 @@ run them.
 ## Example
 
 This places a mod gate and a base Add gate high above the world, wires them, pulses the
-gate and checks what the Add gate reads. It runs in a task, since a console eval can't
+gate, and checks what the Add gate reads. It runs in a task, since a console eval can't
 wait for ticks.
 
 ```lua
@@ -117,7 +117,7 @@ such as `"ArrayVar"` or `"MapVar"`.
 
 ### `Test.checks(max?)`
 
-Returns a counter with `passed`, `failed` and `notes`:
+Returns a counter with `passed`, `failed`, and `notes`:
 
 - `check(name, ok, detail?)` counts one check and returns `ok`. A failure keeps the note
   `FAIL name: detail`, for the first `max` failures (10 by default; `math.huge` keeps them

@@ -3,8 +3,8 @@
 	"id": "b057d676-6868-4c49-8f05-1538bd97ed67",
 	"modId": "lib_datetime",
 	"name": "Date Time Library",
-	"version": "0.2.2",
-	"galleryVersion": 2,
+	"version": "0.2.3",
+	"galleryVersion": 3,
 	"tags": [
 		"b6b431c0-96b4-5c2a-9c25-77a063869d0f",
 		"65abde7d-2684-59cd-881d-193b76be2aa0",

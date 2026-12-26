@@ -1,9 +1,9 @@
 -- Hand-written cases for the query gates: NULLs, missing columns, more than 8 columns,
 -- more ? than parameters, the smallest and largest integers, statements that return no
 -- rows, RETURNING, subqueries, compound selects, result column aliases in WHERE and ON,
--- errors, and the transaction statements and statement lists only Lua runs.
+-- CHECK constraints, errors, and the transaction statements and statement lists only Lua runs.
 return {
-	tables = { "wide", "small" },
+	tables = { "wide", "small", "checked" },
 	stmts = {
 		{
 			"CREATE TABLE wide (id INTEGER PRIMARY KEY, c2 TEXT, c3 INTEGER, c4 REAL, "
@@ -127,6 +127,16 @@ return {
 		},
 		{ "SELECT name AS k FROM small WHERE EXISTS (SELECT 1 FROM wide WHERE c2 = k)", nil },
 		{ "SELECT count(*) AS total FROM wide WHERE total > 1", nil },
+		{
+			"CREATE TABLE checked (id INTEGER PRIMARY KEY, n INTEGER CHECK (n > 0), "
+				.. "t TEXT, CONSTRAINT short CHECK (length(t) < 5))",
+			nil,
+		},
+		{ "INSERT INTO checked (n, t) VALUES (?, ?), (2, NULL)", { "1", "a" } },
+		{ "INSERT INTO checked (n, t) VALUES (?, ?)", { "0", "a" } },
+		{ "INSERT OR IGNORE INTO checked (n, t) VALUES (?, ?), (3, 'c')", { "0", "a" } },
+		{ "UPDATE checked SET t = ? WHERE n = 1", { "too long" } },
+		{ "SELECT * FROM checked ORDER BY id", nil },
 		{ "BEGIN", nil },
 		{ "BEGIN IMMEDIATE TRANSACTION", nil },
 		{ "COMMIT", nil },

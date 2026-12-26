@@ -40,7 +40,7 @@ For mods that add logic gates:
 - a gate definer that turns a table of gate specs into components and gate bricks, with
   the house ports (Exec, Exec Out, Failed) and localization keys;
 - a gate runner that calls your Lua for each gate, writes only the outputs that changed,
-  puts the reason for a failure in Error, sets Failed and fires Exec Out once per run;
+  puts the reason for a failure in Error, sets Failed, and fires Exec Out once per run;
 - deferred Array Var and Map Var writes, numbered per run so a stale run never lands after
   a newer one, and read-only Var ports that a failed run leaves alone;
 - deferred runs for work that takes several ticks: Exec Out fires when it ends, a newer
@@ -160,7 +160,7 @@ require("./gates")
 ```
 
 The game shows a **Count Words** gate in the *Text - Words* category with the ports Exec,
-Text, Words, Count, Error, Exec Out and Failed. A pulse on Exec with `Text` set to
+Text, Words, Count, Error, Exec Out, and Failed. A pulse on Exec with `Text` set to
 `ExamplePlayer joined the game` and an Array Var wired into Words gives Count 4, fills the
 array with the four words on the next tick, and then fires Exec Out once. 4,097 bytes of
 text give Count 0, the reason in Error, Failed true, and Exec Out still fires once.

@@ -229,6 +229,87 @@ return function(check: (string, any, any?) -> any, spawn: ((() -> ()) -> ())?)
 		Gates.release("hub", g)
 	end
 
+	-- SQL Trigger gates past their owner's cap, and one that gets room again
+	local real = Gates.swapHelpers(ownerHelpers(function()
+		return true
+	end))
+	local okTriggers, eTriggers = pcall(function()
+		local hub = Test.stand({ alive = true, type = { name = "sql:database" } })
+		check(
+			"an owner may have 256 SQL Trigger gates, and PUBLIC 64 while limits apply",
+			Gates.capOf("trigger", free, 5) == 256 and Gates.capOf("trigger", free, 0) == 64
+		)
+		local function triggerGate(gateOwner)
+			return (
+				Test.stand({
+					fakeOwner = gateOwner,
+					alive = true,
+					Database = hub,
+					Table = "",
+					Statement = "",
+					Columns = "",
+					OnInsert = true,
+				})
+			)
+		end
+		local many = {}
+		for i = 1, 256 do
+			many[i] = triggerGate(77)
+			Gates.attachTrigger(many[i])
+		end
+		check(
+			"256 of one owner work",
+			many[256].Error == "Table is empty:\nwrite the name of the table to watch in it",
+			many[256].Error
+		)
+		local held = triggerGate(77)
+		Gates.attachTrigger(held)
+		local tooMany = "This owner has too many SQL Trigger gates:\nat most 256 of them work"
+		check("the next one is held back", Gates.isHeld(held) and held.Error == tooMany, held.Error)
+		local two = { triggerGate(81), triggerGate(81), triggerGate(81), triggerGate(82) }
+		for _, g in two do
+			Gates.attachTrigger(g)
+		end
+		local turns = Gates.inTurns({ two[1], two[2], two[3], two[4] })
+		check(
+			"gates with changes go one of each owner in turn",
+			turns[1] == two[1] and turns[2] == two[4] and turns[3] == two[2] and turns[4] == two[3]
+		)
+		for _, g in two do
+			g.alive = false
+			Gates.dropTrigger(g)
+		end
+		local moved = triggerGate(78)
+		Gates.attachTrigger(moved)
+		check("another owner's isn't", not Gates.isHeld(moved))
+		moved.fakeOwner = 77
+		Gates.attachTrigger(moved)
+		check("one given to that owner is held back too", moved.Error == tooMany, moved.Error)
+		Gates.dropTrigger(many[1])
+		many[1].alive = false
+		for _ = 1, 20 do
+			local a, b = Gates.sweepStep()
+			if a == 0 and b == 0 then
+				break
+			end
+		end
+		check(
+			"one that goes makes room for one",
+			Gates.isHeld(held) ~= Gates.isHeld(moved),
+			{ held.Error, moved.Error }
+		)
+		for _, g in many do
+			g.alive = false
+			Gates.dropTrigger(g)
+		end
+		for _, g in { held, moved } do
+			g.alive = false
+			Gates.dropTrigger(g)
+		end
+	end)
+	Gates.swapHelpers(real)
+	check("the SQL Trigger checks ran", okTriggers, tostring(eTriggers))
+
 	-- the owner of now counts, and PUBLIC counts as one restricted owner while limits apply
 	local enforced = true
 	local was = Gates.swapHelpers(ownerHelpers(function()

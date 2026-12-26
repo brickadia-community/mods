@@ -72,11 +72,15 @@ const CORPORA = {
   corpus_tx2: ['tx_gen.py', ['8', '55', '2']],
   corpus_alias: ['alias_gen.py', ['6', '50', '1']],
   corpus_alias2: ['alias_gen.py', ['6', '50', '2']],
+  corpus_check: ['check_gen.py', ['8', '150', '1']],
+  corpus_check2: ['check_gen.py', ['8', '150', '2']],
 };
 // The corpora whose errors must also have SQLite's message, for the SQLite messages that
 // match each pattern.
 const ALIAS_MESSAGES = '^(misuse of (aliased )?aggregate|no such column|ambiguous column name|'
   + 'aggregate functions are not allowed|\\w+ (ORDER|GROUP) BY term out of range)';
+const CHECK_MESSAGES = '^((CHECK|NOT NULL|UNIQUE) constraint failed|no such (column|function)|misuse of aggregate'
+  + '|\\w+ prohibited in CHECK|non-deterministic use|error in (table|index)|cannot store|wrong number of arguments)';
 const CORPUS_MESSAGES = {
   corpus_regress: '^(too many terms in|unrecognized token|variable number must be|too many SQL variables|'
     + 'misuse of aliased aggregate|\\w+ ORDER BY term)',
@@ -84,6 +88,8 @@ const CORPUS_MESSAGES = {
   corpus_tx2: '^(cannot (start|commit|rollback)|no such savepoint)',
   corpus_alias: ALIAS_MESSAGES,
   corpus_alias2: ALIAS_MESSAGES,
+  corpus_check: CHECK_MESSAGES,
+  corpus_check2: CHECK_MESSAGES,
 };
 const ENGINE_DEFAULT = Object.keys(CORPORA);
 // The corpora that need an optional mod, which engine skips when the world doesn't load it,
@@ -91,6 +97,7 @@ const ENGINE_DEFAULT = Object.keys(CORPORA);
 const CORPUS_NEEDS = {
   corpus_json: 'json', corpus_json2: 'json', corpus_jedit: 'json', corpus_jedit2: 'json',
   corpus_date: 'lib_datetime', corpus_date2: 'lib_datetime', corpus_date3: 'lib_datetime',
+  corpus_check: 'lib_datetime', corpus_check2: 'lib_datetime',
 };
 const MOD_PROBES = { json: "SELECT json('1')", lib_datetime: "SELECT date('2024-01-01')", lib_pack: "SELECT compress('x')" };
 // corpus_json2 is a second seed of corpus_json's generator: engine runs it, gates by name only
@@ -401,7 +408,10 @@ async function main() {
       case 'save': return await save();
       case 'load-check': return await loadCheck(names[0]);
       case 'all': {
-        let bad = (await engine([])) + (await core()) + (await gateSuite([], 'gates_run.luau', 'the query gates', '')) + (await namesSuite()) + (await outputsSuite()) + (await tablesSuite());
+        let bad = (await engine([])) + (await core()) + (await gateSuite([], 'gates_run.luau', 'the query gates', '')) + (await namesSuite()) + (await outputsSuite());
+        // tables needs room for 200 gates among the 256 of one owner, and the suites above leave some
+        if (WORLD) await load(WORLD);
+        bad += await tablesSuite();
         bad += await everyGate();
         await load(WORLD);
         bad += await save();
