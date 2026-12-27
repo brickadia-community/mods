@@ -38,7 +38,7 @@ dependency from step 1 makes sure it loads. No code is needed.
 
 To make your own variant, derive from its content in your define script:
 
-```lua
+```luau
 --!strict
 -- define/define.luau
 local base = Content.Component.Get("my_lib:counter")
@@ -54,7 +54,7 @@ end
 Edit another mod's definitions in `define/updates.luau`. It runs after every mod's
 `define.luau`, so the other mod's content exists by then:
 
-```lua
+```luau
 --!strict
 -- define/updates.luau
 local counter = Content.Component.Get("my_lib:counter")
@@ -68,7 +68,7 @@ end
 Require the module the other mod documents as its API. The path starts with `@` and the
 other mod's `modId`:
 
-```lua
+```luau
 --!strict
 -- server/server.luau
 local MyLib = require("@my_lib/server/api")
@@ -100,7 +100,7 @@ To work with or without the other mod, mark the dependency `Optional`:
 An `Optional` mod loads only when the world or another mod needs it. When it isn't loaded,
 `require` raises an error, so require it through `pcall` and check for `nil`:
 
-```lua
+```luau
 local ok, MyLib = pcall(require, "@my_lib/server/api")
 if not ok then
     MyLib = nil

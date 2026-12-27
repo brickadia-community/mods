@@ -3,7 +3,7 @@
 Add `lib_ik` to your mod's dependencies first (see
 [Use other mods](https://mods.brickadia.dev/modding/dependencies.html)).
 
-```lua
+```luau
 --!strict
 local Pack = require("@lib_ik/server/pack")
 local Shape = require("@lib_ik/server/shape")
@@ -68,7 +68,7 @@ These functions do one move:
 Build it with the gates, save it as a prefab, and define the prefab in your mod. `Shape.measure` works out the speed,
 steps, and height from the leg lengths and the hip positions:
 
-```lua
+```luau
 local HIPS = { Vector3(30, 20, 8), Vector3(-30, 20, 8), Vector3(30, -20, 8), Vector3(-30, -20, 8) }
 local spider = Shape.measure(60, 90, HIPS, "my_mod:prefabs/spider")
 

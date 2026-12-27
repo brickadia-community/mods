@@ -31,7 +31,7 @@ a phase before any mod starts the next one:
 | `define/updates.luau` | second | edit, derive from or remove other mods' definitions |
 | `define/final.luau` | third | make last changes after every mod's updates |
 
-```lua
+```luau
 --!strict
 -- define/define.luau: a new component, made from nothing
 Content.Component.Define("my_mod:counter", {
@@ -44,7 +44,7 @@ Content.Component.Define("my_mod:counter", {
 })
 ```
 
-```lua
+```luau
 --!strict
 -- define/updates.luau: change content another mod defined
 local pistol = Content.Weapon.Get("base:weapons/pistol")
@@ -70,7 +70,7 @@ and no player has joined. Connect hooks at the top level, and wait for `Game.Loa
 look at the world or change it. That includes adding a component, and placing a logic gate or any
 other brick with a component on it:
 
-```lua
+```luau
 --!strict
 Game.Loaded:Observe(function()
     print("World loaded with", Game.entityCount, "entities")
@@ -86,7 +86,7 @@ Nothing you create in the define stage's VM reaches the server stage: not a glob
 not a module's state. The two connect through content ids. The define stage creates a
 definition under an id, and the server stage looks it up by that id and attaches behavior:
 
-```lua
+```luau
 --!strict
 -- server/server.luau: make the counter from define.luau count
 local Counter = assert(Content.Component.Get("my_mod:counter"))

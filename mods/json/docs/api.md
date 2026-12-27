@@ -4,7 +4,7 @@ Other mods require the API as `@json/server/api`, in either stage (see
 [Use it from your mod](README.md#use-it-from-your-mod)); scripts inside json require
 `server/api.luau`. All get the same table.
 
-```lua
+```luau
 local Json = require("@json/server/api")
 
 local v = Json.decode('{"name": "ExamplePlayer", "scores": [3, 5]}')
@@ -37,7 +37,7 @@ Decoded tables are tagged; tables you make need not be. A plain table encodes as
 array when it is empty or has `[1]`, and as an object otherwise, with its string keys
 sorted. So `{}` is `[]`: use `Json.object()` for an empty object.
 
-```lua
+```luau
 local t = Json.decode('{"a": null, "b": [], "c": {}}')
 print(t.a == Json.null, Json.isNull(t.a), Json.typeOf(t.b), Json.typeOf(t.c)) --> true	true	array	object
 print(Json.encode(t))                                                       --> {"a":null,"b":[],"c":{}}
@@ -48,7 +48,7 @@ print(pcall(Json.encode, { 1, nil, 3 }))                                     -->
 Numbers are doubles, as in JavaScript: integers past 2^53 lose their last digits, and
 `-0` reads as -0 and writes as `0`. NaN and infinities can't be written:
 
-```lua
+```luau
 print(Json.decode("9007199254740993"), Json.decode("-0") == 0, 1 / Json.decode("-0"), Json.encode(-0))
 --> 9007199254740992	true	-inf	0
 print(Json.encode(0.1 + 0.2), Json.encode(1e21), Json.encode(123456789012), Json.encode(5i))
@@ -68,7 +68,7 @@ The tags themselves survive a reload.
 in (keys missing from it come after, sorted). `Json.newObject()` returns an empty object
 and its key list, which you append to as you add keys.
 
-```lua
+```luau
 local obj, keys = Json.newObject()
 obj.z = 1; table.insert(keys, "z"); obj.y = 2; table.insert(keys, "y")
 print(Json.encode(obj), table.concat(Json.keys(obj), ",")) --> {"z":1,"y":2}	z,y
@@ -104,7 +104,7 @@ Reads JSON text, as `JSON.parse` does. Returns the value.
   (in UTF-16 units, from 0). Raises a RangeError for text past `maxBytes` or nesting past
   `maxDepth`.
 
-```lua
+```luau
 local ok, e = pcall(Json.decode, '{"a": 1,}')
 print(e.kind, e.message, e.position)
 --> SyntaxError	Expected double-quoted property name in JSON at position 8 (line 1 column 9)	8
@@ -116,7 +116,7 @@ print(Json.decode('{"a": 1, "a": 2}').a) --> 2
 Returns whether `text` is valid JSON, and the error when it isn't. Takes `decode`'s
 options.
 
-```lua
+```luau
 print(Json.valid("[1, 2]"), (Json.valid("[1, 2"))) --> true	false
 ```
 
@@ -135,7 +135,7 @@ Writes a value as JSON text, as `JSON.stringify` does.
 Raises a TypeError for a value JSON can't hold (a function, a Vector3, NaN), and a
 RangeError past `maxBytes` or `maxDepth` (a table that holds itself hits this).
 
-```lua
+```luau
 local o = Json.object({ b = 1, a = 2, ["10"] = 3, ["2"] = 4 }, { "b", "a", "10", "2" })
 print(Json.encode(o))                       --> {"b":1,"a":2,"10":3,"2":4}
 print(Json.encode(o, { order = "sorted" })) --> {"10":3,"2":4,"a":2,"b":1}
@@ -152,7 +152,7 @@ print(e.kind, e.message) --> RangeError	JSON text would be more than 50 bytes
 returns it; other JSON raises a TypeError, bad JSON a SyntaxError. `unquote` takes
 `decode`'s `maxBytes` and `maxDepth`.
 
-```lua
+```luau
 print(Json.quote('say "hi"\n'), Json.unquote('"caf\\u00e9"')) --> "say \"hi\"\n"	café
 local ok, e = pcall(Json.unquote, "[1]")
 print(e.kind, e.message) --> TypeError	JSON text holds an array, not a string
@@ -170,7 +170,7 @@ duplicate key (sql's JSON functions use it). Takes `decode`'s `maxBytes` and
 - `{ t = "array", n = <count>, [1..n] = <node> }`
 - `{ t = "object", n = <count>, keys = { <raw key text> }, names = { <key> }, vals = { <node> } }`
 
-```lua
+```luau
 local tr = Json.tree('{"n": 1.50, "n": 2}')
 print(tr.t, tr.n, tr.keys[1], tr.vals[1].raw, tr.vals[1].v, tr.vals[2].raw) --> object	2	"n"	1.50	1.5	2
 ```
@@ -192,7 +192,7 @@ isn't defined.
 
 Pass the steps to `q:run` as `spentSteps` to count them in the run's budget.
 
-```lua
+```luau
 local ok, e = pcall(Json.compile, ".a | ")
 print(e.kind, e.message) --> SyntaxError	syntax error: unexpected end of filter at line 1
 local ok, e = pcall(Json.compile, string.rep("[", 300) .. string.rep("]", 300))
@@ -213,7 +213,7 @@ results and the steps it took.
 | `spentSteps` | number | Steps already taken toward `maxSteps`, such as the steps `Json.compile` returned. |
 | `trusted` | boolean | Skip checking and tagging the input. Only for values straight from `Json.decode`, never changed. Lone surrogates then stay as they are; decode with `replaceSurrogates` to read them as jq does. |
 
-```lua
+```luau
 local q = Json.compile(".items[] | select(.count > 1) | .name")
 local res = q:run(Json.decode('{"items": [{"name": "brick", "count": 3}, {"name": "plate", "count": 1}]}'))
 print(#res, res[1]) --> 1	brick
@@ -230,7 +230,7 @@ Errors:
   nesting limit;
 - each carries `results`, the results made before the error.
 
-```lua
+```luau
 local ok, e = pcall(Json.query, ".a.b", { a = 5 })
 print(e.kind, e.message) --> QueryError	Cannot index number with string ("b")
 local ok, e = pcall(Json.query, '.[] | if . > 1 then error({code: .}) else . end', { 1, 2 })
@@ -250,7 +250,7 @@ Compiles (from the cache) and runs in one call. Takes the options of `Json.compi
 `q:run`; compiling counts toward `maxSteps`. Returns only the results, so it can go
 straight into `Json.encode`.
 
-```lua
+```luau
 print(Json.encode(Json.query("[.[] | . * 2]", { 1, 2, 3 }))) --> [[2,4,6]]
 print(Json.encode(Json.query('.name | test("^Ex")', { name = "ExamplePlayer" }))) --> [true]
 print(Json.encode(Json.query("[limit(3; range(10))]", Json.null, { maxSteps = 1000 }))) --> [[0,1,2]]
@@ -261,7 +261,7 @@ print(Json.encode(Json.query("[limit(3; range(10))]", Json.null, { maxSteps = 10
 Compares two values in jq's order (null, false, true, numbers, strings, arrays, objects)
 and returns -1, 0, or 1.
 
-```lua
+```luau
 print(Json.compare(1, "a"), Json.compare({ 1, 2 }, { 1 }), Json.compare(Json.null, false)) --> -1	1	-1
 ```
 
@@ -288,7 +288,7 @@ rather than change the table.
 | `filterDepth` | 256 | Brackets, pipes, and operators inside each other in a filter. |
 | `filterBytes` | 65,536 | The longest filter text `compile` takes. |
 
-```lua
+```luau
 print(Json.limits.depth, Json.limits.textBytes, Json.limits.outputBytes, Json.limits.steps, Json.limits.results, Json.limits.filterDepth, Json.limits.filterBytes)
 --> 512	1048576	1048576	2000000	10000	256	65536
 ```

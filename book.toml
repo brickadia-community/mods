@@ -13,7 +13,7 @@ edit-url-template = "https://github.com/brickadia-community/mods/edit/main/{path
 site-url = "/"
 no-section-label = true
 additional-css = ["theme/mods.css"]
-additional-js = ["theme/shell-hljs.js", "theme/links.js"]
+additional-js = ["theme/shell-hljs.js", "theme/luau-hljs.js", "theme/links.js"]
 
 [output.html.fold]
 enable = true

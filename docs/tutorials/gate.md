@@ -23,7 +23,7 @@ A gate has two parts:
 Names and descriptions players read go through `NSLOCTEXT(namespace, key, text)`. A small
 helper keeps the namespace in one place:
 
-```lua
+```luau
 --!strict
 
 local function text(key: string, source: string)
@@ -36,7 +36,7 @@ end
 `Content.Component.Define` declares what the gate is. The text fields are what players see in
 the catalog:
 
-```lua
+```luau
 Content.Component.Define("example_gate:array_average", {
     displayName = text("array_average", "Array Average"),
     summary = text(
@@ -67,7 +67,7 @@ must be valid Luau identifiers; Lua reads and writes each field by its name, as 
 The inputs. `type = "exec"` makes a pulse, and `wire = "input"` makes a port. An Array Var
 Ref wire connects to a `Component` field, and `tooltip` shows when a player hovers it:
 
-```lua
+```luau
         {
             name = "Exec",
             type = "exec",
@@ -87,7 +87,7 @@ The outputs. `saved = false` keeps them out of world saves, since the server set
 the next pulse. The game's gates call their main exec output Exec Out, and gates in this repo
 add a boolean Failed output:
 
-```lua
+```luau
         {
             name = "Average",
             type = "number",
@@ -125,7 +125,7 @@ add a boolean Failed output:
 A component needs a brick to sit on. `gate = true` builds a gate brick from the component's
 wire ports, and `icon` is its picture in the catalog:
 
-```lua
+```luau
 Content.BrickAsset.Define("example_gate:array_average_gate", {
     gate = true,
     components = { "example_gate:array_average" },
@@ -144,7 +144,7 @@ its fields read as plain values. The game also runs `Execute` with Exec low, as 
 outside the handler writes one of the gate's outputs, so the handler returns unless Exec is
 set; without that check, such a write would pulse Exec Out:
 
-```lua
+```luau
 --!strict
 
 local ArrayAverage = assert(Content.Component.Get("example_gate:array_average"))
@@ -169,7 +169,7 @@ array of text or vectors has no numbers at all. Integer elements are their own t
 game's Luau, so `integer.tonumber` converts them. A number field takes only a finite number,
 so the loop skips NaN and infinities, which an Array Var can hold:
 
-```lua
+```luau
     -- The numbers to average. An Array Var can hold NaN and infinities, which a number
     -- field refuses, so they are skipped too.
     local numbers = {}
@@ -186,7 +186,7 @@ so the loop skips NaN and infinities, which an Array Var can hold:
 Then the average. Two numbers near the largest one can add up to an infinity though their
 average fits, so then it divides each number first:
 
-```lua
+```luau
     local count = #numbers
     local sum = 0
     for _, n in numbers do
@@ -207,7 +207,7 @@ Setting an output field sends the value down its wires. Setting `gate.ExecOut = 
 Exec Out after the other outputs are set, so gates wired to it read the new Average. It fires
 every time, even when Failed is true. An integer field like Count takes a plain number:
 
-```lua
+```luau
     gate.Average = average
     gate.Count = count
     gate.Failed = count == 0

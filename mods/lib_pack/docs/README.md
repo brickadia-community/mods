@@ -49,7 +49,7 @@ Add lib_pack to your `bundle.json` dependencies, so the game loads it before you
 Require its API once, at the top of your `server/server.luau` (see
 [Use other mods](https://mods.brickadia.dev/modding/dependencies.html)):
 
-```lua
+```luau
 local Pack = require("@lib_pack/server/api")
 
 local log = string.rep("ExamplePlayer joined the game. ", 20)
@@ -70,7 +70,7 @@ for the next one by itself, up to 1 MiB; outside a task (a hook handler, the top
 `server.luau`) it runs to the end, up to 128 KiB. See
 [Calls in tasks](api.md#calls-in-tasks):
 
-```lua
+```luau
 task.spawn(function()
     local log = string.rep("ExamplePlayer joined the game. ", 20000)
     local z = Pack.zlib.compress(log, 9)

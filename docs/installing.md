@@ -80,13 +80,13 @@ lists as dependencies. See [Worlds and mods](modding/worlds.md).
 The mods in this repo come with tests. With lib_helpers in the world, send this in chat to run
 the tests of every mod the world has loaded:
 
-```lua
+```luau
 $ require("@lib_helpers/server/api").testAll()
 ```
 
 Or one mod's, by its id:
 
-```lua
+```luau
 $ require("@lib_helpers/server/api").test("json")
 ```
 

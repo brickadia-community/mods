@@ -5,7 +5,7 @@ The SQL engine is plain Luau, in [`server/database.luau`](../server/database.lua
 functions that find the tables behind the gates. The gates use it, and other mods require the
 same table as `@sql/server/api` (see [Use it from your mod](README.md#use-it-from-your-mod)):
 
-```lua
+```luau
 local Sql = require("@sql/server/api")
 local db = Sql.attach(component) -- a SQL Database gate wired into one of your gates
 local rows = db:query("SELECT player, points FROM scores WHERE points > ?", { 10 })
@@ -35,7 +35,7 @@ The same component returns the same database object until a content reload of sq
 engine, which makes a new one. The tables are found again on every statement, so rewiring
 takes effect at once.
 
-```lua
+```luau
 local db, why = Sql.attach(gate.Database)
 if not db then
     warn(why) -- "nothing is wired", or "not a SQL Database gate, SQL Table gate, Map Var or ..."
@@ -108,7 +108,7 @@ A database of one table in one storage.
   on, `false` stores them plain, and `nil` keeps them as they are (see
   [Compressed pages](#compressed-pages)).
 
-```lua
+```luau
 local db = Sql.open({ storage = mapVar })
 db:exec("CREATE TABLE IF NOT EXISTS visits (player TEXT PRIMARY KEY, count INTEGER DEFAULT 0)")
 ```
@@ -129,7 +129,7 @@ A database over any set of storages.
 - `provider.create(name)`: optional. Returns a new slot for `CREATE TABLE name` when no empty
   slot fits, or `nil`.
 
-```lua
+```luau
 local slots = {
     { storage = Sql.storageFor(scoresVar), name = "scores" },
     { storage = Sql.storageFor(teamsStorageBrick), name = "teams", compress = true },
@@ -159,7 +159,7 @@ Runs a statement and returns a result table:
 
 Raises an error with the message on failure.
 
-```lua
+```luau
 local res = db:exec("INSERT INTO scores (player, points) VALUES (?, ?)", { "ExamplePlayer", 10 })
 print(res.changes, res.lastInsertId) -- 1  1
 ```
@@ -168,7 +168,7 @@ print(res.changes, res.lastInsertId) -- 1  1
 
 Returns `rows, columns`, the same as `exec`'s `rows` and `columns`. Raises on failure.
 
-```lua
+```luau
 local rows = db:query("SELECT player FROM scores ORDER BY points DESC LIMIT 3")
 ```
 
@@ -179,7 +179,7 @@ form: `columns`, `data` (rows as lists, NULL as `Sql.NULL`, or `nil` for stateme
 return no rows), `changes`, `lastInsertId`, `kind` (`"select"`, `"insert"`, `"createTable"`,
 `"begin"` and so on), `scanned` (rows visited), and with several statements `results`.
 
-```lua
+```luau
 local ok, res = db:try("SELECT count(*) FROM scores")
 if ok then
     print(res.data[1][1])
@@ -193,7 +193,7 @@ end
 `nil` when the error has no one place, such as a failed constraint or a limit. With
 [several statements](#several-statements) it counts from the start of the whole text.
 
-```lua
+```luau
 local sql = "SELECT nme FROM scores"
 local ok, message, position = db:try(sql)
 if not ok and position then
@@ -227,7 +227,7 @@ the column names in `values`: the handle quotes them.
 | `t:delete(id)` | removes the row | whether a row was removed |
 | `t:count(where?)` | counts rows, all or those matching a SQL condition | an `integer` |
 
-```lua
+```luau
 local scores = db:table("scores")
 local id = scores:set(nil, { player = "ExamplePlayer", points = 3 })
 scores:set(id, { points = 4 })
@@ -241,7 +241,7 @@ Calls `callback(event, rows)` after rows of the table changed, and returns a fun
 it. Any change counts that would set off a [SQL Trigger](README.md#sql-trigger) gate: from the
 gates, from your mod, and from other mods.
 
-```lua
+```luau
 local stop = db:table("scores"):onChange(function(event, rows)
     for _, row in rows do
         if event == "insert" then
@@ -293,7 +293,7 @@ that were waiting.
 
 Text with several statements separated by semicolons runs them in order, as SQLite does:
 
-```lua
+```luau
 local res = db:exec([[
     BEGIN;
     UPDATE scores SET points = points - 5 WHERE player = 'ExampleOne';
@@ -328,7 +328,7 @@ print(#res.results, res.rows[1].player) -- 5 statements; the last one's rows
 `?32766` as in SQLite. Its string keys fill `:name`, `@name` and `$name`, keyed with or
 without the sign:
 
-```lua
+```luau
 db:exec("UPDATE scores SET points = points + :n WHERE player = :p", { n = 1, p = "ExamplePlayer" })
 ```
 
@@ -414,7 +414,7 @@ on the same levels, so they mix.
 
 ### Transaction statements
 
-```lua
+```luau
 db:exec("BEGIN")
 db:exec("UPDATE scores SET points = points - ? WHERE player = ?", { 5, "ExampleOne" })
 db:exec("SAVEPOINT bonus")
@@ -461,7 +461,7 @@ Runs `fn(db)` with every statement it runs on `db` in one transaction. When `fn`
 the transaction commits and `transaction` returns what `fn` returned. When `fn` raises,
 every change is undone and `transaction` raises the same error.
 
-```lua
+```luau
 db:transaction(function(db)
     db:exec("UPDATE scores SET points = points - ? WHERE player = ?", { 5, "ExampleOne" })
     db:exec("UPDATE scores SET points = points + ? WHERE player = ?", { 5, "ExampleTwo" })
@@ -1121,7 +1121,7 @@ UPDATE scores SET points = points * 2 WHERE team = 'red' RETURNING player, point
 DELETE FROM scores WHERE points = 0 RETURNING player, rowid
 ```
 
-```lua
+```luau
 local res = db:exec("INSERT INTO scores (player) VALUES (?) RETURNING id", { "ExampleFive" })
 print(res.rows[1].id)
 ```
@@ -1572,7 +1572,7 @@ name can't be empty.
 `Sql.quoteName(name)` returns `name` in double quotes with each `"` inside doubled, so
 any text can be joined into SQL as a name:
 
-```lua
+```luau
 local t = Sql.quoteName('my "table"') -- "my ""table"""
 db:exec("CREATE TABLE " .. t .. " (id INTEGER PRIMARY KEY, note TEXT)")
 db:exec("INSERT INTO " .. t .. " (note) VALUES (?)", { playerText })

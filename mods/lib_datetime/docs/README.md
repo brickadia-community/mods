@@ -55,7 +55,7 @@ Add lib_datetime to your `bundle.json` dependencies, so the game loads it before
 Require its API once, at the top of your `server/server.luau` (see
 [Use other mods](https://mods.brickadia.dev/modding/dependencies.html)):
 
-```lua
+```luau
 local Lib = require("@lib_datetime/server/api")
 local Time, Cron = Lib.Time, Lib.Cron
 

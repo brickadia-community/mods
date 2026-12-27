@@ -17,7 +17,7 @@ This places a mod gate and a base Add gate high above the world, wires them, pul
 gate, and checks what the Add gate reads. It runs in a task, since a console eval can't
 wait for ticks.
 
-```lua
+```luau
 local Test = require("@lib_helpers/server/test")
 local rig = Test.rig(60000)
 local place, wire = rig.place, rig.wire
@@ -91,7 +91,7 @@ A stand-in gate component. Reads and writes go to the `fields` table. Returns th
 and a `counts` table: `counts.exec` counts writes of `ExecOut = true` and `counts.busy`
 writes of `Busy = true`.
 
-```lua
+```luau
 local gate, counts = Test.stand({ Input = "abc", Failed = false })
 myGate.run(gate)
 assert(counts.exec == 1, "Exec Out fires once")
@@ -139,7 +139,7 @@ A generator for case `i` of a suite. The same `seed` and `i` give the same value
 run, whatever other cases ran, so any range of cases can run in an eval of its own and a
 failure names a case that can run again by itself:
 
-```lua
+```luau
 for i = from, to do
     local r = Test.seeded(20270115, i)
     local s = r.bytes(r.int(0, 300))
@@ -164,7 +164,7 @@ steps, so it covers ranges up to 2^42.
 For checks that read as sentences, in the style of Jest. A mod's in-game tests get them on
 the run that [`Helpers.test`](api.md#tests) passes in:
 
-```lua
+```luau
 -- server/tests/init.luau
 return function(T)
     local describe, it, expect = T.describe, T.it, T.expect
@@ -191,7 +191,7 @@ end
 `it`s. A console eval makes a run of its own with `Test.new()` and ends with the control's
 `report`, which prints `3 passed, 0 failed`:
 
-```lua
+```luau
 local Test = require("@lib_helpers/server/test")
 local T, control = Test.new()
 T.it("adds", function()
@@ -239,7 +239,7 @@ is, such as one that needs a world built for it. The summary says how many were 
 in `my_mod: 12 passed, 0 failed, 1 skipped in 40 ms`, and lists each one under the
 failures as `skipped <describe path> > <name>: <reason>`:
 
-```lua
+```luau
 local cars = findTestCars()
 if #cars == 0 then
     T.skip("the train runs", "load world my_test_world and run them again")
@@ -299,7 +299,7 @@ The time between two of those points runs whole too. A slow `it`, or a long stre
 part of a long loop of checks in a `describe` of its own. A part can do its work in the
 `describe` and check the results after it, so the checks keep their names:
 
-```lua
+```luau
 for _, case in CASES do
     local got
     T.describe(case.name, function()

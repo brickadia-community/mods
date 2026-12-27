@@ -49,7 +49,7 @@ Add json to your `bundle.json` dependencies, so the game loads it before your mo
 Require its API once, at the top of your `server/server.luau` (see
 [Use other mods](https://mods.brickadia.dev/modding/dependencies.html)):
 
-```lua
+```luau
 local Json = require("@json/server/api")
 local data = Json.decode('{"players": [{"name": "ExamplePlayer", "score": 12}, {"name": "Other", "score": 3}]}')
 print(data.players[1].name, #data.players) --> ExamplePlayer	2
@@ -59,7 +59,7 @@ print(Json.encode({ name = "ExamplePlayer", tags = { "a", "b" } })) --> {"name":
 
 In the define stage, require the same API in your `define.luau` or `updates.luau`:
 
-```lua
+```luau
 local Json = require("@json/server/api")
 ```
 

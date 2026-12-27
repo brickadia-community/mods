@@ -8,7 +8,7 @@ the ground of a running world. To make a kind of ground of your own, see
 
 ## Find the ground
 
-```lua
+```luau
 --!strict
 local DOWN = Vector3(0, 0, -1)
 
@@ -40,7 +40,7 @@ players far away, wait for it there too, or they fall.
 
 ## Dig, paint, and flatten
 
-```lua
+```luau
 --!strict
 local function dig(at: Vector3, radius: number)
     local brush = TerrainEditor()
@@ -72,7 +72,7 @@ end
 radius of 200, only the middle 80 units or so are, and the rest slopes off. For a larger flat area, put
 several next to each other, half a radius apart:
 
-```lua
+```luau
 --!strict
 local function flatten(at: Vector3, radius: number)
     local brush = TerrainEditor()
@@ -102,7 +102,7 @@ whether the trunk is still there, and dig again.
 
 ### Put it back
 
-```lua
+```luau
 if Terrain.world and Terrain.world.hasEdits then
     Terrain.world:ClearEdits()
 end

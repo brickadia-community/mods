@@ -22,7 +22,7 @@ code uses. Calls into it cost the same as calls inside your own mod.
 
 Use `@<mod_id>/path/to/file` without `.luau`:
 
-```lua
+```luau
 local Text = require("@my_lib/server/text")
 local Tuning = require("@my_lib/shared/tuning")
 ```
@@ -42,7 +42,7 @@ local Tuning = require("@my_lib/shared/tuning")
 
 `require` gives your editor the types of everything in the table that the file returns:
 
-```lua
+```luau
 local Text = require("@my_lib/server/api")
 Text.shout("hi") -- known to take a string and return a string
 ```
@@ -50,7 +50,7 @@ Text.shout("hi") -- known to take a string and return a string
 To name a type of your own in another file, declare it with `export type`. Use it through the
 name you gave the required file:
 
-```lua
+```luau
 -- my_lib/server/shapes.luau
 --!strict
 export type Box = { width: number, height: number }
@@ -64,7 +64,7 @@ end
 return Shapes
 ```
 
-```lua
+```luau
 -- my_lib/server/server.luau
 --!strict
 local Shapes = require("./shapes")
@@ -78,7 +78,7 @@ print(Shapes.area(door)) --> 32
 - A file that only passes another one on, such as `return require("./shapes")`, passes on its
   functions but not its named types. Export each type again:
 
-  ```lua
+  ```luau
   --!strict
   local Shapes = require("./shapes")
   export type Box = Shapes.Box
@@ -114,7 +114,7 @@ You can't assign to a required table, so to change what another mod's function d
 a key of it that holds a function, and `make` gets the previous function and returns the new
 one:
 
-```lua
+```luau
 local Text = require("@my_lib/server/api")
 
 Wrap(Text, "shout", function(parent)
@@ -126,7 +126,7 @@ end)
 
 A library's API works the same way. This makes every `json.encode` call indent its output:
 
-```lua
+```luau
 local Json = require("@json/server/api")
 
 Wrap(Json, "encode", function(parent)
@@ -155,7 +155,7 @@ end)
 
 `my_lib/server/text.luau` is an ordinary module:
 
-```lua
+```luau
 --!strict
 local Text = {}
 
@@ -168,7 +168,7 @@ return Text
 
 `my_lib/server/api.luau` is the one module other mods require:
 
-```lua
+```luau
 --!strict
 -- The Lua API other mods require as "@my_lib/server/api".
 return require("./text")
@@ -176,7 +176,7 @@ return require("./text")
 
 `my_lib/server/server.luau` loads it at startup, so it runs as part of `my_lib`:
 
-```lua
+```luau
 --!strict
 require("./api")
 ```
@@ -192,7 +192,7 @@ The `bundle.json` of `my_mod`, which uses it, depends on the library:
 
 `my_mod/server/server.luau`:
 
-```lua
+```luau
 --!strict
 local Text = require("@my_lib/server/api")
 print(Text.shout("hello")) --> HELLO!
@@ -201,7 +201,7 @@ print(Text.shout("hello")) --> HELLO!
 The define stage works the same way. `my_lib/define/shapes.luau` returns a table, and
 `my_mod/define/define.luau` requires it:
 
-```lua
+```luau
 --!strict
 local Shapes = require("@my_lib/define/shapes")
 print("area", Shapes.area(3, 4)) --> area	12
@@ -212,7 +212,7 @@ print("area", Shapes.area(3, 4)) --> area	12
 When a dependency is `Optional` and the world doesn't load that mod, `require` raises an
 error. Catch it with `pcall`:
 
-```lua
+```luau
 local ok, Text = pcall(require, "@my_lib/server/api")
 if not ok then
     Text = nil
@@ -222,7 +222,7 @@ end
 Your editor doesn't know the types of what `pcall` returns. To get them, take the type from a
 plain `require`. It is only read by the editor, so it doesn't fail when the mod isn't there:
 
-```lua
+```luau
 type TextApi = typeof(require("@my_lib/server/api"))
 
 local ok, found = pcall(require, "@my_lib/server/api")
@@ -267,7 +267,7 @@ for a mod.
   time it runs, so that code holding the table reaches a module that a hot reload updated in
   place, export a small function under each name that does the lookup:
 
-  ```lua
+  ```luau
   local Text = require("./text")
   local Api = {}
   for name, v in Text do

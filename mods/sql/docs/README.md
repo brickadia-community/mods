@@ -94,7 +94,7 @@ Other mods run SQL with the same engine, on the same tables, through the [Lua AP
 2. Require its API once, at the top of your `server/server.luau` (see
    [Use other mods](../../../docs/modding/dependencies.md#4-call-its-lua-functions)):
 
-   ```lua
+   ```luau
    local Sql = require("@sql/server/api")
 
    local db = Sql.memory() -- tables in Lua memory, for scratch data
@@ -107,7 +107,7 @@ Other mods run SQL with the same engine, on the same tables, through the [Lua AP
 3. To use the tables a player built, give your gate a `Component` input for a SQL Database
    gate's **Database** output, and attach to it when the gate runs:
 
-   ```lua
+   ```luau
    local Leaderboard = assert(Content.Component.Get("my_mod:leaderboard"))
 
    Leaderboard.Execute:Intercept(function(event)

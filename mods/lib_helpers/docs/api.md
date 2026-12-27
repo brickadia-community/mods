@@ -100,7 +100,7 @@ A gate is a table:
 
 Each port is a call from `define/spec`, which names its direction and kind:
 
-```lua
+```luau
 local Spec = require("@lib_helpers/define/spec")
 local In, Out = Spec.In, Spec.Out
 
@@ -149,7 +149,7 @@ couldn't be written to Error`. A boolean output named `Busy` is true while a
 
 ### Gate definer
 
-```lua
+```luau
 local Gates = require("@lib_helpers/define/gates")
 ```
 
@@ -306,7 +306,7 @@ task. There it waits for time with `run:wait()` and does its work in slices with
 `run:slice(fn)`, so the work counts in the runner's share, charged to the gate's owner,
 like a call.
 
-```lua
+```luau
 local kit
 kit = Helpers.gates({
     mod = "my_mod",
@@ -441,7 +441,7 @@ isn't UTF-8 to a string field fails, so pass text that echoes user input (an err
 that quotes it, say) through this first. The gate runner does it for **Error** and for every
 string output.
 
-```lua
+```luau
 print(Helpers.fieldText("ok"))                           --> ok
 print(#Helpers.fieldText("ok" .. string.char(255)))      --> 5 (U+FFFD is 3 bytes)
 ```
@@ -452,7 +452,7 @@ Whether a string field takes `s` as it is: a string with no null character, vali
 no encoded surrogate. The length isn't checked: a longer text is cut, not refused. Use it to
 fail with a reason of your own; `fieldText` instead mends the text.
 
-```lua
+```luau
 if not Helpers.isFieldText(name) then
     return nil, "Name must be UTF-8 text without null characters"
 end
@@ -478,7 +478,7 @@ Each takes any field value and never fails. For text, `str` turns any value into
 Whether `v` is a finite number: an integer, or a number that is neither NaN nor an
 infinity. A number field only takes a finite number, so check a result before writing it.
 
-```lua
+```luau
 local mean = sum / count
 c.Mean = if Helpers.isFinite(mean) then mean else 0
 ```
@@ -490,7 +490,7 @@ inclusive): an integer, or a finite number with no fraction. Anything else, nume
 included, gives `nil`. Unlike `int`, it doesn't round, so use it to check an argument rather
 than to read a field.
 
-```lua
+```luau
 local function repeatText(text, times)
     local n = Helpers.whole(times, 0, 1000)
     if not n then
@@ -512,7 +512,7 @@ The type name of component `c`, such as `"MapVar"` or `"my_mod:my_gate"`, or `ni
 can't be read. A deleted component tests false in `if c then`, so check what you were given
 with this instead.
 
-```lua
+```luau
 local target = c.Target -- a Component input
 if Helpers.typeName(target) ~= "MapVar" then
     return false, "Target must be a Map Var"
@@ -537,7 +537,7 @@ is the check for text that goes on to a Lua table or a variable rather than a fi
 `n` bytes or fewer comes back as it is, without the suffix. `string.sub` cuts in the middle
 of a character, and a field then refuses the text.
 
-```lua
+```luau
 print(Helpers.cut("naïve café", 8, "..."))   --> naïv...
 print(Helpers.cut("short", 8, "..."))        --> short
 ```
@@ -547,7 +547,7 @@ print(Helpers.cut("short", 8, "..."))        --> short
 `s` quoted for a message (`string.format`'s `%q`) and cut to `n` bytes (default 40) with
 `...`, so an error can show what it was given without echoing a whole 32 KB input.
 
-```lua
+```luau
 error("Not a color: " .. Helpers.snippet(text), 0) --> Not a color: "#12345z"
 ```
 
@@ -563,7 +563,7 @@ inside the text, which a player can type.
 Put `%%` in the set so that `%` itself is encoded. The bytes are looked up in a table, so
 this is much quicker than `string.gsub` with a function.
 
-```lua
+```luau
 -- a URI component, as JavaScript's encodeURIComponent writes it
 print(Helpers.percentEncode("a b&c/é", "[^%w%-_%.~!*'()]")) --> a%20b%26c%2F%C3%A9
 -- text that can sit between commas in a line of your own format
@@ -575,7 +575,7 @@ print(Helpers.percentEncode("x,y%z", "[%%,%c]"))           --> x%2Cy%25z
 `s` with each `%XX` (either case) read back as its byte. Other text, including a `%` not
 followed by two hex digits, stays as it is; with `strict` such a `%` gives `nil` instead.
 
-```lua
+```luau
 print(Helpers.percentDecode("x%2Cy%25z"))  --> x,y%z
 print(Helpers.percentDecode("100%", true)) --> nil
 ```
@@ -587,7 +587,7 @@ display shows them instead of reading them as markup. Use it on text a player wr
 name, before you put it between tags of your own. To shorten the text too, cut it first: a cut
 could split an `&lt;`. Escaping text twice does no harm.
 
-```lua
+```luau
 print(Helpers.escapeMarkup("<b>Example_Player</>")) --> &lt;b&gt;Example&und;Player&lt;/&gt;
 ```
 
@@ -604,7 +604,7 @@ return strings; decoders return strings, or `nil` for malformed text. lib_crypto
 Lowercase hex, two digits per byte, and back. `unhex` takes either case and gives `nil` for
 an odd length or any other character.
 
-```lua
+```luau
 print(Helpers.hex("hi"), Helpers.unhex("6869"), Helpers.unhex("68 69")) --> 6869	hi	nil
 ```
 
@@ -625,7 +625,7 @@ the unused low bits of the last character must be zero.
 | `loose` | boolean? | The text ends at its first `=` (what follows is ignored), padding isn't needed and the unused bits may hold anything. A character outside the alphabet, or a length that leaves one character over, still gives `nil`. This is how jq and most command-line tools read base64. |
 | `buffer` | boolean? | Gives the bytes as a buffer, without a copy into a string. |
 
-```lua
+```luau
 print(Helpers.base64("hi"), Helpers.base64("hi", { url = true }))  --> aGk=	aGk
 print(Helpers.unbase64("aGk"))                                     --> nil (no padding)
 print(Helpers.unbase64("aGk", { loose = true }))                   --> hi
@@ -655,7 +655,7 @@ An entry bigger than the whole cap isn't kept, so one huge input can't push out 
 | `cache:count(): number` | How many entries it holds. |
 | `cache:bytes(): number` | Their sizes added up. |
 
-```lua
+```luau
 -- parsed recipes by their text: at most 256, and 64 KB of text in all
 local parsed = Helpers.cache({ count = 256, bytes = 65536, lru = true })
 
@@ -695,7 +695,7 @@ entry made. Keys that aren't game objects (Lua tables, say) are never dropped by
 
 Iterate it with `for c, value in map do`. A map is a [handle](#handles).
 
-```lua
+```luau
 local states = Helpers.componentMap({ onDrop = function(c, st)
     task.cancel(st.task)
 end })
@@ -714,7 +714,7 @@ end
 
 How many keys table `t` has, which `#` doesn't tell for a map.
 
-```lua
+```luau
 print(Helpers.count({ a = 1, b = 2, [10] = 3 })) --> 3
 ```
 
@@ -765,7 +765,7 @@ those four methods.
 An error in `fn` is logged once and then only counted for a while, where one in a
 `task.every` fills the log. A loop that needs nothing more is one line:
 
-```lua
+```luau
 Helpers.ticker(updateScores, { every = 0.5 }):start()
 ```
 
@@ -833,7 +833,7 @@ and the error raised again.
 
 Whether the share found no time on the tick before, so it goes first on this one.
 
-```lua
+```luau
 local share = Helpers.share("my_mod:sweep", { seconds = 0.002 })
 local queue = {}
 
@@ -860,7 +860,7 @@ within `limit`, and whether it is the first call past it this tick (to report th
 once). Keys are held weakly; `nil` is a key too. A counter is a [handle](#handles) with
 that one method.
 
-```lua
+```luau
 local counter = Helpers.perTick(2000)
 local within, first = counter:take(display)
 if not within then
@@ -921,7 +921,7 @@ restricted owner while limits apply. Without limits nothing is restricted, PUBLI
 Use it for limits the game's `restrictedMin` and `restrictedMax` can't express, such as the
 length of a text input:
 
-```lua
+```luau
 if #filter > 4096 and Helpers.restricted(c) then
     return false, "Filter is at most 4,096 bytes for owners without the Bypass Applicator Limits permission"
 end
@@ -936,7 +936,7 @@ prefab pastes always are.
 `restricted` when `x`'s owner is restricted, else `normal`: the limits for one run. `x` and
 `options` are as in `Helpers.restricted`.
 
-```lua
+```luau
 local LIMITS = { maxSteps = 100000 }
 local RESTRICTED_LIMITS = { maxSteps = 20000 }
 
@@ -980,7 +980,7 @@ host has added it; the table gives their defaults.
 Any other name gives `nil`. A mod can use it to follow a setting with a cap of its own, such
 as the runner's `maxOwnerRunning` as a function.
 
-```lua
+```luau
 print(Helpers.setting("ownerWaiting")) --> 512
 ```
 
@@ -990,7 +990,7 @@ Reads a game rule: a set of values a host adds to the game mode and sets in Edit
 the rule in your define stage with lib_helpers' rule definer, from a module both stages
 require:
 
-```lua
+```luau
 -- define/limits_rule.luau
 return {
     name = "Example Limits",
@@ -1029,7 +1029,7 @@ another type than its default gives the default, and an integer comes back as a 
 number. The rule is looked up at most every half second; until then the function returns
 the same frozen table. Calling it with `true` looks the rule up at once.
 
-```lua
+```luau
 local limits = Helpers.rule("example:limits", require("../define/limits_rule").fields)
 print(limits().steps) --> 10000, until a host adds the rule and changes Steps Per Run
 ```
@@ -1059,7 +1059,7 @@ The charges of a removed gate are released by a sweep that runs a little once pe
 over every gate when a charge doesn't fit, so a mod only releases what it lets go of while
 the gate stays.
 
-```lua
+```luau
 local quota = Helpers.quota("my_mod")
 local ok, why = quota:set(c, #text)
 if not ok then
@@ -1080,7 +1080,7 @@ frozen values, or handles: the value outlives the build that made it. A reload o
 lib_helpers itself starts the kept values over. A key that isn't a string, a `make` that
 isn't a function, or one that gives `nil` raises.
 
-```lua
+```luau
 -- one NULL for every build of the mod
 local NULL = Helpers.keep("my_mod:null", function()
     return table.freeze(setmetatable({}, table.freeze({ __tostring = function()
@@ -1098,7 +1098,7 @@ that hooks things and may run again, or for hooks that end with something, such 
 returns it. `hooks:disconnect()` disconnects every hook in the list and empties it. A list is
 a [handle](#handles).
 
-```lua
+```luau
 local hooks = Helpers.hooks()
 
 local function start()
@@ -1123,7 +1123,7 @@ Sends `text` to every player's chat with its markup, which `announce` shows as p
 writes nothing in the log. Escape text that players wrote with
 [`escapeMarkup`](#helpersescapemarkups-string).
 
-```lua
+```luau
 local name = Helpers.escapeMarkup(player.displayName)
 Helpers.messageAll(`<color="ff0">{name}</> won the round`)
 ```
@@ -1134,7 +1134,7 @@ The API of an optional dependency, or `nil` when the world doesn't load that mod
 the results of `pcall(require, path)`, called in your own module: `require` resolves the
 path against the module that calls it, and the dependency must be in your `bundle.json`.
 
-```lua
+```luau
 local Regex = Helpers.optional(pcall(require, "@regex/server/api"))
 if Regex then
     print(Regex.new("b+", ""):exec("abbbc")[0]) --> bbb
@@ -1147,7 +1147,7 @@ Whether `err` is the error a recursion too deep for Luau raises ("stack overflow
 stack overflow" through a metamethod or a C function). A parser for nested input can catch
 it with `pcall` and fail with a reason of its own.
 
-```lua
+```luau
 local ok, tree = pcall(parseNested, text) -- your own recursive parser
 if not ok then
     error(if Helpers.isStackOverflow(tree) then "Input nests too deeply" else tree, 0)
@@ -1172,7 +1172,7 @@ the next time it prints, the line ends `(and <n> more times)`.
 Each mod can register in-game tests, and a `$` line in chat runs them. A global set in one
 `$` line lasts until the next world load:
 
-```lua
+```luau
 $ require("@lib_helpers/server/api").test("json")
 $ H = require("@lib_helpers/server/api")
 $ H.test("json")
@@ -1191,7 +1191,7 @@ adds its tests. Writing them is under [Test helpers](testing.md): the run a mod'
 Registers a mod's tests. `load` is called each time they run and returns the tests
 function; put the call in the mod's `server.luau`:
 
-```lua
+```luau
 Helpers.addTests("my_mod", function()
     return require("./tests")
 end)
@@ -1202,7 +1202,7 @@ end)
 the default 60 seconds; the tests function gets it as `options.timeout`. A run's own
 `timeout` still wins:
 
-```lua
+```luau
 Helpers.addTests("my_mod_long", function()
     return require("./tests/long")
 end, { timeout = 1200 })
@@ -1212,7 +1212,7 @@ end, { timeout = 1200 })
 a world built for them or take minutes. `Helpers.test` still runs them, and so does
 `Helpers.testAll` when its `extra` names them:
 
-```lua
+```luau
 Helpers.addTests("my_mod_world", function()
     return require("./tests/world")
 end, { timeout = 900, all = false })

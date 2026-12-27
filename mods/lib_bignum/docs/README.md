@@ -343,7 +343,7 @@ Add lib_bignum to your `bundle.json` dependencies, so the game loads it before y
 Require its API once, at the top of your `server/server.luau` (see
 [Use other mods](https://mods.brickadia.dev/modding/dependencies.html)):
 
-```lua
+```luau
 local BigNum = require("@lib_bignum/server/api")
 local Big, Num, Format, Idle = BigNum.Big, BigNum.Num, BigNum.Format, BigNum.Idle
 
@@ -363,7 +363,7 @@ Vars the way the gates do (see the [Lua API](api.md#var)).
 
 Run the in-game tests from chat with a `$` line:
 
-```lua
+```luau
 $ require("@lib_helpers/server/api").test("lib_bignum")
 ```
 

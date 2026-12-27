@@ -14,7 +14,7 @@ buffers and results are raw byte strings, so turn them into text with `Crypto.he
 
 From your own mod (see [Use it from your mod](#use-it-from-your-mod) for the setup):
 
-```lua
+```luau
 local Crypto = require("@lib_crypto/server/api")
 
 print(Crypto.hex(Crypto.sha256("abc")))
@@ -42,7 +42,7 @@ The [API page](api.md) lists every function.
 2. Require its API once, at the top of your `server/server.luau` (see
    [Use other mods](../../../docs/modding/dependencies.md#4-call-its-lua-functions)):
 
-   ```lua
+   ```luau
    local Crypto = require("@lib_crypto/server/api")
    print(Crypto.hex(Crypto.sha256("abc"))) --> ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad
    print(Crypto.base64url.encode(Crypto.hmac("sha256", "key", "message"))) --> bp7ym3X__Ft6uuUn1Y_a2y_kLnIZARl2kXNDBl9Y7Uo

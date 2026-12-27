@@ -2,7 +2,7 @@
 
 Require the API as [Use it from your mod](README.md#use-it-from-your-mod) shows:
 
-```lua
+```luau
 local Pack = require("@lib_pack/server/api")
 ```
 
@@ -20,7 +20,7 @@ such as lib_crypto's `Crypto.hex`.
   number from 0 to 9, data that isn't a string or a buffer, an unknown option, or a negative
   `maxBytes`.
 
-```lua
+```luau
 print(Pack.zlib.decompress("not zlib")) --> nil	incorrect header check
 print(pcall(Pack.zlib.compress, "x", 12)) --> false	Pack.zlib.compress: level must be a whole number from 0 to 9
 ```
@@ -54,7 +54,7 @@ it, so a zip bomb costs no more than its limit. It defaults to, and can't be ove
 | `Pack.inflate(data, maxBytes?)` | The data raw DEFLATE holds. |
 | `Pack.decompress(data, maxBytes?)` | gzip or zlib, told apart by the first two bytes. |
 
-```lua
+```luau
 local z = Pack.zlib.compress("hello hello hello hello", 9)
 print(#z, hex(z)) --> 15	78dacb48cdc9c957c02001680308b1
 print(Pack.zlib.decompress(z)) --> hello hello hello hello
@@ -111,7 +111,7 @@ Decoding gives strings for str and bin, `Pack.null` for nil, `Pack.array` and `P
 tables (the map keeps the key order it was read in), and `Pack.ext` values for extensions.
 A map that has the same key twice, or a NaN key, fails.
 
-```lua
+```luau
 print(hex(Pack.msgpack.encode({ name = "ExamplePlayer", score = 12 })))
 --> 82a46e616d65ad4578616d706c65506c61796572a573636f72650c
 print(hex(Pack.msgpack.encode({ 1, 2.5, "x", true, Pack.null }))) --> 9501ca40200000a178c3c0
@@ -143,7 +143,7 @@ up to 2,048: `Pack.msgpack.decode("\xcf\xff\xff\xff\xff\xff\xff\xff\xff")` gives
 its shortest form, and `Pack.msgpack.readTimestamp(ext)` returns its seconds and
 nanoseconds, or `nil` and a message.
 
-```lua
+```luau
 local ts = Pack.msgpack.timestamp(1800000000, 500)
 print(hex(Pack.msgpack.encode(ts))) --> d7ff000007d06b49d200
 print(Pack.msgpack.readTimestamp(Pack.msgpack.decode(Pack.msgpack.encode(ts)))) --> 1800000000	500
@@ -167,7 +167,7 @@ UTF-8. Options:
 | `Pack.cbor.simple(n)` | A simple value, 0 to 19 or 32 to 255. |
 | `Pack.cbor.undefined` | The undefined value. |
 
-```lua
+```luau
 print(hex(Pack.cbor.encode({ a = 1, b = { 2, 3 } }))) --> a26161016162820203
 print(hex(Pack.cbor.encode(1.5))) --> f93e00
 print(hex(Pack.cbor.encode(Pack.cbor.tag(1, 1363896240)))) --> c11a514b67b0
@@ -187,7 +187,7 @@ Bignums (tags 2 and 3) come back as tags around their bytes.
 5 characters for every 4 bytes. `Pack.z85.decode(text)` reads it back; the text's length
 must be a multiple of 5.
 
-```lua
+```luau
 print(Pack.z85.encode("lib_pack")) --> y?Wu=Aa9l(
 print(Pack.z85.encode("abc")) --> nil	Z85 needs a multiple of 4 bytes, got 3
 ```
@@ -198,7 +198,7 @@ print(Pack.z85.encode("abc")) --> nil	Z85 needs a multiple of 4 bytes, got 3
 `Pack.base64url.decode` are lib_crypto's (see its [Lua API](../../lib_crypto/docs/api.md)),
 here so one library covers every encoding.
 
-```lua
+```luau
 print(Pack.base64.encode("hi"), Pack.base64url.encode("\xfb\xff"), Pack.base64.decode("aGk=")) --> aGk=	-_8	hi
 ```
 
@@ -211,7 +211,7 @@ print(Pack.base64.encode("hi"), Pack.base64url.encode("\xfb\xff"), Pack.base64.d
 | `Pack.packText(value, level?, z85?)` | `value` as typed MessagePack with game values, compressed as `compressText` does. |
 | `Pack.unpackText(text, maxBytes?)` | The value packed text holds. Also reads base64 MessagePack that isn't compressed. |
 
-```lua
+```luau
 print(Pack.compressText("hello hello hello hello", 9)) --> eNrLSM3JyVfAIAFoAwix
 print(Pack.compressText("hello hello hello hello", 9, true)) --> C?Qti=b[7eZ-SU>0%(di
 print(Pack.decompressText("C?Qti=b[7eZ-SU>0%(di")) --> hello hello hello hello
@@ -237,7 +237,7 @@ Fields: `Pack.float(n).value`, `Pack.bytes(s).value`, `Pack.ext(t, d).type` and 
 a tag's `.tag` and `.value`, a simple value's `.value`. These are frozen. The constructors
 raise for wrong arguments, such as `Pack.cbor.simple: expected 0 to 19 or 32 to 255`.
 
-```lua
+```luau
 print(Pack.equal(Pack.msgpack.decode(Pack.msgpack.encode({ 1, 2 })), { 1, 2 })) --> true
 ```
 
@@ -248,7 +248,7 @@ slice of the tick, and when the slice is used up it waits for the next tick with
 `task.wait()` and goes on. The call returns when the work is done, so the code reads as if
 it ran at once, and the server keeps ticking:
 
-```lua
+```luau
 task.spawn(function()
     local log = string.rep("ExamplePlayer joined the game. ", 20000)
     local z = Pack.zlib.compress(log, 9)
@@ -304,7 +304,7 @@ checks the arguments at once, raising as the plain call would, and returns a job
 | `job.result` | The result, once it finished and worked. |
 | `job.error` | The message, once it finished and failed. |
 
-```lua
+```luau
 local job = Pack.job(Pack.zlib.compress, string.rep("abcdefgh", 100000), 9)
 local steps = 1
 while not job:step() do

@@ -51,7 +51,7 @@ tests run.
 The mod depends on [lib_helpers](../mods/lib_helpers/README.md). `server/tests/init.luau`
 returns a function that takes a test run and runs every check with it:
 
-```lua
+```luau
 --!strict
 -- server/tests/init.luau: my_mod's in-game tests.
 local MyMod = require("./my_mod")
@@ -77,7 +77,7 @@ reach `server/`.
 
 Then register the tests in `server/server.luau`:
 
-```lua
+```luau
 local Helpers = require("@lib_helpers/server/api")
 
 Helpers.addTests("my_mod", function()
@@ -95,7 +95,7 @@ It is a new run each time, so a second run gives the same counts.
 The function runs as plain calls, which can't wait for later ticks. Checks that need a later
 tick go in `T.spawn(fn)`, a task the run waits for:
 
-```lua
+```luau
 T.spawn(function()
     task.wait()
     T.check("set on the next tick", MyMod.pending() == 0)
@@ -107,13 +107,13 @@ end)
 A line that starts with `$` runs Luau, and an expression's value shows in chat. To test every
 mod that has tests:
 
-```lua
+```luau
 $ require("@lib_helpers/server/api").testAll()
 ```
 
 To test one mod:
 
-```lua
+```luau
 $ require("@lib_helpers/server/api").test("my_mod")
 ```
 
@@ -125,7 +125,7 @@ slowest: add > adds 0.0 ms, add > adds negatives 0.0 ms
 The first failures follow the first line, as `describe > it: message`. A global set in one
 `$` line lasts until the next world load, so keep the API in one:
 
-```lua
+```luau
 $ H = require("@lib_helpers/server/api")
 $ H.test("my_mod")
 $ H.testAll()
@@ -158,7 +158,7 @@ warning.
   second. This function counts the visible bricks of a big build, and lets the game go on every 3
   milliseconds:
 
-  ```lua
+  ```luau
   --!strict
   local function countVisible()
       local world = Game.globalGrid

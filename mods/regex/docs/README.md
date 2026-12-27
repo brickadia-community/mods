@@ -45,7 +45,7 @@ Add regex to your `bundle.json` dependencies, so the game loads it before your m
 Require its API once, at the top of your `server/server.luau` (see
 [Use other mods](https://mods.brickadia.dev/modding/dependencies.html)):
 
-```lua
+```luau
 local Regex = require("@regex/server/api")
 print(Regex.replace("1-2 and 3-4", Regex.new("(\\d+)-(\\d+)", "g"), "$2-$1")) --> 2-1 and 4-3	2
 print(Regex.new("^a+$", ""):test("aaa")) --> true

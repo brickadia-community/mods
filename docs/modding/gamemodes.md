@@ -92,7 +92,7 @@ folder is only where a world gets it from:
 Your scripts run in every world that loads the mod, whichever mode is on. Look for your game rule to know
 whether it's yours:
 
-```lua
+```luau
 --!strict
 local rule = assert(Content.GameRule.Get("my_mod:settings"))
 local on = false
@@ -131,7 +131,7 @@ The game can run the rounds for you. A script says who won, and the next round s
 short wait. The Rounds rule makes several rounds into one match. Without it, each round is a match of its
 own, and the round number stays at 1.
 
-```lua
+```luau
 --!strict
 local function win(team: Team)
     if GameMode.isRunning and not GameMode.isRoundTransition then
@@ -177,7 +177,7 @@ grid your mode has placed so far. The next time the world loads, they are back, 
 know them. Delete them before the first round. Pieces that a script places have no owner, and if you
 also make them indestructible, you can tell them from what players built:
 
-```lua
+```luau
 --!strict
 local function clearSaved()
     local world = Game.globalGrid
@@ -201,7 +201,7 @@ Call it once, after `Game.Loaded`. Make sure that your map has no such bricks of
 
 ### Teams
 
-```lua
+```luau
 --!strict
 local function split()
     local red, blue = GameMode.Team("Red"), GameMode.Team("Blue")
@@ -223,7 +223,7 @@ end
 
 To choose for yourself who can hurt whom, cancel the damage:
 
-```lua
+```luau
 --!strict
 Character.Damage:Intercept(function(ev)
     local hurt: any = ev.entity
@@ -239,7 +239,7 @@ end)
 `#Game.Players()` counts everyone on the server, also those who build or only watch. If something depends
 on how many play, such as votes, team sizes, or when to start, count the ones who do:
 
-```lua
+```luau
 --!strict
 local function playing(): { Character }
     local out = {}
@@ -273,7 +273,7 @@ then.
 
 A rule on each team hides the messages about who died, for a mode where a lot dies:
 
-```lua
+```luau
 --!strict
 local noFeed = assert(Content.GameRule.Get("BRGameModeTeamRule_RestrictedDeathNotifications"))
 
@@ -318,7 +318,7 @@ not into the ground:
 Numbers that feel right alone are wrong with 5 players, and wrong again with 30. Keep them all in one
 module, with functions to change them, and you can try new ones without a reload:
 
-```lua
+```luau
 --!strict
 -- server/tuning.luau
 local values: { [string]: number } = {
@@ -342,7 +342,7 @@ return setmetatable(api, {
 
 Your scripts read `Tuning.pointsToWin`. From chat, with the permission to run Luau:
 
-```lua
+```luau
 $ require("@my_mod/server/tuning").set("pointsToWin", 15)
 ```
 

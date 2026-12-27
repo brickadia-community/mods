@@ -356,7 +356,7 @@ to do belongs in a `/command`, where your code decides what they may do.
 lines, so the globals it sets can be called from chat. Save this as
 `Saved/Luau/helpers.luau`:
 
-```lua
+```luau
 -- Helpers for $ lines in chat. Load them once with:
 --   br.Lua.ExecuteScript helpers.luau
 
@@ -464,7 +464,7 @@ To write it yourself, [create a mod](../modding/create-a-mod.md) named
 `define/define.luau` declares each command. `name` is what players type after the `/`, and
 `fields` are its arguments, in order:
 
-```lua
+```luau
 Content.ChatCommand.Define("example_chat_commands:roll", {
     name = "roll",
     description = text("roll_desc", "Rolls dice and tells everyone the result."),
@@ -513,7 +513,7 @@ guide, in the API docs ([API docs](../modding/api-docs.md)), lists every option.
 `server/commands.luau` holds one function per command. Each takes the player and the parsed
 arguments, keyed by field name, and returns the reply and whether everyone should see it:
 
-```lua
+```luau
 local function roll(player: Player, args): (string, boolean?)
     local count = integer.tonumber(args.count)
     local sides = integer.tonumber(args.sides)
@@ -535,7 +535,7 @@ into a plain number first. The function doesn't check the numbers: the game alre
 `handle` turns such a function into a handler for the command's `Called` hook. A command run
 from the server console has no player, so it gets no reply:
 
-```lua
+```luau
 local function handle(run: (Player, any) -> (string, boolean?))
     return function(ev: ChatCommandCalledEvent)
         local player = ev.player
@@ -555,7 +555,7 @@ end
 `player:Message` sends a chat line only that player sees; `announce` sends it to everyone.
 `server/server.luau` hooks each one up to its command:
 
-```lua
+```luau
 --!strict
 
 local Commands = require("./commands")

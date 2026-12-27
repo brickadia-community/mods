@@ -108,7 +108,7 @@ Add lib_id to your `bundle.json` dependencies, so the game loads it before your 
 Require its API once, at the top of your `server/server.luau` (see
 [Use other mods](https://mods.brickadia.dev/modding/dependencies.html)):
 
-```lua
+```luau
 local Id = require("@lib_id/server/api")
 print(Id.uuid5("dns", "example.com")) --> cfbff0d1-9375-5685-968c-48ce8b15ae17
 print(Id.toUlid("01a3185c-5000-7d3a-9f12-3a4b5c6d7e8f")) --> 01MCC5RM00FMX9Y4HT9DE6TZMF

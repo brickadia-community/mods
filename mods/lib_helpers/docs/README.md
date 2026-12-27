@@ -71,7 +71,7 @@ even when a world lists only your mod, and `"order": "After"` runs it first:
 Then require its API, once, at the top of `server/server.luau` (see
 [Share code between mods](https://mods.brickadia.dev/modding/sharing-code.html)):
 
-```lua
+```luau
 local Helpers = require("@lib_helpers/server/api")
 print(Helpers.int("12.9"), Helpers.str(nil) == "", Helpers.FIELD_BYTES) --> 12	true	32768
 Helpers.logger()("ready") --> [my_mod] ready (the game puts your mod id on every line)
@@ -82,7 +82,7 @@ read and called but not changed.
 
 In the define stage, require the gate definer:
 
-```lua
+```luau
 local Gates = require("@lib_helpers/define/gates")
 ```
 
@@ -97,7 +97,7 @@ This one counts the words of a text and writes them into an Array Var.
 
 `my_words/define/gate_specs.luau`:
 
-```lua
+```luau
 --!strict
 local Spec = require("@lib_helpers/define/spec")
 local In, Out = Spec.In, Spec.Out
@@ -119,7 +119,7 @@ return {
 
 `my_words/define/define.luau`:
 
-```lua
+```luau
 --!strict
 local Gates = require("@lib_helpers/define/gates")
 
@@ -128,7 +128,7 @@ Gates.define("my_words", require("./gate_specs"), { category = "Text - Words" })
 
 `my_words/server/gates.luau`:
 
-```lua
+```luau
 local Helpers = require("@lib_helpers/server/api")
 
 local kit
@@ -155,7 +155,7 @@ kit:start()
 
 `my_words/server/server.luau`:
 
-```lua
+```luau
 require("./gates")
 ```
 
@@ -247,7 +247,7 @@ The memory limits apply only while Limit Restricted Owners is on.
 
 To see where the time goes, run this in the server console (Luau):
 
-```lua
+```luau
 return require("@lib_helpers/server/api").printStats()
 ```
 

@@ -4,7 +4,7 @@ Other mods require the API as `@lib_datetime/server/api` (see
 [Use it from your mod](README.md#use-it-from-your-mod)); scripts inside lib_datetime
 require `server/time.luau` and `server/cron.luau`. Both get the same tables.
 
-```lua
+```luau
 local Lib = require("@lib_datetime/server/api")
 local Time, Cron = Lib.Time, Lib.Cron
 print(Time.TZDATA)   --> 2026f
@@ -25,7 +25,7 @@ UTC; or a fixed offset such as `"+05:30"`, `"-0800"`, or `"+09"`. Returns an int
 object that the other functions cache, so most code passes the name instead. Raises a
 `zone` error for an unknown name and a `type` error for a value that is not a string.
 
-```lua
+```luau
 local ok, err = pcall(Time.zone, "Mars/Base")
 print(ok, Time.isError(err), err.code, err.message)
 --> false  true  zone  Unknown time zone "Mars/Base"; use a name such as America/New_York, UTC or +05:30
@@ -35,7 +35,7 @@ print(ok, Time.isError(err), err.code, err.message)
 
 Whether `Time.zone(name)` would work.
 
-```lua
+```luau
 print(Time.isZone("america/new_york"), Time.isZone("+05:30"), Time.isZone("Mars/Base"))
 --> true  true  false
 ```
@@ -50,7 +50,7 @@ included).
 The UTC offset in seconds at time `t` in `zone`, whether daylight saving time is in
 effect, and the zone's abbreviation.
 
-```lua
+```luau
 print(Time.offset(1815000000, "Europe/Berlin"))   --> 7200  true  CEST
 print(Time.offset(1800000000, "Europe/Berlin"))   --> 3600  false  CET
 ```
@@ -88,7 +88,7 @@ Splits time `t` (rounded down to a whole second) into a table of calendar parts 
 Raises a `range` error outside years 1 to 9999 and a `type` error for a `t` that is not a
 number.
 
-```lua
+```luau
 local p = Time.parts(1800000000, "America/New_York")
 print(p.year, p.month, p.day, p.hour, p.minute, p.weekday, p.abbreviation)
 --> 2027  1  15  3  0  5  EST
@@ -107,7 +107,7 @@ wall time that clocks skip over is read with the offset from before the change. 
 `range` error for a part out of range and a `type` error for a part that is not a whole
 number.
 
-```lua
+```luau
 print(Time.make({ year = 2027, month = 11, day = 7, hour = 1, minute = 30 }, "America/New_York"))
 --> 1825565400
 print(Time.make({ year = 2027, month = 11, day = 7, hour = 1, minute = 30, fold = 1 }, "America/New_York"))
@@ -127,7 +127,7 @@ shorter, and the wall time is kept. Hours, minutes, and seconds are then added a
 time, so they cross a clock change by the clock's real length. Adding nothing returns `t`.
 Raises a `range` error when the result is outside years 1 to 9999.
 
-```lua
+```luau
 local ny = "America/New_York"
 local noon = Time.make({ year = 2027, month = 3, day = 13, hour = 12 }, ny)
 print(Time.iso(Time.add(noon, { days = 1 }, ny), ny))    --> 2027-03-14T12:00:00-04:00
@@ -149,7 +149,7 @@ Writes time `t` as text in `zone`, with the placeholders of the base Format Date
 [Format Date in Zone](README.md#format-date-in-zone)). `format` defaults to
 `"%Y-%m-%d %H:%M:%S"` and is at most 4,096 bytes (a `limit` error past that).
 
-```lua
+```luau
 print(Time.format(0))                                       --> 1970-01-01 00:00:00
 print(Time.format(1800000000, "%j %w %y %P %%"))            --> 015 5 27 am %
 print(Time.format(1800000000, "%A %e %B %Y, %l:%M %p", "Asia/Tokyo"))
@@ -163,7 +163,7 @@ Writes time `t` as ISO 8601 in `zone`: with `Z` in UTC, else with the zone's off
 not rounded. A fraction `Time.parse` read is written back as it was, to as many digits as
 a number holds there: all 6 from year 1698 to 2242, and 4 in any year.
 
-```lua
+```luau
 print(Time.iso(1800000000.25, "UTC", 3))      --> 2027-01-15T08:00:00.250Z
 print(Time.iso(1800000000, "Asia/Kolkata"))   --> 2027-01-15T13:30:00+05:30
 ```
@@ -178,7 +178,7 @@ are not read; Python's `fromisoformat` reads neither. Raises a `syntax` error fo
 that is not one of the forms, a `range` error for a part out of range, and a `limit` error
 for text longer than 256 bytes.
 
-```lua
+```luau
 print(Time.parse("2027-01-15T09:30:00+05:30"))      --> 1799985600  19800
 print(Time.parse("2027-01-15 09:30", "Asia/Kolkata"))  --> 1799985600  19800
 print(Time.parse("2027-W02-5"))                     --> 1799971200  0
@@ -199,7 +199,7 @@ or raises a `syntax` error that says what is wrong (a `limit` error past 256 byt
 512 parsed expressions are cached. `schedule.expression` holds the text, and
 `schedule.seconds` is `true` for six fields.
 
-```lua
+```luau
 print(Cron.parse("*/15 9-17 * * MON-FRI").expression)   --> */15 9-17 * * MON-FRI
 print(Cron.parse("*/10 * * * * *").seconds)              --> true
 print(pcall(Cron.parse, "0 9 * *"))
@@ -210,7 +210,7 @@ print(pcall(Cron.parse, "0 9 * *"))
 
 `true` for a valid expression, else `false` and the reason.
 
-```lua
+```luau
 print(Cron.check("0 25 * * *"))   --> false  Bad cron expression "0 25 * * *": Hour 25 is outside 0 to 23
 ```
 
@@ -222,7 +222,7 @@ is `*`, except `second`: when it is `nil`, empty, or `0`, the expression keeps f
 raises a `syntax` error, and one longer than 256 bytes a `limit` error, as does a joined
 expression longer than 256 bytes.
 
-```lua
+```luau
 print(Cron.fromFields("0", "9", "", "", "MON"))           --> 0 9 * * MON
 print(Cron.fromFields("0", "9", "", "", "MON", "30"))     --> 30 0 9 * * MON
 print(pcall(Cron.fromFields, "0", "9 10", "*", "*", "*"))   --> false  Hour holds a space: "9 10"
@@ -236,7 +236,7 @@ The first time later than `after` (default `os.time()`) at which the schedule fi
 `0 0 29-31 * MON#1`), and a `limit` error for the rare schedule that takes too long to
 search.
 
-```lua
+```luau
 local ny = "America/New_York"
 local sat = Time.make({ year = 2027, month = 3, day = 13, hour = 12 }, ny)
 print(Time.iso(Cron.next("30 2 * * *", sat, ny), ny))   --> 2027-03-14T03:00:00-04:00
@@ -251,7 +251,7 @@ Whether the schedule fires in the minute that holds time `t`, in `zone`, or in t
 second that holds it for a schedule with seconds. `false` for a bad expression; a `type`
 error for a `t` that is not a number.
 
-```lua
+```luau
 print(Cron.matches("0 9 * * MON", 1800000000), Cron.matches("* * * * *", 1800000000))
 --> false  true
 print(Cron.matches("*/10 * * * * *", 1800000005))   --> false
@@ -269,7 +269,7 @@ when the schedule has no next time (such as `"0 0 30 2 *"`, or a time past year 
 then the error is printed once and `fn` is never called again. A bad expression, zone, or
 callback still raises at once.
 
-```lua
+```luau
 local job = Cron.every("*/5 * * * *", function(t)
     print("five minutes", Time.iso(t))
 end, "Europe/London")

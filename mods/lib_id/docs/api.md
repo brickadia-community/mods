@@ -4,7 +4,7 @@ Other mods require the API as `@lib_id/server/api` (see
 [Use it from your mod](README.md#use-it-from-your-mod)); scripts inside lib_id require
 `server/id.luau`. Both get the same table.
 
-```lua
+```luau
 local Id = require("@lib_id/server/api")
 ```
 
@@ -22,7 +22,7 @@ IDs are unique, not secret: never use one as a password, invite code, or bearer 
 
 A random UUID (version 4: 122 random bits).
 
-```lua
+```luau
 local id = Id.uuid4() -- "3f0c8a52-91d4-4b6e-a7c3-5e2f9d1b0a64"
 ```
 
@@ -36,7 +36,7 @@ clock. At about 2.6 µs per UUID one copy makes at most about 400 in a milliseco
 happens only in the first second after loading, while `Id.now` holds at the end of that
 second.
 
-```lua
+```luau
 local a, b = Id.uuid7(), Id.uuid7()
 assert(a < b) -- standard-form v7 UUIDs sort as strings
 ```
@@ -52,7 +52,7 @@ number or an `integer`) to hash longer names (a 4,096-byte name takes about 0.3 
 262,128 bytes: the name and the 16-byte namespace go to lib_crypto, which takes at most
 `Crypto.MAX_BYTES` (262,144) bytes a call, and a longer name fails with its message.
 
-```lua
+```luau
 Id.uuid5(Id.NS.dns, "www.example.com") -- "2ed6657d-e927-568b-95e1-2665a8aea6a2"
 local id, err = Id.uuid5("not a uuid", "x") -- nil, "Namespace: not a UUID ..."
 local big = Id.uuid5(Id.NS.url, longText, 65536) -- names up to 64 KiB
@@ -64,7 +64,7 @@ The same as `Id.uuid5`, with MD5 (version 3). Use it only to match a system that
 uses version 3. Both hash with lib_crypto's
 [legacy hashes](../../lib_crypto/docs/api.md#legacy-hashes).
 
-```lua
+```luau
 Id.uuid3("dns", "www.example.com") -- "5df41881-3aed-3515-88a7-2f4a814cf09e"
 ```
 
@@ -78,7 +78,7 @@ ULIDs in one millisecond. `{ monotonic = false }` draws fresh random bits
 every time. Anyone who sees one monotonic ULID can work out the next, so a ULID is never
 a secret.
 
-```lua
+```luau
 local u = Id.ulid() -- "01MCC5RM00Q4X6M3T9K7R5W2ZC"
 local r = Id.ulid({ monotonic = false })
 ```
@@ -103,7 +103,7 @@ Reads a UUID or a ULID. The result has:
 
 Fails for anything else, with the reason.
 
-```lua
+```luau
 local p = Id.parse("{017F22E2-79B0-7CC3-98C4-DC0C0C07398F}")
 -- p.kind == "uuid", p.version == 7, p.variant == "rfc", p.time == 1645557742000,
 -- p.canonical == "017f22e2-79b0-7cc3-98c4-dc0c0c07398f"
@@ -118,7 +118,7 @@ Whether `s` is an ID that `Id.parse` reads.
 
 A ULID's time in Unix milliseconds. Fails when `s` isn't a ULID.
 
-```lua
+```luau
 Id.ulidTime("01ETXKWW007P8MX9SCY1CB65PB") -- 1609459200000
 ```
 
@@ -127,7 +127,7 @@ Id.ulidTime("01ETXKWW007P8MX9SCY1CB65PB") -- 1609459200000
 The same 128 bits written as a UUID or as a ULID. Each takes either kind. Fails when `s`
 isn't a valid ID.
 
-```lua
+```luau
 local uuid = Id.toUuid("01KC5Z8ASM7P8MX9SCY1CB65PB") -- "019b0bf4-2b34-3d91-4ea7-2cf058b316cb"
 assert(Id.toUlid(uuid) == "01KC5Z8ASM7P8MX9SCY1CB65PB")
 ```
@@ -138,7 +138,7 @@ assert(Id.toUlid(uuid) == "01KC5Z8ASM7P8MX9SCY1CB65PB")
 order is by value, which is creation order for version 7 UUIDs and ULIDs; a ULID and the
 UUID with the same bits compare equal. Fails when either isn't a valid ID.
 
-```lua
+```luau
 Id.compare(Id.NIL, Id.MAX) -- -1
 Id.compare("01KC5Z8ASM7P8MX9SCY1CB65PB", "019b0bf4-2b34-3d91-4ea7-2cf058b316cb") -- 0
 ```

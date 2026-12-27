@@ -37,7 +37,7 @@ Weapons run on the player's own game, so a click can't wait for your server scri
 player a resource that your script sets, and let the state machine look at it. Here, a click uses
 what the player looks at, and fires when there is nothing to use:
 
-```lua
+```luau
 --!strict
 -- define/define.luau
 Content.WeaponResource.Define("my_mod:resources/can_use", {
@@ -50,7 +50,7 @@ Content.WeaponResource.Define("my_mod:resources/can_use", {
 
 The transition goes before the one that fires:
 
-```lua
+```luau
 {
     target = "Use",
     conditions = {
@@ -70,7 +70,7 @@ The transition goes before the one that fires:
 The `Use` state tells the server with
 `behaviors = { { type = "TriggerEvent", eventName = "Use" } }`:
 
-```lua
+```luau
 --!strict
 -- server/server.luau
 local canUse = assert(Content.WeaponResource.Get("my_mod:resources/can_use"))
@@ -101,7 +101,7 @@ server when the click arrives.
 - The game's own impact explosions push what is near, loose bricks and items too. For a throw that
   should land softly, define an explosion that only has a particle and a sound:
 
-```lua
+```luau
 --!strict
 -- define/define.luau
 Content.Explosion.Define("my_mod:explosions/thud", {
@@ -119,7 +119,7 @@ Content.Explosion.Define("my_mod:explosions/thud", {
 To ship bricks with your mod, save them as a prefab in the game, copy its `.brz` file to
 `assets/prefabs/`, and define it:
 
-```lua
+```luau
 --!strict
 -- define/define.luau
 Content.Prefab.Define("my_mod:prefabs/crate", {
@@ -129,7 +129,7 @@ Content.Prefab.Define("my_mod:prefabs/crate", {
 })
 ```
 
-```lua
+```luau
 --!strict
 -- server/server.luau
 local crate = assert(Content.Prefab.Get("my_mod:prefabs/crate"))
@@ -170,7 +170,7 @@ something is in the way.
 
 ## Bots
 
-```lua
+```luau
 --!strict
 -- the type check doesn't know Content.BotAI
 local AI = assert((Content :: any).BotAI.Get("base:bot_ai/default"))
@@ -225,7 +225,7 @@ end)
 from the other end of the map. With many players, that is constant noise. Play them for those who are near,
 more quietly the farther they are:
 
-```lua
+```luau
 --!strict
 local function playNear(sound: Sound, at: Vector3, reach: number)
     for _, player in Game.Players() do
@@ -252,7 +252,7 @@ end
 
 `player:DisplayText(id, text, style)` shows a text until you replace or remove it.
 
-```lua
+```luau
 --!strict
 local style = DisplayText()
 style.anchor = Vector2(0.985, 0.28)
@@ -292,7 +292,7 @@ Team rules hold settings such as walk speed, and normally apply to a whole team.
 **Set Player Rule** gate gives a single player their own copy of a rule. A script can place the gate out
 of sight and run it. Do that once the world has loaded, not at the top of the script:
 
-```lua
+```luau
 --!strict
 local gates: { [string]: any } = {}
 local placed = 0
@@ -326,7 +326,7 @@ end
 
 This makes a player walk half as fast:
 
-```lua
+```luau
 setPlayerRule(character, "BRGameModeTeamRule_EnhancedBrickadians", "WalkSpeedMultiplier", 0.5)
 ```
 

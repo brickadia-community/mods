@@ -58,7 +58,7 @@ This set of two scripts makes a world of low, grassy hills: grass on top, dirt b
 
 ### Write world.luau
 
-```lua
+```luau
 --!strict
 
 Terrain.registerWorld({
@@ -77,7 +77,7 @@ Terrain.registerWorld({
 
 ### Write biomes/meadow.luau
 
-```lua
+```luau
 --!strict
 
 local cover = Terrain.cover
@@ -156,7 +156,7 @@ more), `Terrain.hash`, and `Terrain.seed`, the world's seed.
 `require("../world")` gives what `world.luau` returns, so shapes that several biomes share can live
 there:
 
-```lua
+```luau
 -- world.luau
 local World = {}
 
@@ -205,7 +205,7 @@ my_mod/
 
 Then define them as a set in the define stage:
 
-```lua
+```luau
 --!strict
 -- define/define.luau
 Content.TerrainBiome.Define("my_mod:terrain/meadow", {

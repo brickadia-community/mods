@@ -3,7 +3,7 @@
 Everything is on the table [`server/crypto.luau`](../server/crypto.luau) returns. Other mods
 require it as `@lib_crypto/server/api` (see [Use it from your mod](README.md#use-it-from-your-mod)):
 
-```lua
+```luau
 local Crypto = require("@lib_crypto/server/api")
 ```
 
@@ -49,7 +49,7 @@ Lowercase hex, two digits per byte.
 The bytes of hex text. Upper and lower case digits are accepted. Returns `nil` for an odd
 length or any other character (spaces included).
 
-```lua
+```luau
 Crypto.hex("hi")      -- "6869"
 Crypto.unhex("6869")  -- "hi"
 Crypto.unhex("686")   -- nil
@@ -69,7 +69,7 @@ returns `nil` for a character outside the alphabet, a wrong length, padding that
 match (`base64url` rejects any `=`), or unused low bits in the last character that aren't
 zero.
 
-```lua
+```luau
 Crypto.base64.encode("hi")      -- "aGk="
 Crypto.base64url.encode("hi")   -- "aGk"
 Crypto.base64url.decode("aGk=") -- nil: padding isn't accepted here
@@ -83,7 +83,7 @@ Whether two byte strings are the same, in time that doesn't depend on where they
 differ. Use it to check MACs and tags. The lengths are not secret: different lengths return
 `false` at once.
 
-```lua
+```luau
 if not Crypto.equal(Crypto.hmac("sha256", key, msg), tag) then
     return -- tampered with
 end
@@ -96,7 +96,7 @@ end
 The CRC-32 (IEEE, as in zip and PNG) of `data`, a number from 0 to 4294967295. Pass an
 earlier result as `crc` to continue over more data. It catches accidents, not tampering.
 
-```lua
+```luau
 Crypto.crc32("123456789")                    -- 3421780262 (0xCBF43926)
 Crypto.crc32("6789", Crypto.crc32("12345"))  -- the same
 ```
@@ -116,7 +116,7 @@ The 64-byte SHA-512 digest.
 `name` is `"sha256"` or `"sha512"`, or one of the [legacy hashes](#legacy-hashes), `"sha1"`
 and `"md5"`.
 
-```lua
+```luau
 Crypto.hex(Crypto.hash("sha512", "abc")) -- "ddaf35a1..."
 ```
 
@@ -144,7 +144,7 @@ The 20-byte SHA-1 digest (FIPS 180-4).
 
 The 16-byte MD5 digest (RFC 1321).
 
-```lua
+```luau
 Crypto.hex(Crypto.md5("abc")) -- "900150983cd24fb0d6963f7d28e17f72"
 Crypto.hex(Crypto.hmac("sha1", secret, counterBytes)) -- an HOTP/TOTP code's HMAC
 ```
@@ -163,7 +163,7 @@ HKDF (RFC 5869): extract, then expand to `length` bytes. `salt` and `info` may b
 negative, not whole, or more than 255 hash outputs (8160 bytes for SHA-256, 16320 for
 SHA-512, 5100 for SHA-1, and 4080 for MD5).
 
-```lua
+```luau
 local sessionKey = Crypto.hkdf("sha256", masterKey, nil, "session " .. id, 32)
 ```
 
@@ -185,7 +185,7 @@ per 32 bytes of key for SHA-256, 64 for SHA-512, 20 for SHA-1, and 16 for MD5), 
 `Crypto.MAX_PBKDF2_LENGTH` (1024 bytes), or the work is over the limit: use
 `Crypto.pbkdf2Job` for more iterations.
 
-```lua
+```luau
 local stored = Crypto.pbkdf2("sha256", code, salt, 1000, 32)
 ```
 
@@ -204,7 +204,7 @@ stalling the server. Returns a job, or `nil` and a message for the same bad argu
   there, for example after a server restart. A `resume` that isn't such a table raises an
   error; one saved from a job with other arguments gives a wrong key.
 
-```lua
+```luau
 local job = assert(Crypto.pbkdf2Job("sha256", code, salt, 100000, 32))
 task.spawn(function()
     while not job:step(250) do
@@ -258,7 +258,7 @@ the nonce.
 Returns the plaintext, or `nil` when the tag doesn't match: a wrong key, nonce, or `aad`, or
 a changed ciphertext or tag. Nothing is decrypted before the tag checks out.
 
-```lua
+```luau
 local A = Crypto.xchacha20poly1305
 local ct, tag = A.encrypt(key, nonce, "the vault code is 4521", "vault 7")
 local plain = A.decrypt(key, nonce, ct, tag, "vault 7") -- the text
@@ -286,7 +286,7 @@ more control; arguments must be buffers and results are buffers.
 
 Run the in-game tests from chat with a `$` line:
 
-```lua
+```luau
 $ require("@lib_helpers/server/api").test("lib_crypto")
 ```
 

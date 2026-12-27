@@ -4,7 +4,7 @@ Other mods require the API as `@lib_bignum/server/api` (see
 [Use it from your mod](README.md#use-it-from-your-mod)); scripts inside lib_bignum
 require the modules in `server/`. Both get the same tables.
 
-```lua
+```luau
 local BigNum = require("@lib_bignum/server/api")
 local Big, Decimal, Num = BigNum.Big, BigNum.Decimal, BigNum.Num
 local Format, Idle, Value, Var = BigNum.Format, BigNum.Idle, BigNum.Value, BigNum.Var
@@ -46,7 +46,7 @@ Reads digits in `base` (2 to 36, default 10; letters for digits past 9, either c
 Spaces around the text and one sign are allowed; nothing else. `limits` is optional
 (see [Limits](#limits)).
 
-```lua
+```luau
 print(Big.parse("ff", 16), Big.parse("-1010", 2), Big.parse(" 1234 "))  --> 255  -10  1234
 ```
 
@@ -58,7 +58,7 @@ print(Big.parse("ff", 16), Big.parse("-1010", 2), Big.parse(" 1234 "))  --> 255 
 Writes `a` in `base` (2 to 36, default 10), lowercase. `tostring(a)` is the same in
 base 10.
 
-```lua
+```luau
 print(Big.tostring(255, 16), Big.tostring(-255, 2))  --> ff  -11111111
 ```
 
@@ -82,7 +82,7 @@ print(Big.tostring(255, 16), Big.tostring(-255, 2))  --> ff  -11111111
 | `Big.sqrt(a)` | | the integer square root, rounded down |
 | `Big.gcd(a, b)` | | the greatest common divisor, at least 0 |
 
-```lua
+```luau
 local a = Big.new(-17)
 print(Big.divmod(a, 5))    --> -4  3
 print(Big.quotrem(a, 5))   --> -3  -2
@@ -114,7 +114,7 @@ print(Big.powmod(4, 13, 497), Big.sqrt(Big.pow(10, 21)), Big.gcd(48, 180))  --> 
 | `Big.digits(a)` | how many decimal digits (1 for zero) |
 | `Big.isBig(x)` | whether x is a Big |
 
-```lua
+```luau
 print(Big.compare(3, 5), Big.compare("10", 10), Big.new(3) < Big.new(5))  --> -1  0  true
 print(Big.digits(Big.pow(10, 50)), Big.min(3, -4), Big.eq(3, "3"))      --> 51  -4  true
 ```
@@ -148,7 +148,7 @@ for `maxPowmodDigits`.
 | `maxPowmodDigits` | `Big.MAX_POWMOD_DIGITS`, 300 | the digits of powmod's modulus and exponent |
 | `maxScale` | `Decimal.MAX_SCALE`, 1,000 | digits after the point, for the [Decimal](#decimal) functions that take a scale, and `Decimal.mul` |
 
-```lua
+```luau
 local LIMITS = { maxDigits = 50000 }
 local x = Big.pow(7, 40000, LIMITS)
 print(Big.digits(x), Big.digitLimit(LIMITS))  --> 33804  50000
@@ -186,7 +186,7 @@ Makes a Decimal from a Decimal, a Big, a Luau number (through its shortest text,
 is exactly 0.1), an `integer`, or text such as `"-12.345"` or `"1.5e-3"`. With `scale`,
 rounds to that many digits after the point by `mode`.
 
-```lua
+```luau
 print(Decimal.new("12.345", 2), Decimal.new("12.345", 2, "half_up"))  --> 12.34  12.35
 print(Decimal.new("2.5", 0), Decimal.new("3.5", 0))                   --> 2  4
 ```
@@ -206,7 +206,7 @@ print(Decimal.new("2.5", 0), Decimal.new("3.5", 0))                   --> 2  4
 | `Decimal.round(a, scale, mode)` | rounded to `scale` digits |
 | `Decimal.neg(a)`, `-a`, `Decimal.abs(a)` | |
 
-```lua
+```luau
 print(Decimal.new("1.5") * Decimal.new("2.25"), Decimal.div(10, 3, 4), Decimal.div(2, 3, 4, "down"))  --> 3.375  3.3333  0.6666
 print(Decimal.new("0.1") + Decimal.new("0.2"), Decimal.round(Decimal.new("2.675"), 2))  --> 0.3  2.68
 ```
@@ -260,7 +260,7 @@ of itself, so no double-based number can do better for large powers.
 Makes a Num from a Num, a Luau number, an `integer`, a Big, a Decimal, or text in any
 notation [`Format.parse`](#formatparsetext) reads.
 
-```lua
+```luau
 print(Num.new(1500), Num.new("2.5K"), Num.new("4aa"), Num.new(0.1))  --> 1.5e3  2.5e3  4e81  1e-1
 ```
 
@@ -284,7 +284,7 @@ print(Num.new(1500), Num.new("2.5K"), Num.new("4aa"), Num.new(0.1))  --> 1.5e3  
 | `Num.floor(a)`, `Num.ceil(a)`, `Num.trunc(a)` | | on the decimal the Num stands for |
 | `Num.neg(a)`, `-a`, `Num.abs(a)` | | |
 
-```lua
+```luau
 print(Num.new("1e300") * Num.new("1e300"), Num.new(2) ^ 10, Num.new(10) ^ 0.5)  --> 1e600  1.024e3  3.1622776601683795e0
 print(Num.log10(Num.new("1e1000")), Num.exp(10000))                          --> 1000  8.806818225662921e4342
 print(Num.floor(Num.new("12.5")), Num.ceil(Num.new("-12.5")), Num.floor(Num.new("-0.5")))  --> 1.2e1  -1.2e1  -1e0
@@ -309,7 +309,7 @@ print(Num.floor(Num.new("12.5")), Num.ceil(Num.new("-12.5")), Num.floor(Num.new(
 | `Num.tostring(a)`, `tostring(a)` | `"<m>e<e>"`, or `"0"` |
 | `Num.format(a, style, digits, trim)` | [`Format.format`](#formatformatx-style-digits-trim) |
 
-```lua
+```luau
 print(Num.min("1e5", "2K"), Num.clamp("5e10", 0, "1e9"), Num.toBig(Num.new("1.2345e30")))  --> 2e3  1e9  1234500000000000000000000000000
 ```
 
@@ -359,7 +359,7 @@ Rounding is half up (away from zero), on the exact value of a Big and on the dec
 Num stands for. A value that rounds up into the next tier moves to it: 999,950 is
 `1.00M` and 999.96 is `1.00K`. Zero is `0` in every style.
 
-```lua
+```luau
 print(Format.format(Num.new("1.23456e45"), "suffix", 5))   --> 1.2346Qad
 print(Format.format(Num.new("1.5e40"), "letter", 3, true)) --> 15m
 print(Format.format(999950), Format.format(Num.new("12.345")), Format.format(Num.new("0.01234")))  --> 1.00M  12.3  1.23e-2
@@ -407,7 +407,7 @@ between them, a fraction, then at most one of an exponent (`e10`, `E-5`), a suff
 
 - A whole number written in digits only gives a Big; anything else gives a Num.
 
-```lua
+```luau
 print(Format.parse("1.5K"), Format.parse("1,234"), Format.parse("2.3e10"), Format.parse("12.0"))  --> 1.5e3  1234  2.3e10  1.2e1
 ```
 
@@ -437,7 +437,7 @@ The price of the next n upgrades when one costs base × rate^owned and each cost
 times the one before: base × rate^owned × (rate^n - 1) / (rate - 1), or base × n when
 rate is 1. Near rate 1 it uses expm1, so 1.0001 is as exact as 2.
 
-```lua
+```luau
 print(Idle.cost(10, 1.07, 5, 10), Idle.cost(10, 1, 0, 5))  --> 1.9378283000219065e2  5e1
 ```
 
@@ -450,7 +450,7 @@ print(Idle.cost(10, 1.07, 5, 10), Idle.cost(10, 1, 0, 5))  --> 1.937828300021906
 How many upgrades money buys at once, and what they cost together. Returns a Luau
 number n and a Num.
 
-```lua
+```luau
 print(Idle.buyMax(10, 1.07, 0, 1000))  --> 30  9.446078632374338e2
 ```
 
@@ -461,7 +461,7 @@ print(Idle.buyMax(10, 1.07, 0, 1000))  --> 30  9.446078632374338e2
 
 What perSecond earns over seconds, or over capSeconds when that is smaller.
 
-```lua
+```luau
 print(Idle.offline("1.5e30", 36000, 28800))  --> 4.32e34
 ```
 
@@ -471,7 +471,7 @@ print(Idle.offline("1.5e30", 36000, 28800))  --> 4.32e34
 
 value / goal × 100 as a Luau number, kept from 0 to 100.
 
-```lua
+```luau
 print(Idle.percent("2.5e300", "1e301"), Idle.percent(50, 10))  --> 25  100
 ```
 
@@ -497,7 +497,7 @@ takes text or values and returns a Big when every input is exact, else a Num.
 Every Value function takes an optional table of limits as its last argument (see
 [Limits](#limits)).
 
-```lua
+```luau
 print(Value.add("1,000", "2.5K"), Value.add("1000", "2500"), Value.power("2", "0.5"))  --> 3.5e3  3500  1.4142135623730951e0
 ```
 
@@ -534,7 +534,7 @@ and `done` runs once the new value is written.
   [Limits](README.md#limits)), not toward any owner's 512. A `done` callback may queue
   more changes.
 
-```lua
+```luau
 local Var, Value = BigNum.Var, BigNum.Value
 -- coins: a Map Var's component, keyed by player name, holding "10000" for ExamplePlayer
 Var.spend(coins, "ExamplePlayer", "2500", function(ok, spent, value)

@@ -36,7 +36,7 @@ too, but this mod changes more, so delete it as the page says.
 `define/define.luau` starts with the text helper and the ids. Each one starts with the mod's
 id:
 
-```lua
+```luau
 --!strict
 
 local function text(key: string, source: string)
@@ -55,7 +55,7 @@ The pistol's bullet drops a little and has some spread, so it doesn't fly in a p
 straight line. The server works out where the shot lands by tracing a straight line (step
 6), so the copy turns gravity off. It also deals no damage:
 
-```lua
+```luau
 Content.Projectile.Copy("base:projectiles/pistol", PROJECTILE, {
     displayName = text("projectile", "Teleport Gun"),
     summary = text("projectile_summary", "Used by: Teleport Gun"),
@@ -72,7 +72,7 @@ fire, reload, inspect), and this gun needs all of it, minus the spread. `Copy` r
 definition's table, which can be changed in place: each state's behaviors are a list, and the
 ones of type `FireProjectile` fire the shots.
 
-```lua
+```luau
 local machine = Content.WeaponStateMachine.Copy("base:state_machines/pistol", STATE_MACHINE)
 for _, state in machine.states or {} do
     for _, behavior in state.behaviors or {} do
@@ -92,7 +92,7 @@ define stage, or look the type up in `BrickadiaContent.d.luau` (see
 The weapon copies the pistol's mesh and animations, and points at the new state machine and
 projectile. `meshColors` gives it its own colors (hex RGBA, one per color slot of the mesh):
 
-```lua
+```luau
 Content.Weapon.Copy("base:weapons/pistol", GUN, {
     displayName = text("teleport_gun", "Teleport Gun"),
     summary = text("teleport_gun_summary", "Teleports you to wherever the shot lands."),
@@ -113,7 +113,7 @@ The gun uses the pistol's ammo, so it reloads from a character's light ammo like
 
 The server stage starts by finding the weapon type:
 
-```lua
+```luau
 --!strict
 
 local Gun = assert(Content.Weapon.Get("example_teleport_gun:teleport_gun"))
@@ -139,7 +139,7 @@ works the same for players and bots.
 
 Some numbers the script needs. Distances are in units, and 10 units make a stud:
 
-```lua
+```luau
 -- The shot's speed and lifetime, from base:projectiles/pistol: it flies
 -- 11,000 units a second for 2.5 seconds (10 units = 1 stud).
 local SPEED = 11000
@@ -163,7 +163,7 @@ center.
 line, with its `position`, surface `normal` and `distance`. `targets` picks what it can hit;
 these `Enum.TraceTarget` values add together:
 
-```lua
+```luau
 local WORLD = Enum.TraceTarget.Brick
     + Enum.TraceTarget.PhysicsBody
     + Enum.TraceTarget.WorldDynamic
@@ -179,7 +179,7 @@ The trace starts at the shooter's eye, inside their own capsule, so a trace that
 characters hits the shooter first. The script traces the first `NEAR` units without
 characters, then the rest with them:
 
-```lua
+```luau
 local function landing(start: Vector3, direction: Vector3, scale: number): (TraceHit?, number)
     local near = NEAR * scale
     local hit = Game.Raycast(start, direction, near, nil, WORLD)
@@ -205,7 +205,7 @@ depends on how steep the surface is: on a floor (normal straight up) the center 
 Before using a spot, the script checks the space is empty. `Game.OverlapBox(center, extent,
 channel, targets)` lists everything touching a box; the shooter's own capsule doesn't count:
 
-```lua
+```luau
 local function isFree(position: Vector3, character: Character, scale: number): boolean
     local extent = Vector3(RADIUS, RADIUS, HALF_HEIGHT) * scale
     for _, overlap in Game.OverlapBox(position, extent, nil, WORLD + CHARACTERS) do
@@ -220,7 +220,7 @@ end
 A shot that hits a wall near the ground gives a spot whose capsule reaches into the floor.
 A short trace down finds the floor and lifts the spot above it:
 
-```lua
+```luau
 local function standUp(position: Vector3, scale: number): Vector3
     local clearance = (HALF_HEIGHT + MARGIN) * scale
     local floor = Game.Raycast(position, Vector3(0, 0, -1), clearance, nil, WORLD)
@@ -234,7 +234,7 @@ end
 Putting it together: when the first spot is blocked (a corner, a low ceiling, another
 player), the script steps back along the shot a few times. With no free spot it gives up:
 
-```lua
+```luau
 local function destination(hit: TraceHit, direction: Vector3, character: Character): Vector3?
     local scale = character.scale
     local normal = hit.normal
@@ -255,7 +255,7 @@ end
 Setting a character's `transform` teleports it. Keeping its `rotation` keeps it facing the
 same way, and setting `velocity` to zero stops a fall from carrying on after the jump:
 
-```lua
+```luau
 local function teleport(character: Character, position: Vector3)
     if not character.alive or character.dead then
         return
@@ -283,7 +283,7 @@ player's aim, which is theirs to pick anyway.
 `task.delay` waits until the bullet would arrive, so the shooter moves when the shot lands
 instead of before:
 
-```lua
+```luau
 Gun.Fired:Observe(function(ev)
     local character = ev.character
     if not character then

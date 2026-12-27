@@ -4,7 +4,7 @@ Other mods require the API as `@regex/server/api` (see
 [Use it from your mod](README.md#use-it-from-your-mod)); scripts inside regex
 require `server/regex.luau`. Both get the same table.
 
-```lua
+```luau
 local Regex = require("@regex/server/api")
 
 local re = Regex.new("(?<y>\\d{4})-(?<m>\\d\\d)", "g")
@@ -51,7 +51,7 @@ recently used first out), so calling
 `Regex.new` again with the same pattern and flags is cheap: a new RegExp object around
 the cached program.
 
-```lua
+```luau
 local ok, err = pcall(Regex.new, "(", "")
 print(err.kind, err.message)  --> SyntaxError  Invalid regular expression: /(/: Unterminated group
 ```
@@ -63,7 +63,7 @@ Checks a pattern without matching anything.
 - Returns the number of capture groups.
 - Raises the SyntaxError or TypeError that `Regex.new` would.
 
-```lua
+```luau
 print(Regex.check("(a)(?<b>b)"))  --> 2
 ```
 
@@ -105,7 +105,7 @@ Finds the next match, as `re.exec(s)` does.
 - Raises a Budget error when the pattern is too complex for the input, and a
   RangeError when `s` is longer than `Regex.limits.inputBytes`.
 
-```lua
+```luau
 local re = Regex.new("\\d+", "g")
 while true do
   local m = re:exec("1, 22, 333")
@@ -121,7 +121,7 @@ to `lastIndex` after an empty match, as [`Regex.matchAll`](#regexmatchalls-re) d
 
 Returns whether `s` has a match. It moves `lastIndex` with `g` or `y`, as `exec` does.
 
-```lua
+```luau
 print(Regex.new("^\\d{3}-\\d{4}$"):test("555-0199"))  --> true
 ```
 
@@ -142,7 +142,7 @@ print(Regex.new("^\\d{3}-\\d{4}$"):test("555-0199"))  --> true
 When one name is used in different alternatives, `groups[name]` holds the one that
 matched.
 
-```lua
+```luau
 local m = Regex.new("(?<w>\\w+)(x)?", "d"):exec("hi there")
 print(m[0], m[1], m[2], m.n)     --> hi  hi  nil  2
 print(m.indices[0][1], m.indices[0][2], m.groups.w)  --> 0  2  hi
@@ -162,7 +162,7 @@ As `s.match(re)`.
 - With `g`: a list of every matched string, or `nil` when there are none. `lastIndex`
   ends at 0. Raises a RangeError after `Regex.limits.results` matches.
 
-```lua
+```luau
 print(table.concat(Regex.match("a1b22c333", Regex.new("\\d+", "g")), ","))  --> 1,22,333
 ```
 
@@ -179,7 +179,7 @@ As `s.matchAll(re)`: an iterator over every match, each a [match table](#match-t
   [`Regex.budget`](#regexbudgetoptions-fn-) to give the whole loop one budget.
 - Raises a RangeError after `Regex.limits.results` matches.
 
-```lua
+```luau
 for m in Regex.matchAll("x=1 y=2", Regex.new("(\\w)=(\\d)", "g")) do
   print(m[1], m[2])  --> x 1, then y 2
 end
@@ -211,7 +211,7 @@ has `g`.
 - Templates count against the step budget: each match replaced takes one step, plus 8
   for each `$` in the template and one for each 64 bytes of it.
 
-```lua
+```luau
 local re = Regex.new("(?<y>\\d{4})-(?<m>\\d\\d)", "g")
 print(Regex.replace("2027-02 and 2027-01", re, "$<m>/$<y>"))  --> 02/2027 and 01/2027  2
 print(Regex.replace("a-b", "-", function(m) return "+" end))   --> a+b  1
@@ -241,7 +241,7 @@ As `s.split(re, limit)`.
   the input's length.
 - Each part copied takes a step for each 64 characters of it.
 
-```lua
+```luau
 local parts = Regex.split("a, b,c", Regex.new(",\\s*"))
 print(parts.n, parts[1], parts[3])  --> 3  a  c
 ```
@@ -253,7 +253,7 @@ escaped, so the result matches exactly `s`. A leading letter or digit is written
 `\x..`. It takes steps from the budget as the other calls do: one for every 2 bytes of
 `s` and one for each character escaped, or 2 per byte when `s` isn't UTF-8.
 
-```lua
+```luau
 print(Regex.escape("1.5*"))  --> \x31\.5\*
 ```
 
@@ -264,7 +264,7 @@ print(Regex.escape("1.5*"))  --> \x31\.5\*
 Turns a code point index (from 0, as in `m.index`) into a byte position for
 `string.sub` (from 1). An index past the end gives `#s + 1`.
 
-```lua
+```luau
 local s = "😀ab"
 local m = Regex.new("b"):exec(s)
 print(m.index, Regex.toByte(s, m.index))  --> 2  6
@@ -300,7 +300,7 @@ Returns whether `value` is a RegexError.
 
 Makes a RegexError, for code that wants to raise errors in the same form.
 
-```lua
+```luau
 local ok, err = pcall(function()
   return Regex.new("(a+)+$"):test(string.rep("a", 30) .. "!")
 end)
@@ -341,7 +341,7 @@ the first two values `fn` returns. Use it to cap a loop, such as one over `Regex
   still waiting when `fn` goes on, the rest of `fn`'s calls may each get a new one.
 - Calls in a coroutine or task that `fn` starts don't share the budget. Each gets its own.
 
-```lua
+```luau
 local words = {}
 Regex.budget({ steps = 200000 }, function()
   for m in Regex.matchAll(text, Regex.new("\\w+", "g")) do
