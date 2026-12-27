@@ -68,7 +68,14 @@ says `Unknown require`. Tell it where the other mod is, in a file named `.luaurc
 ```
 
 The path starts from the folder that `.luaurc` is in. The game doesn't need this file, and leaves it out of a
-packed mod. The other mod has to be there as a folder, so [unpack](../unpack.md) a downloaded one first.
+packed mod. The other mod has to be there as a folder, so [unpack](../unpack.md) a downloaded one first:
+click **Make an editable copy** in the mods list.
+
+Restart your editor, or its Luau language server, after you change `.luaurc` or add the other mod's folder. In
+VS Code, open the command palette and run **Developer: Reload Window**.
+
+This is also how your editor learns the types of that mod's functions. See
+[Types from another file](sharing-code.md#types-from-another-file).
 
 ## Check a mod from the command line
 

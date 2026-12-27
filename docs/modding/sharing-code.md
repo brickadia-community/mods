@@ -38,6 +38,57 @@ local Tuning = require("@my_lib/shared/tuning")
   it: its tasks and hooks belong to that mod, and in the define stage its definitions use that
   mod's ID.
 
+## Types from another file
+
+`require` gives your editor the types of everything in the table that the file returns:
+
+```lua
+local Text = require("@my_lib/server/api")
+Text.shout("hi") -- known to take a string and return a string
+```
+
+To name a type of your own in another file, declare it with `export type`. Use it through the
+name you gave the required file:
+
+```lua
+-- my_lib/server/shapes.luau
+--!strict
+export type Box = { width: number, height: number }
+
+local Shapes = {}
+
+function Shapes.area(box: Box): number
+    return box.width * box.height
+end
+
+return Shapes
+```
+
+```lua
+-- my_lib/server/server.luau
+--!strict
+local Shapes = require("./shapes")
+
+local door: Shapes.Box = { width = 4, height = 8 }
+print(Shapes.area(door)) --> 32
+```
+
+- For a file in another mod, the editor needs a `.luaurc` that says where that mod is. See
+  [Require another mod](luau-setup.md#require-another-mod).
+- A file that only passes another one on, such as `return require("./shapes")`, passes on its
+  functions but not its named types. Export each type again:
+
+  ```lua
+  --!strict
+  local Shapes = require("./shapes")
+  export type Box = Shapes.Box
+  return Shapes
+  ```
+
+- `pcall(require, ...)` gives no types. [Optional dependencies](#optional-dependencies) shows
+  how to add them.
+- Types are only for your editor. The game doesn't check them while the mod runs.
+
 ## Required tables are frozen
 
 The game freezes a table that one mod requires from another, with every table inside it
@@ -165,6 +216,20 @@ error. Catch it with `pcall`:
 local ok, Text = pcall(require, "@my_lib/server/api")
 if not ok then
     Text = nil
+end
+```
+
+Your editor doesn't know the types of what `pcall` returns. To get them, take the type from a
+plain `require`. It is only read by the editor, so it doesn't fail when the mod isn't there:
+
+```lua
+type TextApi = typeof(require("@my_lib/server/api"))
+
+local ok, found = pcall(require, "@my_lib/server/api")
+local Text: TextApi? = if ok then found else nil
+
+if Text then
+    print(Text.shout("hello"))
 end
 ```
 
