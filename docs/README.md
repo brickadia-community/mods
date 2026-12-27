@@ -8,9 +8,9 @@ Luau mods and modding guides for Brickadia.
   the console commands that create, pack, and unpack mods, where the game keeps its own API
   docs, and the behavior worth knowing before you start. The [Tutorials](tutorials/README.md)
   start with Luau from chat, then build a chat commands mod, a gate, and a weapon step by step.
-- [Unpack a mod](unpack.md) opens a packed `.brz` mod in your browser, lists its files and
-  downloads it as a `.zip`. [Tools](tools.md) has scripts to install mods into the game and to
-  unpack a mod from a terminal.
+- [Unpack a mod](unpack.md) shows how to get an editable copy of a packed `.brz` mod in the game,
+  and opens one in your browser to list its files and download it as a `.zip`.
+  [Tools](tools.md) has scripts to install mods into the game and to unpack a mod from a terminal.
 - To add a mod to this repo, see [Contributing](contributing.md).
 
 The source is at [github.com/brickadia-community/mods](https://github.com/brickadia-community/mods),

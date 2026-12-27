@@ -14,40 +14,11 @@ python3 tools/install.py <path to Saved/Mods> --update --all
 
 [Install mods](installing.md) covers it in full.
 
-## Unpack a packed mod: `brz.mjs`
-
-A packed mod (`.brz`, made by `br.Content.Pack` or downloaded from the gallery) is an archive.
-`brz.mjs` lists or unpacks one without starting the game, using
-[brs-js](https://github.com/Meshiest/brs-js). Install its one dependency once:
-
-```sh
-cd tools
-npm install
-```
-
-Then:
-
-```sh
-node tools/brz.mjs list my_mod.brz
-node tools/brz.mjs unpack my_mod.brz            # into ./my_mod next to the .brz
-node tools/brz.mjs unpack my_mod.brz out/my_mod
-```
-
-`list` prints each file's size and path. `unpack` won't write into a folder that already has
-files in it unless you add `--force`. It refuses an archive with a path that would land outside
-the output folder, a name Windows can't store, or two paths that differ only in case, and
-writes nothing in that case. A downloaded mod is someone else's code: read it before you put
-it in `Saved/Mods`.
-
-To unpack in your browser instead, drop the file on [Unpack a mod](unpack.md), which lists the
-files and gives you a `.zip`. The game's own [`brpack`](#pack-and-unpack-with-the-games-tool-brpack)
-does the same and more on Windows. The game packs mods with `br.Content.Pack`; see
-[Console commands](modding/commands.md).
-
 ## Pack and unpack with the game's tool: `brpack`
 
 The game ships `brpack.exe`, a tool that reads and writes packed mods (`.brz`) and worlds
-(`.brdb`) without starting the game. It's Windows only. To find it:
+(`.brdb`) without starting the game. It's Windows only. You can also unpack a mod
+[in the game or in your browser](unpack.md). To find `brpack`:
 
 1. In Steam, right-click Brickadia in your library, then choose **Manage > Browse local files**.
    That opens the game folder, by default
@@ -94,6 +65,31 @@ brpack shell uninstall
 `brpack.exe`. The extension changes Windows settings outside the game folder, so run
 `shell uninstall` before you delete the game, or to remove it. As with any packed mod, read
 someone else's code before you put it in `Saved/Mods`.
+
+## Unpack without the game: `brz.mjs`
+
+If you have the game on Windows, use [`brpack`](#pack-and-unpack-with-the-games-tool-brpack)
+instead. On another system, `brz.mjs` lists or unpacks a packed mod, using
+[brs-js](https://github.com/Meshiest/brs-js). Install its one dependency once:
+
+```sh
+cd tools
+npm install
+```
+
+Then:
+
+```sh
+node tools/brz.mjs list my_mod.brz
+node tools/brz.mjs unpack my_mod.brz            # into ./my_mod next to the .brz
+node tools/brz.mjs unpack my_mod.brz out/my_mod
+```
+
+`list` prints each file's size and path. `unpack` won't write into a folder that already has
+files in it unless you add `--force`. It refuses an archive with a path that would land outside
+the output folder, a name Windows can't store, or two paths that differ only in case, and
+writes nothing in that case. A downloaded mod is someone else's code: read it before you put
+it in `Saved/Mods`.
 
 ## Build the docs: `gather_docs.py`
 
