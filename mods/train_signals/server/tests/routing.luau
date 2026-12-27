@@ -605,6 +605,12 @@ return function(T)
 				return nil
 			end)
 			expect(R:choose("t", J, FRONT, 2)).toBe(1)
+			-- one that waits answers nothing
+			Routing.setHook(function()
+				task.wait()
+				return 0
+			end)
+			expect(R:choose("t", J, FRONT, 2)).toBe(1)
 			Routing.setHook(nil)
 			expect(R:choose("other", J, FRONT, 2)).toBeNil()
 		end)

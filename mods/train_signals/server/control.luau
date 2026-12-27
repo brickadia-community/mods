@@ -114,6 +114,12 @@ local STOP_END_STUDS = 0.5
 -- studs every follower of a train must go the other way before the train counts as turned
 -- around, so a train rocking or settling as it stops keeps what it holds
 local TURN_STUDS = 3
+-- the same when the followers' own Speed drives them the other way
+local TURN_DRIVEN_STUDS = 0.5
+-- units before a merge from which it is set to the track a follower comes by
+local MERGE_UNITS = 10
+-- units past a mount within which a follower may still be on it, or roll back over it
+local MERGE_CLEAR_UNITS = 60
 -- the least share of a follower's heading that must lie along its rail for its Speed to say
 -- which way it drives
 local TURN_AXIS = 0.5
@@ -369,11 +375,17 @@ function Control.stopsMoved(n)
 	end
 end
 
--- The branch junction (M, side) is set to, within its branches.
+-- The branch junction (M, side) is set to, within its branches. While a train on a balloon
+-- loop has it set to the track it came by (holdBack), the one the train goes out by.
 local function branchIndex(M, side: number): number
 	local n = #M.sides[side]
 	if n <= 1 then
 		return 0
+	end
+	local row = locks[M.c]
+	local e = row and row[side]
+	if e and e.back then
+		return e.index
 	end
 	local ok, v = pcall(getField, M.c, BRANCH_FIELD[side])
 	return Network.clampBranch(M, side, if ok then num(v) else nil)
@@ -470,12 +482,14 @@ end
 
 -- Writes a junction's branch, and the Mount output of the signal on that side too: a
 -- Luau write to a wired branch input lasts until the wire's source writes again, so the
--- signal must carry the same index.
-local function writeBranch(M, side: number, index: number)
+-- signal must carry the same index. With quiet, cached walks stay: none crosses it.
+local function writeBranch(M, side: number, index: number, quiet: boolean?)
 	local name = BRANCH_FIELD[side]
 	local ok, cur = pcall(getField, M.c, name)
 	if not (ok and num(cur) == index) then
-		epoch += 1
+		if not quiet then
+			epoch += 1
+		end
 		write(M.c, name, index)
 	end
 	local s = M.sig and M.sig[side]
@@ -527,7 +541,8 @@ local function lock(T, M, side: number, B)
 	end
 end
 
-local function unlockBlock(T, B)
+-- Drops train T's locks in block B: all of them, or the ones in only.
+local function unlockBlock(T, B, only: { [any]: boolean }?)
 	local l = blockLocks[B]
 	if not l then
 		return
@@ -535,7 +550,7 @@ local function unlockBlock(T, B)
 	local i = 1
 	while i <= #l do
 		local e = l[i]
-		if e.train == T then
+		if e.train == T and (not only or only[e]) then
 			local row = locks[e.M.c]
 			if row and row[e.side] == e then
 				row[e.side] = nil
@@ -566,8 +581,9 @@ local function enforce(e)
 	local c = e.M.c
 	if c.alive then
 		local ok, v = pcall(getField, c, BRANCH_FIELD[e.side])
-		if ok and v ~= nil and num(v) ~= e.index then
-			writeBranch(e.M, e.side, e.index)
+		local index = e.back or e.index
+		if ok and v ~= nil and num(v) ~= index then
+			writeBranch(e.M, e.side, index)
 			log("restore", { train = e.train.id, mount = e.M.id, side = e.side })
 		end
 	end
@@ -668,8 +684,9 @@ end
 -- at the branch choices gives (keyed by Routing.nodeOf), else the route hook's, and stops
 -- at the first block it doesn't hold. So a path that leaves a held block and comes back
 -- into it locks the junctions of both passes. A junction in a block a train stands in
--- keeps its branch: a follower may be on it.
-local function lockPath(T, M, side: number, choices)
+-- keeps its branch: a follower may be on it. With ahead, the path starts at the train's
+-- lead follower, and the junctions on it that aren't locked are clear of its cars.
+local function lockPath(T, M, side: number, choices, ahead: boolean?)
 	local seen = {}
 	local crossed = {}
 	for _ = 1, WALK_STEPS do
@@ -686,7 +703,8 @@ local function lockPath(T, M, side: number, choices)
 		-- every branch of a side is in one block, so a hook's choice stays in it
 		local count = #M.sides[side]
 		if count > 1 then
-			if not lockOf(M, side) and not occupants[L.block] then
+			local free = if ahead then not otherIn(L.block, T) else not occupants[L.block]
+			if free and not lockOf(M, side) then
 				local want = choices and choices[key]
 				if want == nil then
 					want = hookBranch(T, M, side, count)
@@ -707,6 +725,450 @@ local function lockPath(T, M, side: number, choices)
 	end
 end
 Control.lockPath = lockPath
+
+local function alongDir(F): number
+	return F.dir
+end
+
+local function againstWay(F): number
+	return -(F.way or F.dir)
+end
+
+local function withWay(F): number
+	return F.way or F.dir
+end
+
+-- Units follower F is past mount M, which the train leaves through side: negative on a
+-- rail on M's other side, nil on a rail that doesn't meet M.
+local function pastMount(F, M, side: number): number?
+	local L = F.link
+	if not L then
+		return nil
+	end
+	if L.a == M and L.as == side then
+		return F.s
+	elseif L.b == M and L.bs == side then
+		return L.len - F.s
+	elseif L.a == M and L.as == 3 - side then
+		return -F.s
+	elseif L.b == M and L.bs == 3 - side then
+		return -(L.len - F.s)
+	end
+	return nil
+end
+
+-- How a train's cars stand on the track, looking the way dirOf(F) gives for each follower:
+-- cars, by rail, the followers on it; front, the rail of the first car; and gaps, one for
+-- each two rails with cars next to each other: { from, to, steps }, where steps are the
+-- mounts between them as { M, side a car arrives through, rail it comes from }.
+local function layoutOf(followers, dirOf)
+	local cars, order = {}, {}
+	for _, F in followers do
+		local L = F.link
+		if L then
+			if not cars[L] then
+				cars[L] = {}
+				table.insert(order, L)
+			end
+			table.insert(cars[L], F)
+		end
+	end
+	local out = { cars = cars, front = nil, gaps = {} }
+	local widest, widestDist = nil, -1
+	for _, from in order do
+		local dir = dirOf(cars[from][1])
+		local L, d, dist, steps = from, dir, 0, {}
+		local found = false
+		for _ = 1, WALK_STEPS do
+			local M, as = arrival(L, d)
+			table.insert(steps, { M, as, L })
+			L, d = nextRail(M, 3 - as)
+			if not L or L == from then
+				break
+			elseif cars[L] then
+				-- a car that heads the other way there isn't the next one: on a reversing loop,
+				-- the first car's way leads back to the last one
+				found = dirOf(cars[L][1]) == d
+				break
+			end
+			dist += L.len
+		end
+		if found then
+			-- from the foremost car on one rail to the rearmost on the other
+			local ahead, behind = HUGE, HUGE
+			for _, F in cars[from] do
+				ahead = math.min(ahead, if dir > 0 then from.len - F.s else F.s)
+			end
+			for _, F in cars[L] do
+				behind = math.min(behind, if d > 0 then F.s else L.len - F.s)
+			end
+			dist += ahead + behind
+			table.insert(out.gaps, { from = from, to = L, steps = steps })
+			if dist > widestDist then
+				widest, widestDist = #out.gaps, dist
+			end
+		else
+			out.front = from
+		end
+	end
+	-- on a ring the first car's way leads round to the last one: the widest gap isn't between
+	-- cars next to each other
+	if not out.front and widest then
+		out.front = table.remove(out.gaps, widest).from
+	end
+	return out
+end
+
+-- The foremost follower of a layout, the way dirOf gives, or nil.
+local function foremost(layout, dirOf)
+	local best, bestS = nil, -HUGE
+	for _, F in layout.front and layout.cars[layout.front] or {} do
+		local s = F.s * dirOf(F)
+		if s > bestS then
+			best, bestS = F, s
+		end
+	end
+	return best
+end
+
+-- Whether the track, as its junctions are set, joins all cars of a layout.
+local function joinsAll(layout): boolean
+	local rails = 0
+	for _ in layout.cars do
+		rails += 1
+	end
+	return #layout.gaps == rails - 1
+end
+
+-- Drops the locks of a train that stands still on the junctions ahead of its first car in the
+-- blocks it holds, on every branch, so a search can take another way there. The ones between
+-- its cars stay, and so do the ones in a block another train stands in.
+local function freeAhead(T)
+	local layout = layoutOf(T.followers, alongDir)
+	local F = foremost(layout, alongDir)
+	if not F then
+		return
+	end
+	local between = {}
+	for _, gap in layout.gaps do
+		for _, st in gap.steps do
+			between[nodeOf(st[1], 3 - st[2])] = true
+		end
+	end
+	local first, as = arrival(F.link, F.dir)
+	local open, seen, free = { { first, 3 - as } }, {}, {}
+	while #open > 0 do
+		local at = table.remove(open)
+		local M, side = at[1], at[2]
+		local key = nodeOf(M, side)
+		if not seen[key] then
+			seen[key] = true
+			local e = lockOf(M, side)
+			if e and e.train == T and not between[key] and not otherIn(e.block, T) then
+				free[e.block] = free[e.block] or {}
+				free[e.block][e] = true
+			end
+			for _, L in M.sides[side] do
+				if T.held[L.block] and not layout.cars[L] then
+					local N, ns = arrival(L, away(L, M, side))
+					table.insert(open, { N, 3 - ns })
+				end
+			end
+		end
+	end
+	for B, only in free do
+		unlockBlock(T, B, only)
+	end
+end
+
+-- Locks the junctions ahead of train T's first car again, each at the branch its way takes,
+-- when freeAhead dropped them. Any other junction of the blocks it stands in is locked where
+-- it is.
+local function lockAhead(T)
+	if not T.freed then
+		return
+	end
+	T.freed = nil
+	local F = foremost(layoutOf(T.followers, alongDir), alongDir)
+	if F then
+		local M, as = arrival(F.link, F.dir)
+		lockPath(T, M, 3 - as, nil, true)
+	end
+	for _, G in T.followers do
+		if G.link and T.held[G.link.block] then
+			lockAll(T, G.link.block)
+		end
+	end
+end
+
+-- Sets the merge at mount M's side to the rail from, which cars of train T came by, and
+-- locks it there, so they go back the way they came. Its old branch is noted in T.merges for
+-- settleMerges to put back. Does nothing when another train has the junction.
+local function setMerge(T, M, side: number, from)
+	local list, B = M.sides[side], from.block
+	local e = lockOf(M, side)
+	if #list < 2 or not T.held[B] or (e and e.train ~= T) then
+		return
+	end
+	local index, was = table.find(list, from) - 1, branchIndex(M, side)
+	if e and e.index ~= index then
+		unlockBlock(T, e.block, { [e] = true })
+	end
+	if was ~= index then
+		T.merges = T.merges or {}
+		local noted = nil
+		for _, m in T.merges do
+			if m.c == M.c and m.side == side then
+				noted = m
+			end
+		end
+		if noted then
+			noted.index = index
+		else
+			table.insert(T.merges, { c = M.c, side = side, index = index, was = was })
+		end
+		-- only T's own walks come this way, in a block it holds alone
+		T.version += 1
+		writeBranch(M, side, index, not otherIn(B, T))
+	end
+	lock(T, M, side, B)
+end
+
+-- Whether a car of train T goes back against the way it runs.
+local function goesBack(T): boolean
+	for _, F in T.followers do
+		if F.link and F.dir ~= withWay(F) then
+			return true
+		end
+	end
+	return false
+end
+
+-- Whether train T is going out of mount M through side now: with a car on its way to M or
+-- just past it, or between two of its cars. The second result says the same of coming in.
+local function crossing(T, M, side: number, layout): (boolean, boolean)
+	local out, into = false, false
+	for _, F in T.followers do
+		if F.link then
+			local way = withWay(F)
+			local N, as = arrival(F.link, way)
+			if N == M then
+				out, into = out or as ~= side, into or as == side
+			end
+			-- one that has just crossed it
+			N, as = arrival(F.link, -way)
+			if N == M then
+				local past = if F.link.a == M and F.link.as == as then F.s else F.link.len - F.s
+				if past < MERGE_CLEAR_UNITS * (F.scale or 1) then
+					out, into = out or as == side, into or as ~= side
+				end
+			end
+		end
+	end
+	for _, gap in layout.gaps do
+		for _, st in gap.steps do
+			if st[1] == M then
+				out, into = out or st[2] ~= side, into or st[2] == side
+			end
+		end
+	end
+	return out, into
+end
+
+-- Whether train T goes out of mount M through side later, on the track it holds ahead.
+local function leavesLater(T, M, side: number, layout): boolean
+	local F = foremost(layout, withWay)
+	if not F then
+		return false
+	end
+	local L, dir = F.link, withWay(F)
+	for _ = 1, WALK_STEPS do
+		local N, as = arrival(L, dir)
+		if N == M and as ~= side then
+			return true
+		end
+		L, dir = nextRail(N, 3 - as)
+		-- a balloon loop brings it back over the rail it is on, the other way
+		local round = L == F.link and dir == withWay(F)
+		if not L or round or not T.held[L.block] then
+			return false
+		end
+	end
+	return false
+end
+
+-- Sets the merge at mount M's side, which train T goes out by later, to the rail from that
+-- its cars come by, until they are past it (settleBacks). Its lock keeps the branch the
+-- train goes out by, which walks and routes go on using.
+local function holdBack(T, M, side: number, from)
+	lock(T, M, side, from.block)
+	local e = lockOf(M, side)
+	if e.train ~= T or not T.held[from.block] then
+		return
+	end
+	e.back = table.find(M.sides[side], from) - 1
+	writeBranch(M, side, e.back, true)
+	T.backs = T.backs or {}
+	if not table.find(T.backs, e) then
+		table.insert(T.backs, e)
+	end
+end
+
+-- Whether a follower of train T may still be on mount M, or roll back over it, on either
+-- side of its junction side.
+local function nearMount(T, M, side: number): boolean
+	for _, F in T.followers do
+		local past = pastMount(F, M, side)
+		if past and math.abs(past) < MERGE_CLEAR_UNITS * (F.scale or 1) then
+			return true
+		end
+	end
+	return false
+end
+
+-- Sets the merges of holdBack to the branch train T goes out by again, once its cars are
+-- past them, or when they come to go out by them: round the loop, or turned around.
+local function settleBacks(T)
+	local layout = layoutOf(T.followers, withWay)
+	local back = goesBack(T)
+	-- the mount and side the train comes to next
+	local front = foremost(layout, withWay)
+	local N, as = nil, nil
+	if front and joinsAll(layout) then
+		N, as = arrival(front.link, withWay(front))
+	end
+	for i = #T.backs, 1, -1 do
+		local e = T.backs[i]
+		local now = lockOf(e.M, e.side)
+		local out, into = crossing(T, e.M, e.side, layout)
+		-- the whole train is past it, and goes out by it next
+		local leaves = N == e.M and as ~= e.side and not into
+		local keep = back or (into and not out) or (not leaves and nearMount(T, e.M, e.side))
+		if now ~= e or e.train ~= T or not keep then
+			table.remove(T.backs, i)
+			local was = e.back
+			e.back = nil
+			-- let go of since: put back, unless something else switched it
+			if now == e or (not now and branchIndex(e.M, e.side) == was) then
+				writeBranch(e.M, e.side, e.index, now == e)
+			end
+		end
+	end
+	if #T.backs == 0 then
+		T.backs = nil
+	end
+end
+
+-- Sets each merge that followers of train T crossed at this look (F.came), or are about to
+-- cross, to the track they come by: a train that reverses only turns around once it has gone
+-- back TURN_STUDS, and a car nearer than that to the merge rolls back over it before. A merge
+-- the train is going out by, on a reversing loop, stays. So do all of them while a car goes
+-- back.
+local function holdMerges(T)
+	if T.backs then
+		settleBacks(T)
+	end
+	for _, F in T.followers do
+		local M, side, from = nil, nil, F.link
+		if F.came then
+			M, side, from = F.came.M, F.came.side, F.came.from
+			F.came = nil
+		elseif from then
+			local dir, s = F.way or F.dir, F.s
+			if (if dir > 0 then from.len - s else s) < MERGE_UNITS * (F.scale or 1) then
+				M, side = arrival(from, dir)
+			end
+		end
+		if
+			M
+			and #M.sides[side] > 1
+			and M.sides[side][branchIndex(M, side) + 1] ~= from
+			and not otherIn(from.block, T)
+			and not goesBack(T)
+		then
+			local layout = layoutOf(T.followers, withWay)
+			if not crossing(T, M, side, layout) then
+				if leavesLater(T, M, side, layout) then
+					holdBack(T, M, side, from)
+				else
+					setMerge(T, M, side, from)
+				end
+			end
+		end
+	end
+end
+
+-- for the in-game tests
+Control.holdMerges = holdMerges
+
+-- Puts the merges set for train T back to their old branch, once it has let go of them and
+-- no follower can roll back over them; with all, all it has let go of. One that was
+-- switched or locked by another train since is left alone.
+local function settleMerges(T, n, all: boolean?)
+	local merges = T.merges
+	if not merges then
+		return
+	end
+	for i = #merges, 1, -1 do
+		local m = merges[i]
+		local M = n and n.mounts[m.c]
+		local e = M and lockOf(M, m.side)
+		local near = M and not all and nearMount(T, M, m.side)
+		if not (near or (e and e.train == T)) then
+			table.remove(merges, i)
+			if M and not e and #M.sides[m.side] > 1 and branchIndex(M, m.side) == m.index then
+				-- no walk crosses a block that no train holds or stands in
+				local B = M.sides[m.side][1].block
+				local free = holders[B] == nil and not occupants[B]
+				writeBranch(M, m.side, Network.clampBranch(M, m.side, m.was), free)
+			end
+		end
+	end
+	if #merges == 0 then
+		T.merges = nil
+	end
+end
+
+-- Train T now runs the other way, F.way of each follower. Each place where tracks came
+-- together between its cars is a junction for it now: it is set to the track they came by,
+-- and locked there. One in a block the train doesn't hold yet is set once it does (T.unset,
+-- see poll). Returns the blocks between the cars, each with the followers that are past it
+-- already, the ones ahead of it the new way.
+local function setBehind(T, followers): { [any]: { [any]: boolean } }
+	T.unset = nil
+	local layout = layoutOf(followers, againstWay)
+	local past, counts, before = {}, {}, {}
+	for _, gap in layout.gaps do
+		before[gap.to] = gap.from
+	end
+	for _, gap in layout.gaps do
+		-- the cars up to this gap, the old way
+		local set, count, L = {}, 0, gap.from
+		for _ = 1, #followers do
+			for _, F in layout.cars[L] do
+				set[F] = true
+				count += 1
+			end
+			L = before[L]
+			if not L then
+				break
+			end
+		end
+		for _, st in gap.steps do
+			local M, side, from = st[1], st[2], st[3]
+			local B = from.block
+			-- in a block between several cars, the ones past all of it
+			if not past[B] or count < counts[B] then
+				past[B], counts[B] = set, count
+			end
+			setMerge(T, M, side, from)
+			if #M.sides[side] > 1 and not T.held[B] then
+				T.unset = T.version
+			end
+		end
+	end
+	return past
+end
 
 -- Holding blocks --------------------------------------------------------------------------
 
@@ -822,11 +1284,10 @@ local function reaches(F, B, span: number): boolean
 	return false
 end
 
--- The followers of train U that are past block B, which it stands in: those that don't
--- come to B within the train's length (twice its widest span, which allows for curves).
-local function pastOf(U, B)
+-- The ones of a train's followers fs that are past block B, which it stands in: those that
+-- don't come to B within the train's length (twice its widest span, which allows for curves).
+local function pastOf(fs, B)
 	local span = 0
-	local fs = U.followers or {}
 	for i, F in fs do
 		for j = i + 1, #fs do
 			local G = fs[j]
@@ -846,8 +1307,45 @@ local function pastOf(U, B)
 	return set
 end
 
+-- The ones of a train's followers that have been in block B: those in it, those ahead of
+-- them, and those pastOf gives. On a small ring, the first car comes to B again within the
+-- train's length, and only its place in the train tells that it has been there.
+local function beenThrough(followers, B)
+	local all = true
+	for _, F in followers do
+		all = all and F.link ~= nil and F.link.block == B
+	end
+	local set = {}
+	if all then
+		for _, F in followers do
+			set[F] = true
+		end
+		return set
+	end
+	set = pastOf(followers, B)
+	local layout = layoutOf(followers, withWay)
+	local ahead = {}
+	for _, gap in layout.gaps do
+		ahead[gap.from] = gap.to
+	end
+	for L in layout.cars do
+		local K = if L.block == B then L else nil
+		for _ = 1, #followers do
+			if not K then
+				break
+			end
+			for _, F in layout.cars[K] do
+				set[F] = true
+			end
+			K = ahead[K]
+		end
+	end
+	return set
+end
+
 -- Train T hands block B, which train U stands in, to U, with T's locks in it, so a
--- junction U is on stays locked. U's followers past B count as having been in it.
+-- junction U is on stays locked. U's followers in B, and those past it, count
+-- as having been in it.
 local function handOver(T, B, U)
 	holders[B] = U
 	dirty[B] = true
@@ -857,7 +1355,7 @@ local function handOver(T, B, U)
 	end
 	U.held[B] = true
 	U.been = U.been or {}
-	U.been[B] = pastOf(U, B)
+	U.been[B] = beenThrough(U.followers or {}, B)
 	U.version += 1
 	for _, e in lockList do
 		if e.train == T and e.block == B then
@@ -900,17 +1398,13 @@ local function releaseAll(T)
 end
 
 -- Train T takes block B, which it stands in and no train holds. At the train's first look
--- on a network, every follower counts as having been in the blocks it stands in: a train
+-- on a network, the followers in B, and those past it, count as having been in it: a train
 -- first seen across a signal lets go of the block its rear stood in once the rear leaves.
 local function claim(T, B)
 	hold(T, B, "claim")
 	lockAll(T, B)
 	if not T.claimed then
-		local set = {}
-		for _, F in T.followers do
-			set[F] = true
-		end
-		T.been[B] = set
+		T.been[B] = beenThrough(T.followers, B)
 	end
 end
 
@@ -926,8 +1420,8 @@ Control.claim = claim
 -- at the train's own Station), blocks lists the blocks it crossed, order has them in the
 -- order met, and at[B] is how far from L's arrival end it enters block B. It crosses the
 -- blocks the train holds, and the ones it stands in that another train holds (just split
--- off it, the train is in that one's block).
-local function walk(T, L, dir: number)
+-- off it, the train is in that one's block), up to far units (default the train's horizon).
+local function walk(T, L, dir: number, far: number?)
 	local dist = 0
 	local blocks = { [L.block] = true }
 	local order = { L.block }
@@ -970,7 +1464,7 @@ local function walk(T, L, dir: number)
 		dist += N.len
 		-- no further than the train could need to see: on a short loop a walk would
 		-- otherwise come round to the blocks behind the train and keep them held
-		if dist > (T.horizon or WALK_UNITS) then
+		if dist > (far or T.horizon or WALK_UNITS) then
 			r = { dist = HUGE, kind = "clear" }
 			break
 		end
@@ -1345,7 +1839,26 @@ end
 
 -- Placing followers ------------------------------------------------------------------------
 
+-- Whether point (x, y) is more than r from the rectangle around rail L, seen from above.
+local function farFrom(L, x: number, y: number, r: number): boolean
+	local b = L.bounds
+	if not b then
+		b = { math.huge, math.huge, -math.huge, -math.huge }
+		for i, px in L.px do
+			local py = L.py[i]
+			b[1], b[2] = math.min(b[1], px), math.min(b[2], py)
+			b[3], b[4] = math.max(b[3], px), math.max(b[4], py)
+		end
+		L.bounds = b
+	end
+	return x < b[1] - r or y < b[2] - r or x > b[3] + r or y > b[4] + r
+end
+
 local function try(F, L, x, y, z, best)
+	-- a rail further than this is neither the nearest nor one of the nearly as near
+	if best.L and farFrom(L, x, y, math.sqrt(best.d) + best.reach) then
+		return
+	end
 	local d, s, i = Geometry.nearest(L, x, y, z, if L == F.link then F.seg else nil)
 	if d < best.d then
 		best.second = best.d
@@ -1400,14 +1913,17 @@ local function expectedRail(M, side: number)
 		return list[1]
 	end
 	local e = lockOf(M, side)
-	return if e then e.rail else list[branchIndex(M, side) + 1]
+	if e then
+		return if e.back then list[e.back + 1] else e.rail
+	end
+	return list[branchIndex(M, side) + 1]
 end
 
 -- Places follower F at world (x, y, z) on net n; returns false when no rail is near.
 local function place(F, n, x, y, z): boolean
 	local sc = F.scale or 1
 	local snap = settings().snapUnits * sc
-	local best = { d = math.huge, ties = {} }
+	local best = { d = math.huge, ties = {}, reach = BRANCH_UNITS * sc }
 	local L = F.link
 	if L and F.net == n then
 		try(F, L, x, y, z, best)
@@ -1422,7 +1938,7 @@ local function place(F, n, x, y, z): boolean
 		end
 	end
 	if best.d > snap * snap then
-		best = { d = math.huge, ties = {} }
+		best = { d = math.huge, ties = {}, reach = BRANCH_UNITS * sc }
 		local list = Network.near(n, x, y)
 		if list then
 			for _, K in list do
@@ -1505,6 +2021,9 @@ local function place(F, n, x, y, z): boolean
 				if #M.sides[1] > 1 or #M.sides[2] > 1 then
 					F.crossed = M.id
 				end
+				if #M.sides[3 - side] > 1 then
+					F.came = { M = M, side = 3 - side, from = old }
+				end
 				-- for the test log: how far past the mount the follower is
 				F.passedMount = M.id
 				F.passedBy = if P.a == M then pick.s else P.len - pick.s
@@ -1514,7 +2033,7 @@ local function place(F, n, x, y, z): boolean
 						M = M,
 						side = side,
 						L = P,
-						expect = if e then e.rail else M.sides[side][branchIndex(M, side) + 1],
+						expect = expectedRail(M, side),
 						locked = e ~= nil,
 					}
 				else
@@ -1851,7 +2370,7 @@ end
 local function liftFollower(F)
 	F.link, F.s, F.seg, F.net, F.dir = nil, nil, nil, nil, nil
 	F.way, F.back, F.fresh = nil, nil, nil
-	F.pass, F.crossed, F.passedMount, F.passedBy = nil, nil, nil, nil
+	F.pass, F.crossed, F.came, F.passedMount, F.passedBy = nil, nil, nil, nil, nil
 	F.at, F.v = nil, nil
 end
 
@@ -1859,7 +2378,8 @@ end
 -- reservation, and leaves the Station it stands at. Put back on the rails, it takes the
 -- blocks it stands in then and searches its route from there.
 local function unmanage(T)
-	if T.managed then
+	-- one that was never run holds track too, when it joined or split off one that did
+	if T.managed or next(T.held) then
 		T.managed = false
 		T.lifted = true
 		-- a train lifted while it stops first at its old Station takes its new one
@@ -1948,22 +2468,33 @@ local function letGo(T, n, occ, far: number)
 end
 Control.letGo = letGo
 
--- Lets go of the blocks train T holds that none of its followers stands in, has been in,
--- or reaches on its walks now: blocks reserved past a Station the train has just learned
--- of, or ahead on a branch it no longer takes.
+-- Lets go of the blocks train T holds that none of its followers stands in or reaches on its
+-- walks now, and that aren't between them: blocks reserved past a Station the train has just
+-- learned of, ahead on a branch it no longer takes, or cut off by a rail taken away. The walks
+-- go on past its horizon: a chain through a long single line may end beyond it, and has to
+-- stay whole. A block some followers have been in stays when no track joins them all, or
+-- while one goes back.
 local function letGoAhead(T, n)
 	local keep = {}
 	for _, F in T.followers do
 		if F.link and F.net == n then
-			for B in walk(T, F.link, F.dir).blocks do
+			for B in walk(T, F.link, F.dir, WALK_UNITS).blocks do
 				keep[B] = true
 			end
+		end
+	end
+	local layout = layoutOf(T.followers, withWay)
+	local joined = joinsAll(layout) and not goesBack(T)
+	for _, gap in layout.gaps do
+		for _, st in gap.steps do
+			keep[st[3].block] = true
 		end
 	end
 	local drop = {}
 	for B in T.held do
 		local been = T.been and T.been[B]
-		if not keep[B] and not (T.occ and T.occ[B]) and not (been and next(been)) then
+		local entered = been and next(been) ~= nil
+		if not keep[B] and not (T.occ and T.occ[B]) and (joined or not entered) then
 			table.insert(drop, B)
 		end
 	end
@@ -1972,6 +2503,33 @@ local function letGoAhead(T, n)
 	end
 end
 Control.letGoAhead = letGoAhead
+
+-- After the junctions ahead of standing train T were set for another way: when it holds track
+-- that this way doesn't take, it lets go of all it reserved ahead, and reserves the new way
+-- whole from the next signal. Keeping a part could stop it inside a junction.
+local function startAhead(T, n)
+	local keep = {}
+	for _, F in T.followers do
+		if F.link and F.net == n then
+			for B in walk(T, F.link, F.dir, WALK_UNITS).blocks do
+				keep[B] = true
+			end
+		end
+	end
+	local ahead, stray = {}, false
+	for B in T.held do
+		local been = T.been and T.been[B]
+		if not (T.occ and T.occ[B]) and not (been and next(been)) then
+			table.insert(ahead, B)
+			stray = stray or not keep[B]
+		end
+	end
+	if stray then
+		for _, B in ahead do
+			release(T, B)
+		end
+	end
+end
 
 -- The Station mount and side a route r ends at on network n.
 local function routeStop(r, n)
@@ -1983,7 +2541,12 @@ end
 -- Whether parked train T, told to leave, may go: its route's Station is known and it holds
 -- the track past the next signal ahead, which it reserves here when it can, so it never
 -- starts toward a signal it would have to stop at at once. F is its lead follower.
-local function wayOut(T, n, F): boolean
+-- One that couldn't move stays: it has an error, stands in a block another train holds, or
+-- its track is being rebuilt.
+local function wayOut(T, n, F, ctx): boolean
+	if ctx.err or not ctx.safe then
+		return false
+	end
 	local r = Control.router and Control.router:current(T.id)
 	if not (r and r.status == "found" and r.stop) then
 		return false
@@ -2001,7 +2564,10 @@ local function wayOut(T, n, F): boolean
 		refuse(T, whyStops(w.signal))
 	end
 	if w.kind == "block" then
-		local steps, choices = planFrom(T, w.M, w.side)
+		local steps, choices = nil, nil
+		if mayReserve(w.block) then
+			steps, choices = planFrom(T, w.M, w.side)
+		end
 		if steps then
 			for _, st in steps do
 				if not T.held[st.B] then
@@ -2143,6 +2709,9 @@ local function occupy(T, n, ctx)
 	local occ = ctx.occ
 	local safe = ctx.placed == #T.followers
 	T.been = T.been or {}
+	-- the blocks it stands in that another train holds: its walks cross them, so they start
+	-- over when these change
+	local shared, sharedCount = nil, 0
 	for B in occ do
 		local h = holders[B]
 		if h ~= T then
@@ -2156,8 +2725,9 @@ local function occupy(T, n, ctx)
 				claim(T, B)
 			else
 				safe = false
-				-- walks cross the blocks the train stands in, which change as it moves
-				T.version += 1
+				shared = shared or {}
+				shared[B] = true
+				sharedCount += 1
 				if entered then
 					-- moved onto another train's track (pushed, or backed past a signal):
 					-- stopped with an error until it leaves it or is given it
@@ -2195,17 +2765,34 @@ local function occupy(T, n, ctx)
 			T.ranOnto = nil
 		end
 	end
+	if shared or T.shared then
+		local same = sharedCount == (T.sharedCount or 0)
+		for B in T.shared or {} do
+			same = same and shared ~= nil and shared[B] == true
+		end
+		if not same then
+			T.version += 1
+		end
+		T.shared, T.sharedCount = shared, sharedCount
+	end
 	T.claimed = true
+	for B in T.occ or {} do
+		if not occ[B] and T.held[B] then
+			-- it may be neither ahead nor between the cars any more (letGoAhead)
+			T.trim = true
+		end
+	end
 	T.occ = occ
 	ctx.safe = safe
 end
 
--- 2a. Turning around. A train whose followers have all gone TURN_STUDS the other way (its
--- own Speed turned negative, or it was pushed back), or one standing still whose Motor and
+-- 2a. Turning around. A train whose followers have all gone TURN_STUDS the other way (it was
+-- pushed back), or one that stands still or has gone TURN_DRIVEN_STUDS, and whose Motor and
 -- Rigid followers are all set to drive it the other way, turns around: it lets go of every
 -- block it holds but doesn't stand in, with their locks, and of its route, and reserves
--- and searches again from where it is, as a train put back on the rails does. The blocks
--- it stands in count as ones it has been in, so it lets go of each once it has backed out.
+-- and searches again from where it is, as a train put back on the rails does. Of the
+-- blocks it stands in, it lets go once the last car has backed out: only the cars in them, or
+-- past them the new way, count as having been in them.
 
 -- Whether follower F's own Speed drives it against the way its train ran: 1 for yes, 0 for
 -- no, and nil when it doesn't say.
@@ -2218,23 +2805,21 @@ local function drivesBack(F): number?
 end
 
 -- How train T turns around now: "moved" once every follower has gone back far enough,
--- "set" when it stands still and every follower whose Speed says which way it drives
--- drives it back; else nil.
+-- "set" when it stands still, or has begun to go back, and every follower whose Speed says
+-- which way it drives drives it back; else nil.
 local function turnOf(T, ctx): string?
 	if ctx.placed ~= #T.followers or T.backing then
 		return nil
 	end
-	local all = true
+	-- the least any follower has gone back, in studs
+	local gone = math.huge
 	for _, F in T.followers do
-		if (F.back or 0) < TURN_STUDS * 10 * (F.scale or 1) then
-			all = false
-			break
-		end
+		gone = math.min(gone, (F.back or 0) / (10 * (F.scale or 1)))
 	end
-	if all then
+	if gone >= TURN_STUDS then
 		return "moved"
 	end
-	if not stopped(T, ctx.now) then
+	if gone < TURN_DRIVEN_STUDS and not stopped(T, ctx.now) then
 		return nil
 	end
 	local back = false
@@ -2253,9 +2838,10 @@ end
 -- route, and starts over from where it is. followers are the ones that ran with it, and occ
 -- the blocks they are in.
 local function startOver(T, followers, occ, why: string)
+	local between = setBehind(T, followers)
 	local drop = {}
 	for B in T.held do
-		if not occ[B] then
+		if not occ[B] and not between[B] then
 			table.insert(drop, B)
 		end
 	end
@@ -2265,14 +2851,18 @@ local function startOver(T, followers, occ, why: string)
 	T.been = {}
 	for B in occ do
 		if T.held[B] then
-			local set = {}
-			for _, F in followers do
-				set[F] = true
-			end
-			T.been[B] = set
+			T.been[B] = beenThrough(followers, B)
+		end
+	end
+	for B, past in between do
+		if T.held[B] and not occ[B] then
+			T.been[B] = table.clone(past)
 		end
 	end
 	T.passages = {}
+	-- it came through the junctions now ahead of it the other way, so they may not be locked:
+	-- its next search sets and locks them (lockAhead)
+	T.freed = T.freed or -1
 	-- a train stopping first at its old Station takes its new one
 	local first = T.stopFirst
 	if first then
@@ -2299,6 +2889,9 @@ local function turnAround(T, ctx, why: string)
 		F.dir, F.back, F.pass = F.way, 0, nil
 	end
 	startOver(T, T.followers, ctx.occ, why)
+	if T.backs then
+		settleBacks(T)
+	end
 end
 Control.turnOf, Control.turnAround = turnOf, turnAround
 
@@ -2323,10 +2916,9 @@ local function headFor(T, n)
 		T.stopM = stopM
 		T.stopDecided, T.passing = nil, nil
 		T.version += 1
-		-- a chain reserved before the Station was known may reach past it
-		if stopM then
-			letGoAhead(T, n)
-		end
+		-- a chain reserved before the Station was known may reach past it: let go of once
+		-- decideStop knows whether the train can still stop there
+		T.trim = T.trim or stopM ~= nil
 	end
 end
 
@@ -2437,6 +3029,7 @@ Control.FRONT_MOST_STUDS = FRONT_MOST_STUDS
 -- is ahead of it, the least of them), the lead follower, and its walk.
 local function measure(T, n, S)
 	local D, lead, limit = HUGE, nil, nil
+	local leadTo = HUGE
 	local now = os.clock()
 	for _, F in T.followers do
 		if F.link and F.net == n then
@@ -2475,9 +3068,11 @@ local function measure(T, n, S)
 					}
 				end
 			end
+			-- followers of one car measure the same: the one nearest to the limit leads
+			local to = d
 			d -= frontAhead(T, F, now)
-			if not lead or d < D then
-				D, lead, limit = d, F, w
+			if not lead or d < D - 0.01 or (d < D + 0.01 and to < leadTo) then
+				D, lead, limit, leadTo = if lead then math.min(d, D + 0.01) else d, F, w, to
 			end
 		end
 	end
@@ -2885,25 +3480,6 @@ end
 -- anyway, as when something keeps it from getting there
 local STOP_FIRST_SECONDS = 30
 
--- Units follower F is past mount M, which the train leaves through side: negative on a
--- rail on M's other side, nil on a rail that doesn't meet M.
-local function pastMount(F, M, side: number): number?
-	local L = F.link
-	if not L then
-		return nil
-	end
-	if L.a == M and L.as == side then
-		return F.s
-	elseif L.b == M and L.bs == side then
-		return L.len - F.s
-	elseif L.a == M and L.as == 3 - side then
-		return -F.s
-	elseif L.b == M and L.bs == 3 - side then
-		return -(L.len - F.s)
-	end
-	return nil
-end
-
 -- The follower of train T whose front is furthest past mount M (leaving it through side,
 -- or either side for nil), that side, how far past the front is, and how far the front is
 -- ahead of that follower; nil when no front is past M.
@@ -3144,6 +3720,7 @@ Control.arriveOrLeave = arriveOrLeave
 local function route(T, n, ctx)
 	local router = Control.router
 	if not (router and T.station) then
+		lockAhead(T)
 		return
 	end
 	local F = ctx.lead or T.followers[1]
@@ -3151,7 +3728,18 @@ local function route(T, n, ctx)
 	-- standing at its Station, it keeps it and searches no more
 	local standing = p ~= nil and p.station == T.station
 	if standing or not (F and F.link and F.net == n) then
+		lockAhead(T)
 		return
+	end
+	-- a train that stands with no way to its Station may be set at the wrong branch of a
+	-- junction in the track it holds: the search may take any of them
+	local cur = router:current(T.id)
+	local still = ctx.v < STILL_SPEED and (T.ramp or 0) < STILL_SPEED and not ctx.err
+	if still and not (cur and cur.status == "found") then
+		if T.freed ~= T.version then
+			freeAhead(T)
+			T.freed = T.version
+		end
 	end
 	-- a Station closer than the train can brake for at its rate ranks last, so a train sent
 	-- to a new Station at speed never has to brake harder than that rate
@@ -3189,9 +3777,13 @@ local function route(T, n, ctx)
 		})
 	end
 	T.routeStatus = status
+	if T.freed and (status == "found" or not still) then
+		lockAhead(T)
+		startAhead(T, n)
+	end
 	-- told to leave: it goes once a Station of its next name has room and the track past
 	-- the next signal is free
-	if p and status == "found" and wayOut(T, n, F) then
+	if p and status == "found" and wayOut(T, n, F, ctx) then
 		depart(T)
 	end
 end
@@ -3249,6 +3841,10 @@ local function poll(T, n, frame: number)
 		-- altogether the mod leaves it alone.
 		trainError(T, ctx)
 		unmanage(T)
+		if T.backs then
+			settleBacks(T)
+		end
+		settleMerges(T, n, true)
 		local stand = ctx.placed > 0
 		for _, F in T.followers do
 			if not F.link then
@@ -3280,6 +3876,10 @@ local function poll(T, n, frame: number)
 	end
 	T.speed = ctx.v
 	occupy(T, n, ctx)
+	if T.unset and T.unset ~= T.version then
+		setBehind(T, T.followers)
+	end
+	holdMerges(T)
 	local turn = turnOf(T, ctx)
 	if turn then
 		turnAround(T, ctx, turn)
@@ -3313,6 +3913,10 @@ local function poll(T, n, frame: number)
 	yieldAhead(T, n, ctx)
 	passedStop(T, ctx)
 	decideStop(T, n, ctx)
+	if T.trim and ctx.placed == #T.followers and not goesBack(T) then
+		T.trim = nil
+		letGoAhead(T, n)
+	end
 	reserveAhead(T, n, ctx)
 	-- the Station may come into the walk only once the blocks before it are reserved
 	if decideStop(T, n, ctx) then
@@ -3326,6 +3930,9 @@ local function poll(T, n, frame: number)
 	arriveOrLeave(T, n, ctx)
 	route(T, n, ctx)
 	T.stopDistance = stopDistance(T, ctx.lead, ctx.limit, ctx.D, S)
+	if T.merges then
+		settleMerges(T, n)
+	end
 	schedule(T, ctx, frame)
 end
 -- for the in-game tests
@@ -3863,6 +4470,8 @@ function Control.replaced(n, trains)
 		T.walks = {}
 		T.version += 1
 		T.claimed = false
+		T.backs = nil
+		T.trim = true
 		T.next = nil
 		T.polledNet = nil
 	end
@@ -3896,7 +4505,18 @@ function Control.replaced(n, trains)
 					lock(owner, M, e.side, K.block)
 				end
 			end
+			local from = e.back and sameRail(n, e.M.sides[e.side][e.back + 1])
+			if from and owner == e.train then
+				holdBack(owner, M, e.side, from)
+			end
 		end
+	end
+	-- A rail added beside one a train's cars are on makes a junction between them. The next look
+	-- places a car near it by the branch it is set to, so it is set now, and once more then
+	-- (T.unset), for cars whose rail is new.
+	for _, T in list do
+		setBehind(T, T.followers or {})
+		T.unset = -1
 	end
 	log("network", { version = n.version, mounts = #n.mountList, blocks = #n.blocks })
 	if events then
@@ -3911,6 +4531,10 @@ end
 function Control.gone(T)
 	depart(T)
 	releaseAll(T)
+	if T.backs then
+		settleBacks(T)
+	end
+	settleMerges(T, Network.current(), true)
 	pcall(Speed.releasePowered, T)
 	log("gone", { train = T.id })
 end
@@ -3937,8 +4561,8 @@ end
 -- A train that was headed the other way starts over before what it held is handed on, so
 -- nobody keeps the track it reserved ahead. When several trains are coupled at once, into
 -- has all their followers at the first call: F.turned keeps, for the later ones, which
--- followers were turned.
-local function alignMerged(from, into)
+-- followers were turned. Returns whether any were at this call.
+local function alignMerged(from, into): boolean
 	local n = nil
 	for _, F in into.followers or {} do
 		n = n or (F.link and F.net)
@@ -3959,6 +4583,7 @@ local function alignMerged(from, into)
 			T.backing = nil
 			startOver(T, followers, occ, "merged")
 		end
+		return turned
 	end
 	-- the followers into had at its last look, which reserved its track
 	local still, own = {}, {}
@@ -3970,8 +4595,9 @@ local function alignMerged(from, into)
 			table.insert(own, F)
 		end
 	end
-	restart(into, own)
-	restart(from, from.followers or {})
+	local a = restart(into, own)
+	local b = restart(from, from.followers or {})
+	return a or b
 end
 
 -- Train from was coupled into train into: it leaves its Station, and what it held, and its
@@ -3992,7 +4618,7 @@ function Control.merged(from, into)
 			table.insert(own, F)
 		end
 	end
-	alignMerged(from, into)
+	local turned = alignMerged(from, into)
 	local fromAhead = aheadOf(from, into, own)
 	local rearBehind = {}
 	if fromAhead == true then
@@ -4020,6 +4646,14 @@ function Control.merged(from, into)
 	end
 	from.held = {}
 	from.been = {}
+	-- the cars ahead are past the blocks the part at the back stands in, or has been in
+	for B, set in into.been do
+		if into.held[B] and next(set) then
+			for F in beenThrough(into.followers or {}, B) do
+				set[F] = true
+			end
+		end
+	end
 	for B in rearBehind do
 		local set = into.been[B]
 		if set and into.held[B] then
@@ -4032,6 +4666,19 @@ function Control.merged(from, into)
 		if e.train == from then
 			e.train = into
 		end
+	end
+	if turned then
+		setBehind(into, into.followers)
+	end
+	into.freed = into.freed or from.freed
+	for _, e in from.backs or {} do
+		into.backs = into.backs or {}
+		table.insert(into.backs, e)
+	end
+	from.backs = nil
+	for _, m in from.merges or {} do
+		into.merges = into.merges or {}
+		table.insert(into.merges, m)
 	end
 	into.version += 1
 	-- the cars that joined stand where they stood: the next look claims the free blocks
@@ -4063,6 +4710,9 @@ function Control.split(T, U)
 			end
 		end
 		T.been, U.been = U.been, {}
+		T.freed, U.freed = U.freed, nil
+		T.backs, U.backs = U.backs, nil
+		T.merges, U.merges = U.merges, nil
 		T.version += 1
 		U.version += 1
 		U.rampFresh = true
@@ -4214,8 +4864,9 @@ local function switchHeld(T, n, lead, M, side: number, to: number)
 				hold(T, st.B, "reserve")
 			end
 		end
-		lockPath(T, steps[1].M, steps[1].side, choices)
 	end
+	-- also the junctions of the new branch in the blocks it held already
+	lockPath(T, M, side, choices)
 	-- the blocks reserved ahead for the old branch
 	letGoAhead(T, n)
 	T.version += 1

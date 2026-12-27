@@ -50,17 +50,19 @@ end
 
 -- Calls every function subscribed to kind with event. A function that raises is reported
 -- in the log and the others still run; one subscribed or removed meanwhile counts only from
--- the next event.
+-- the next event. Each runs in a thread of its own, so one that waits holds up nothing.
 function Events.fire(kind: string, event: Event)
 	local list = subs[kind]
 	if not list or #list == 0 then
 		return
 	end
 	for _, fn in table.clone(list) do
-		local ok, err = pcall(fn, event)
-		if not ok then
-			report(`a function subscribed to {kind} raised: {tostring(err)}`)
-		end
+		task.spawn(function()
+			local ok, err = pcall(fn, event)
+			if not ok then
+				report(`a function subscribed to {kind} raised: {tostring(err)}`)
+			end
+		end)
 	end
 end
 

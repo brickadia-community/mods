@@ -89,6 +89,22 @@ return function(T)
 			expect(reached).toBe(true)
 		end)
 
+		it("don't wait for a function that waits", function()
+			local reached, finished = false, false
+			local offSlow = Trains.onArrived(function()
+				task.wait()
+				finished = true
+			end)
+			local offNext = Trains.onArrived(function()
+				reached = true
+			end)
+			stopAndLeave({ id = -12 })
+			offSlow()
+			offNext()
+			expect(reached).toBe(true)
+			expect(finished).toBe(false)
+		end)
+
 		it("let a function unsubscribe while it runs", function()
 			local n = 0
 			local off

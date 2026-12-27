@@ -174,7 +174,9 @@ local function tick()
 	if building then
 		slice("build", t2, t3)
 	end
-	if router:busy() and os.clock() < deadline then
+	-- also past the deadline, when it does a little: trains that wait for a route stand still,
+	-- and those cost the most to look at, so the searches would never get a turn
+	if router:busy() then
 		local okR, busy, errR = pcall(router.step, router, deadline)
 		if not okR then
 			report("the route search failed: " .. tostring(busy))

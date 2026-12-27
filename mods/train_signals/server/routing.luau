@@ -1344,7 +1344,14 @@ end
 -- gives one, else the route's. Nil leaves the junction as it is. For Control.routeHook.
 function Routing:choose(key, mount, side: number, branches: number): number?
 	if hook then
-		local ok, want = pcall(hook, key, mount, side, branches)
+		-- in a coroutine: a hook that waits would stop the reservation it is asked for halfway,
+		-- and another train could take the same track meanwhile
+		local co = coroutine.create(hook)
+		local ok, want = coroutine.resume(co, key, mount, side, branches)
+		if coroutine.status(co) == "suspended" then
+			pcall(coroutine.close, co)
+			ok, want = false, "it can't wait"
+		end
 		if not ok then
 			report(`the route hook failed: {want}`)
 		elseif type(want) == "number" and want == want then

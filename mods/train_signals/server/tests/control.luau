@@ -1158,6 +1158,60 @@ return function(T)
 				expect(heldIds(me, n)).toBe("2")
 			end)
 		end)
+		it("keeps a chain that reaches past its horizon when it gets a new Station", function()
+			isolated(function()
+				local me = train(n, { { n.links[1], 60 }, { n.links[1], 20 } })
+				me.horizon = 300
+				Control.occupancy({ me }, n)
+				for i = 1, 4 do
+					Control.hold(me, B[i], "reserve")
+				end
+				Control.letGoAhead(me, n)
+				expect(heldIds(me, n)).toBe("1,2,3,4")
+			end)
+		end)
+		-- a train of one car just past a signal, and one car standing before it
+		local function acrossSignal()
+			local front = train(n, { { B[2].links[1], 60 } })
+			local rear = train(n, { { B[1].links[2], 300 } })
+			for _, T in { front, rear } do
+				T.followers[1].way = 1
+			end
+			Control.occupancy({ front, rear }, n)
+			return front, rear
+		end
+		-- Joins rear to front, drives the last car past the signal, and gives what it holds.
+		local function joinAndLeave(front, rear): string
+			local last = rear.followers[1]
+			front.followers = { front.followers[1], last }
+			Control.merged(rear, front)
+			last.link, last.s = B[2].links[1], 20
+			Control.occupancy({ front }, n)
+			Control.letGo(front, n, occOf(front), 100)
+			return heldIds(front, n)
+		end
+		it("lets go of the block cars stood in when a train was joined to them", function()
+			isolated(function()
+				local front, rear = acrossSignal()
+				Control.claim(front, B[2])
+				Control.claim(rear, B[1])
+				front.claimed, rear.claimed = true, true
+				expect(joinAndLeave(front, rear)).toBe("2")
+			end)
+		end)
+		it("lets go of it when the cars got the block just before", function()
+			isolated(function()
+				local front, rear = acrossSignal()
+				for i = 1, 2 do
+					Control.hold(front, B[i], "reserve")
+					beenIn(front, B[i])
+				end
+				front.claimed, rear.claimed = true, true
+				Control.release(front, B[1])
+				expect(Control.holderOf(B[1]) == rear).toBe(true)
+				expect(joinAndLeave(front, rear)).toBe("2")
+			end)
+		end)
 		for _, case in cases do
 			it(case.name, function()
 				isolated(function()
@@ -1360,10 +1414,9 @@ return function(T)
 				expect(Control.holderOf(B[4])).toBeNil()
 				expect(heldIds(back, n)).toBe("")
 				expect(ctx.safe).toBe(false)
-				-- its follower in block 3 has been in block 2; the one in block 2 counts once
-				-- the train's look sees it there
+				-- its follower in block 3 has been in block 2, and one stands in it
 				expect(front.been[B[2]][front.followers[2]]).toBe(true)
-				expect(front.been[B[2]][front.followers[1]]).toBeNil()
+				expect(front.been[B[2]][front.followers[1]]).toBe(true)
 				-- it doesn't hand them back: the train behind isn't ahead of it
 				local D, lead, limit = Control.measure(front, n, S)
 				expect(limit.kind).toBe("block")
@@ -1745,6 +1798,712 @@ return function(T)
 		end)
 	end)
 
+	describe("junctions in the track a train holds", function()
+		local Routing = require("../routing")
+		local versions = 0
+		local function ready(n)
+			versions += 1
+			n.version = -1000 - versions
+			n.cells = setmetatable({}, {
+				__index = function()
+					return n.links
+				end,
+			})
+			for _, L in n.links do
+				for _, M in { L.a, L.b } do
+					M.block, M.part = M.block or L.block, 1
+				end
+			end
+			return n
+		end
+		local function run(T, n, router, polls: number, from: number)
+			for i = 1, polls do
+				Control.occupancy({ T }, n)
+				Control.poll(T, n, from + i)
+				local calls = 0
+				while router and router:busy() and calls < 10000 do
+					router:step(os.clock() + 1)
+					calls += 1
+				end
+			end
+		end
+		-- a car that keeps the way it runs now
+		local function placed(n, x: number)
+			local T = car(n, x)
+			for _, F in T.followers do
+				F.c.speed, F.way, F.back = -10, 1, 0
+			end
+			moveTo(T, x)
+			return T
+		end
+		-- Runs fn(router) with a router over the stops, which are { name, mount }.
+		local function routed(n, stops, fn)
+			local router = Routing.new(n, {
+				branchFixed = function(M, side, id)
+					local e = Control.lockOf(M.c, side)
+					return if e and e.train.id == id then e.index else nil
+				end,
+				holds = function(B, id)
+					local T = Control.holderOf(B)
+					return T ~= nil and T.id == id
+				end,
+			})
+			local list = {}
+			for i, s in stops do
+				list[i] = { id = i, name = s[1], mount = s[2].c, side = FRONT }
+			end
+			router:setStops(list)
+			local real, onStop = Control.router, Control.onStop
+			Control.router = router
+			Control.onStop = function() end
+			isolated(function()
+				Control.routeHook = function(id, M, side, count)
+					return router:choose(id, M, side, count)
+				end
+				local ok, err = pcall(fn, router)
+				Control.router, Control.onStop = real, onStop
+				if not ok then
+					error(err, 0)
+				end
+			end)
+			Control.router, Control.onStop = real, onStop
+		end
+		-- mounts 1 to 4 in line, a junction at 4 to 5 and 6, which lead to 7 and 8. Signals
+		-- at 2, 5, and 6, so mounts 3 and 4 are in one block.
+		local function lot()
+			local n, ms = newNet(), {}
+			for i = 1, 5 do
+				ms[i] = mount(n, (i - 1) * STEP, 0)
+			end
+			ms[6] = mount(n, 4 * STEP, 300)
+			ms[7] = mount(n, 5 * STEP, 0)
+			ms[8] = mount(n, 5 * STEP, 300)
+			for _, p in { { 1, 2 }, { 2, 3 }, { 3, 4 }, { 4, 5 }, { 4, 6 }, { 5, 7 }, { 6, 8 } } do
+				link(n, ms[p[1]], ms[p[2]])
+			end
+			for _, i in { 2, 5, 6 } do
+				signal(ms[i])
+			end
+			finish(n)
+			return ready(n), ms
+		end
+
+		for _, target in { 7, 8 } do
+			it(`are set anew for a train that leaves its Station, toward mount {target}`, function()
+				local n, ms = lot()
+				routed(n, { { "A", ms[3] }, { "B", ms[target] } }, function(router)
+					local me = placed(n, 790)
+					run(me, n, router, 3, 0)
+					expect(Control.lockOf(ms[4].c, FRONT)).never.toBeNil()
+					me.parked = { station = "A", stop = me.stopRec, mount = me.stopComp, since = 0 }
+					Control.setStation(me, "B")
+					run(me, n, router, 5, 1000)
+					expect(me.routeStatus).toBe("found")
+					expect(me.parked).toBeNil()
+					local e = Control.lockOf(ms[4].c, FRONT)
+					expect(ms[4].sides[FRONT][e.index + 1].b == ms[target - 2]).toBe(true)
+				end)
+			end)
+		end
+
+		it("stay for a parked train that has an error", function()
+			local n, ms = chainLine()
+			ready(n)
+			routed(n, { { "A", ms[3] }, { "B", ms[10] } }, function(router)
+				local me = placed(n, 790)
+				me.followers[2].c.branchOverride = 0
+				run(me, n, router, 3, 0)
+				local held = heldIds(me, n)
+				me.parked = { station = "A", stop = me.stopRec, mount = me.stopComp, since = 0 }
+				Control.setStation(me, "B")
+				run(me, n, router, 5, 1000)
+				expect(me.error).never.toBeNil()
+				expect(me.parked).never.toBeNil()
+				expect(heldIds(me, n)).toBe(held)
+			end)
+		end)
+
+		it("are locked past one that Branch Up switches", function()
+			isolated(function()
+				local n, ms = newNet(), {}
+				for i = 1, 3 do
+					ms[i] = mount(n, (i - 1) * STEP, 0)
+				end
+				ms[4] = mount(n, 3 * STEP, -300)
+				ms[5] = mount(n, 3 * STEP, 0)
+				ms[6] = mount(n, 4 * STEP, 0)
+				ms[7] = mount(n, 4 * STEP, 300)
+				for _, p in { { 1, 2 }, { 2, 3 }, { 3, 4 }, { 3, 5 }, { 5, 6 }, { 5, 7 } } do
+					link(n, ms[p[1]], ms[p[2]])
+				end
+				signal(ms[2])
+				signal(ms[6])
+				signal(ms[7])
+				finish(n)
+				ready(n)
+				local me = placed(n, 340)
+				me.station = nil
+				run(me, n, nil, 3, 0)
+				expect(Control.lockOf(ms[5].c, FRONT)).toBeNil()
+				expect(Control.stepBranch(me, 1, n)).toBe(true)
+				expect(Control.lockOf(ms[5].c, FRONT)).never.toBeNil()
+			end)
+		end)
+
+		it("are set to the track its cars came by when it turns around", function()
+			isolated(function()
+				local n, ms = newNet(), {}
+				ms[1] = mount(n, 0, 0)
+				ms[2] = mount(n, 0, 300)
+				ms[3] = mount(n, 2 * STEP, 0)
+				ms[4] = mount(n, 3 * STEP, 0)
+				for _, p in { { 1, 3 }, { 2, 3 }, { 3, 4 } } do
+					link(n, ms[p[1]], ms[p[2]])
+				end
+				finish(n)
+				ready(n)
+				-- its rear car stands on the track the junction isn't set to
+				local L = ms[3].sides[BACK][2]
+				ms[3].c.backwardBranch = 0
+				local me = train(n, { { n.links[3], 60 }, { L, L.len - 140 } })
+				for _, F in me.followers do
+					F.way, F.back = 1, 0
+				end
+				Control.occupancy({ me }, n)
+				Control.claim(me, L.block)
+				expect(Control.lockOf(ms[3].c, BACK).index).toBe(0)
+				Control.turnAround(me, { occ = occOf(me) }, "test")
+				expect(Control.lockOf(ms[3].c, BACK).index).toBe(1)
+				expect(ms[3].c.backwardBranch).toBe(1)
+				expect(me.followers[1].dir).toBe(-1)
+			end)
+		end)
+
+		it("are set that way too when it joins a train that runs the other way", function()
+			isolated(function()
+				local n, ms = newNet(), {}
+				ms[1] = mount(n, 0, 0)
+				ms[2] = mount(n, 0, 300)
+				for i = 3, 5 do
+					ms[i] = mount(n, (i - 1) * STEP, 0)
+				end
+				for _, p in { { 1, 3 }, { 2, 3 }, { 3, 4 }, { 4, 5 } } do
+					link(n, ms[p[1]], ms[p[2]])
+				end
+				finish(n)
+				ready(n)
+				local L = ms[3].sides[BACK][2]
+				ms[3].c.backwardBranch = 0
+				local cars = train(n, { { n.links[3], 60 }, { L, L.len - 140 } })
+				local engine = train(n, { { n.links[3], 300, -1 }, { n.links[4], 100, -1 } })
+				for _, F in cars.followers do
+					F.way, F.back = 1, 0
+				end
+				for _, F in engine.followers do
+					F.way, F.back, F.v = -1, 0, 50
+				end
+				Control.occupancy({ cars, engine }, n)
+				Control.claim(cars, L.block)
+				cars.aligned, engine.aligned = cars.followers, engine.followers
+				engine.followers = table.clone(engine.followers)
+				table.move(cars.followers, 1, 2, 3, engine.followers)
+				Control.merged(cars, engine)
+				expect(Control.lockOf(ms[3].c, BACK).index).toBe(1)
+				expect(Control.lockOf(ms[3].c, BACK).train == engine).toBe(true)
+			end)
+		end)
+
+		it("are locked again once a train with no way to its Station has none to go to", function()
+			local n, ms = lot()
+			routed(n, { { "A", ms[3] } }, function(router)
+				local me = placed(n, 790)
+				run(me, n, router, 3, 0)
+				me.parked = { station = "A", stop = me.stopRec, mount = me.stopComp, since = 0 }
+				Control.setStation(me, "Nowhere")
+				run(me, n, router, 5, 1000)
+				expect(Control.lockOf(ms[4].c, FRONT)).toBeNil()
+				Control.setStation(me, nil)
+				run(me, n, router, 2, 2000)
+				expect(Control.lockOf(ms[4].c, FRONT)).never.toBeNil()
+			end)
+		end)
+
+		it("stay under another train in the same block", function()
+			local n, ms = lot()
+			routed(n, { { "A", ms[3] }, { "B", ms[8] } }, function(router)
+				local me = placed(n, 790)
+				run(me, n, router, 3, 0)
+				local other = placed(n, 1190)
+				Control.occupancy({ me, other }, n)
+				local before = Control.lockOf(ms[4].c, FRONT)
+				me.parked = { station = "A", stop = me.stopRec, mount = me.stopComp, since = 0 }
+				Control.setStation(me, "B")
+				for i = 1, 5 do
+					Control.occupancy({ me, other }, n)
+					Control.poll(me, n, 1000 + i)
+					while router:busy() do
+						router:step(os.clock() + 1)
+					end
+				end
+				expect(before).never.toBeNil()
+				expect(Control.lockOf(ms[4].c, FRONT) == before).toBe(true)
+			end)
+		end)
+
+		it("are never kept without the way out of them", function()
+			local n, ms = lot()
+			ms[2].sig[FRONT] = { chain = true, forceRed = false }
+			routed(n, { { "B", ms[7] }, { "C", ms[8] } }, function(router)
+				local toC = ms[6].sides[FRONT][1].block
+				local other = train(n, { { ms[6].sides[FRONT][1], 200 } })
+				Control.hold(other, toC, "claim")
+				local me = placed(n, 330)
+				me.station = "B"
+				run(me, n, router, 6, 0)
+				local junction = ms[4].sides[FRONT][1].block
+				expect(me.held[junction]).toBe(true)
+				Control.setStation(me, "C")
+				for i = 1, 6 do
+					me.ramp = 0
+					run(me, n, router, 1, 1000 + i)
+				end
+				expect(me.held[toC]).toBeNil()
+				expect(me.held[junction]).toBeNil()
+			end)
+		end)
+
+		it("keep the block under the middle of a train that turns around", function()
+			isolated(function()
+				local n, ms = newNet(), {}
+				for i = 1, 4 do
+					ms[i] = mount(n, (i - 1) * 100, 0)
+					if i > 1 then
+						link(n, ms[i - 1], ms[i])
+					end
+				end
+				for _, i in { 2, 3 } do
+					signal(ms[i])
+					ms[i].sig[BACK] = { chain = false, forceRed = false }
+				end
+				finish(n)
+				ready(n)
+				local me = train(n, { { n.links[3], 40 }, { n.links[1], 40 } })
+				for _, F in me.followers do
+					F.way, F.back = 1, 0
+				end
+				Control.occupancy({ me }, n)
+				for _, L in n.links do
+					Control.hold(me, L.block, "reserve")
+				end
+				local middle = n.links[2].block
+				Control.turnAround(me, { occ = occOf(me) }, "test")
+				expect(me.held[middle]).toBe(true)
+				-- the rear car, now in front, is past it
+				expect(me.been[middle][me.followers[2]]).toBe(true)
+				expect(me.been[middle][me.followers[1]]).toBeNil()
+			end)
+		end)
+
+		-- Three cars, one on each rail of a line whose middle rail is a block of its own.
+		local function overBlock()
+			local n, ms = newNet(), {}
+			for i = 1, 4 do
+				ms[i] = mount(n, (i - 1) * 100, 0)
+				if i > 1 then
+					link(n, ms[i - 1], ms[i])
+				end
+			end
+			for _, i in { 2, 3 } do
+				signal(ms[i])
+				ms[i].sig[BACK] = { chain = false, forceRed = false }
+			end
+			finish(n)
+			ready(n)
+			local me = train(n, { { n.links[3], 40 }, { n.links[2], 40 }, { n.links[1], 40 } })
+			for _, F in me.followers do
+				F.way, F.back = 1, 0
+			end
+			Control.occupancy({ me }, n)
+			return n, me, n.links[2].block
+		end
+		-- Which of T's followers have been in block B, as "1 2".
+		local function beenBy(T, B): string
+			local out = {}
+			for i, F in T.followers do
+				if T.been[B] and T.been[B][F] then
+					table.insert(out, tostring(i))
+				end
+			end
+			return table.concat(out, " ")
+		end
+		it("wait for the last car when a train turns around with one between them", function()
+			isolated(function()
+				local n, me, middle = overBlock()
+				for _, L in n.links do
+					Control.hold(me, L.block, "reserve")
+				end
+				Control.turnAround(me, { occ = occOf(me) }, "test")
+				expect(beenBy(me, middle)).toBe("2 3")
+			end)
+		end)
+		it("wait for the last car when a train is first seen with one between them", function()
+			isolated(function()
+				local _, me, middle = overBlock()
+				Control.claim(me, middle)
+				expect(beenBy(me, middle)).toBe("1 2")
+			end)
+		end)
+		it("are let go behind a train first seen on a small ring", function()
+			isolated(function()
+				-- five blocks round, and a train over three of them: its first car comes to its
+				-- last one's block again within twice the train's length
+				local n, ms = newNet(), {}
+				for i = 1, 5 do
+					local a = (i - 1) / 5 * 2 * math.pi
+					ms[i] = mount(n, 300 * math.cos(a), 300 * math.sin(a))
+				end
+				for i = 1, 5 do
+					local a, b = ms[i], ms[i % 5 + 1]
+					local L = { id = i, a = a, as = FRONT, b = b, bs = BACK, len = 350 }
+					L.px, L.py = { a.x, b.x }, { a.y, b.y }
+					L.block = { id = i, links = { L } }
+					n.links[i], n.blocks[i] = L, L.block
+					table.insert(a.sides[FRONT], L)
+					table.insert(b.sides[BACK], L)
+				end
+				local me =
+					train(n, { { n.links[3], 300 }, { n.links[2], 200 }, { n.links[1], 100 } })
+				Control.claim(me, n.blocks[1])
+				expect(beenBy(me, n.blocks[1])).toBe("1 2 3")
+			end)
+		end)
+		it("wait for every car to pass a block that lies in two gaps between them", function()
+			isolated(function()
+				local n, ms = newNet(), {}
+				for i = 1, 6 do
+					ms[i] = mount(n, (i - 1) * 100, 0)
+					if i > 1 then
+						link(n, ms[i - 1], ms[i])
+					end
+					signal(ms[i])
+					ms[i].sig[BACK] = { chain = false, forceRed = false }
+				end
+				finish(n, { { n.links[2], n.links[4] } })
+				ready(n)
+				local me = train(n, { { n.links[5], 40 }, { n.links[3], 40 }, { n.links[1], 40 } })
+				for _, F in me.followers do
+					F.way, F.back = 1, 0
+				end
+				Control.occupancy({ me }, n)
+				for _, L in n.links do
+					if not me.held[L.block] then
+						Control.hold(me, L.block, "reserve")
+					end
+				end
+				Control.turnAround(me, { occ = occOf(me) }, "test")
+				expect(beenBy(me, n.links[2].block)).toBe("3")
+			end)
+		end)
+
+		-- A reversing loop in one block: a stem to mount j, a rail from there to m, where a
+		-- side track comes in too, on to q, and home to j. The train goes round it, its first
+		-- car near j and its last still on the stem.
+		local function loopTrain()
+			local n = newNet()
+			local p, j, m = mount(n, 0, 0), mount(n, STEP, 0), mount(n, 2 * STEP, 0)
+			local x, q = mount(n, STEP, 300), mount(n, 3 * STEP, 0)
+			local B = { id = 1, links = {} }
+			local function rail(a, as: number, b, bs: number)
+				local L = { id = #n.links + 1, a = a, as = as, b = b, bs = bs, len = 400 }
+				L.block = B
+				table.insert(n.links, L)
+				table.insert(B.links, L)
+				table.insert(a.sides[as], L)
+				table.insert(b.sides[bs], L)
+				return L
+			end
+			local stem = rail(p, FRONT, j, BACK)
+			local out, side = rail(j, FRONT, m, BACK), rail(x, FRONT, m, BACK)
+			local far, home = rail(m, FRONT, q, BACK), rail(q, FRONT, j, FRONT)
+			local T = { id = 1, held = {}, been = {}, version = 0, passages = {}, followers = {} }
+			for _, spot in { { home, 395 }, { far, 300 }, { stem, 390 } } do
+				table.insert(T.followers, {
+					link = spot[1],
+					s = spot[2],
+					dir = 1,
+					way = 1,
+					back = 0,
+					net = n,
+					c = { alive = true },
+				})
+			end
+			return T, B, { j = j, m = m, out = out, side = side, home = home }
+		end
+		it("are set between the right cars on a reversing loop", function()
+			isolated(function()
+				local T, B, at = loopTrain()
+				Control.hold(T, B, "claim")
+				at.m.c.backwardBranch = table.find(at.m.sides[BACK], at.side) - 1
+				Control.turnAround(T, { occ = { [B] = true } }, "test")
+				local e = Control.lockOf(at.m.c, BACK)
+				expect(e ~= nil and e.rail == at.out).toBe(true)
+			end)
+		end)
+		it("stay for the last car while the first comes home on a reversing loop", function()
+			isolated(function()
+				local T, B, at = loopTrain()
+				at.j.c.forwardBranch = table.find(at.j.sides[FRONT], at.out) - 1
+				Control.claim(T, B)
+				Control.holdMerges(T)
+				expect(Control.lockOf(at.j.c, FRONT).rail == at.out).toBe(true)
+				-- once the last car is well past the junction, it is set to the way home
+				local last = T.followers[3]
+				last.link, last.s = at.out, 200
+				Control.holdMerges(T)
+				expect(Control.lockOf(at.j.c, FRONT).rail == at.home).toBe(true)
+			end)
+		end)
+		-- A balloon loop in one block: tracks from a and b join at mount j, and lead by the stem
+		-- to the loop at k and back. A train of one car, just past j from a's track, goes out by
+		-- b's track once it has been round. ports has the two branches of j.
+		local function balloon()
+			local n = newNet()
+			local a, b, j = mount(n, 0, 0), mount(n, 0, 300), mount(n, STEP, 0)
+			local k, u = mount(n, 2 * STEP, 0), mount(n, 3 * STEP, 0)
+			local B = { id = 1, links = {} }
+			table.insert(n.blocks, B)
+			local function rail(from, fs: number, to, ts: number)
+				local L = { id = #n.links + 1, a = from, as = fs, b = to, bs = ts, len = 400 }
+				L.px, L.py, L.pz = { from.x, to.x }, { from.y, to.y }, { 0, 0 }
+				L.cum, L.block = { 0, 400 }, B
+				table.insert(n.links, L)
+				table.insert(B.links, L)
+				table.insert(from.sides[fs], L)
+				table.insert(to.sides[ts], L)
+				return L
+			end
+			local far = rail(mount(n, -STEP, 0), FRONT, a, BACK)
+			local by, out = rail(a, FRONT, j, BACK), rail(b, FRONT, j, BACK)
+			local stem = rail(j, FRONT, k, BACK)
+			rail(k, FRONT, u, BACK)
+			rail(u, FRONT, k, FRONT)
+			local ways = j.sides[BACK]
+			local ports = { by = table.find(ways, by) - 1, out = table.find(ways, out) - 1 }
+			j.c.backwardBranch = ports.out
+			local T = train(n, { { stem, 20 } })
+			local F = T.followers[1]
+			F.way, F.back, F.net = 1, 0, n
+			F.came = { M = j, side = BACK, from = by }
+			Control.claim(T, B)
+			Control.holdMerges(T)
+			return { n = n, T = T, F = F, B = B, j = j, by = by, far = far, ports = ports }
+		end
+		it("stay for a train that goes round a balloon loop and out by the other track", function()
+			isolated(function()
+				local at = balloon()
+				local j, ports = at.j, at.ports
+				expect(Control.lockOf(j.c, BACK).index).toBe(ports.out)
+				-- set to the track it came by while the car can still roll back over it
+				expect(j.c.backwardBranch).toBe(ports.by)
+				expect(Control.branchIndex(j, BACK)).toBe(ports.out)
+				Control.holdMerges(at.T)
+				expect(j.c.backwardBranch).toBe(ports.by)
+				at.F.s = 200
+				Control.holdMerges(at.T)
+				expect(j.c.backwardBranch).toBe(ports.out)
+				expect(Control.lockOf(j.c, BACK).index).toBe(ports.out)
+			end)
+		end)
+		it("at a balloon loop are set to the way out at once when the train turns there", function()
+			isolated(function()
+				local at = balloon()
+				Control.turnAround(at.T, { occ = { [at.B] = true } }, "test")
+				expect(at.j.c.backwardBranch).toBe(at.ports.out)
+			end)
+		end)
+		it("at a balloon loop stay for the last car when the others have gone back over", function()
+			isolated(function()
+				local at = balloon()
+				local first = train(at.n, { { at.far, 200, -1 } }).followers[1]
+				first.way, first.back, first.net = -1, 0, at.n
+				at.F.dir, at.F.way = -1, -1
+				table.insert(at.T.followers, 1, first)
+				Control.holdMerges(at.T)
+				expect(at.j.c.backwardBranch).toBe(at.ports.by)
+			end)
+		end)
+		it("at a balloon loop stay held when the track is worked out again", function()
+			isolated(function()
+				local at = balloon()
+				Control.replaced(at.n, { at.T })
+				expect(at.j.c.backwardBranch).toBe(at.ports.by)
+				expect(Control.branchIndex(at.j, BACK)).toBe(at.ports.out)
+				at.F.s = 200
+				Control.holdMerges(at.T)
+				expect(at.j.c.backwardBranch).toBe(at.ports.out)
+			end)
+		end)
+		it("at a balloon loop are set back by the train another was joined into", function()
+			isolated(function()
+				local at = balloon()
+				local into = train(at.n, {})
+				into.followers = { at.F }
+				Control.merged(at.T, into)
+				at.F.s = 200
+				Control.holdMerges(into)
+				expect(at.j.c.backwardBranch).toBe(at.ports.out)
+			end)
+		end)
+		it("are set back by the half ahead when a train is cut", function()
+			isolated(function()
+				local at = balloon()
+				local n, old = at.n, at.T
+				local new = train(n, { { at.F.link, 200 } })
+				local F = new.followers[1]
+				F.way, F.back, F.x = 1, 0, at.F.x + 180
+				old.merges = { { c = at.j.c, side = BACK, index = 0, was = 1 } }
+				local noted = old.merges
+				Control.split(new, old)
+				expect(new.held[at.B]).toBe(true)
+				expect(new.merges == noted and old.merges == nil).toBe(true)
+				Control.holdMerges(new)
+				expect(at.j.c.backwardBranch).toBe(at.ports.out)
+			end)
+		end)
+		it("are set to the track each car comes by, and back once the train has left", function()
+			isolated(function()
+				local n, ms = newNet(), {}
+				ms[1], ms[2] = mount(n, 0, 0), mount(n, 0, 300)
+				for i = 3, 6 do
+					ms[i] = mount(n, (i - 1) * STEP, 0)
+				end
+				for _, p in { { 1, 3 }, { 2, 3 }, { 3, 4 }, { 4, 5 }, { 5, 6 } } do
+					link(n, ms[p[1]], ms[p[2]])
+				end
+				signal(ms[4])
+				finish(n)
+				ready(n)
+				local L = ms[3].sides[BACK][2]
+				ms[3].c.backwardBranch = 0
+				local me = car(n, 1500)
+				me.station = nil
+				for _, F in me.followers do
+					F.link, F.s = nil, nil
+				end
+				local tick = 0
+				local function look(...)
+					for i, spot in { ... } do
+						local K = spot[1]
+						local k = 1
+						while k < #K.px and K.cum[k] < spot[2] do
+							k += 1
+						end
+						me.followers[i].grid.at = Vector3(K.px[k], K.py[k], 0)
+					end
+					tick += 1
+					Control.poll(me, n, tick)
+				end
+				look({ L, L.len - 100 }, { L, L.len - 300 })
+				look({ L, L.len - 60 }, { L, L.len - 260 })
+				expect(ms[3].c.backwardBranch).toBe(0)
+				look({ n.links[3], 20 }, { L, L.len - 180 })
+				expect(ms[3].c.backwardBranch).toBe(1)
+				expect(Control.lockOf(ms[3].c, BACK).index).toBe(1)
+				look({ n.links[4], 200 }, { n.links[3], 380 })
+				expect(ms[3].c.backwardBranch).toBe(1)
+				look({ n.links[4], 380 }, { n.links[4], 180 })
+				expect(Control.lockOf(ms[3].c, BACK)).toBeNil()
+				expect(ms[3].c.backwardBranch).toBe(0)
+			end)
+		end)
+
+		it("made by a rail added beside a train are set to the rail its cars are on", function()
+			isolated(function()
+				local n, ms = newNet(), {}
+				for i = 1, 3 do
+					ms[i] = mount(n, (i - 1) * STEP, 0)
+					if i > 1 then
+						link(n, ms[i - 1], ms[i])
+					end
+				end
+				link(n, ms[2], mount(n, 2 * STEP, 300))
+				finish(n)
+				ready(n)
+				local ways = ms[2].sides[FRONT]
+				local on = table.find(ways, n.links[2]) - 1
+				ms[2].c.forwardBranch = 1 - on
+				local me = car(n, 500)
+				me.station = nil
+				for i, spot in { { n.links[2], 100 }, { n.links[1], 300 } } do
+					local F = me.followers[i]
+					F.link, F.s, F.dir, F.way, F.back, F.net = spot[1], spot[2], 1, 1, 0, n
+				end
+				Control.hold(me, n.blocks[1], "claim")
+				Control.replaced(n, { me })
+				-- already now: the next look places a car near the mount by it
+				expect(ms[2].c.forwardBranch).toBe(on)
+				moveTo(me, 500)
+				Control.poll(me, n, 1)
+				expect(ms[2].c.forwardBranch).toBe(on)
+				expect(Control.lockOf(ms[2].c, FRONT).rail == n.links[2]).toBe(true)
+			end)
+		end)
+		it("behind a turned train are set once it gets their block from another train", function()
+			isolated(function()
+				local n, ms = newNet(), {}
+				ms[1], ms[2] = mount(n, 0, 0), mount(n, 0, 300)
+				for i = 3, 4 do
+					ms[i] = mount(n, (i - 1) * STEP, 0)
+				end
+				for _, p in { { 1, 3 }, { 2, 3 }, { 3, 4 } } do
+					link(n, ms[p[1]], ms[p[2]])
+				end
+				finish(n)
+				ready(n)
+				local L, B = ms[3].sides[BACK][2], n.blocks[1]
+				ms[3].c.backwardBranch = 0
+				local other = train(n, { { n.links[3], 350 } })
+				Control.hold(other, B, "claim")
+				local me = car(n, 900)
+				me.station = nil
+				for i, spot in { { n.links[3], 100 }, { L, L.len - 100 } } do
+					local F = me.followers[i]
+					F.link, F.s, F.dir, F.way, F.back, F.net = spot[1], spot[2], 1, 1, 0, n
+				end
+				Control.turnAround(me, { occ = { [B] = true } }, "test")
+				expect(ms[3].c.backwardBranch).toBe(0)
+				Control.release(other, B)
+				local K = me.followers[2]
+				local k = 1
+				while k < #L.px and L.cum[k] < K.s do
+					k += 1
+				end
+				me.followers[1].grid.at = Vector3(n.links[3].a.x + 100, 0, 0)
+				K.grid.at = Vector3(L.px[k], L.py[k], 0)
+				Control.poll(me, n, 1)
+				expect(Control.holderOf(B) == me).toBe(true)
+				expect(ms[3].c.backwardBranch).toBe(1)
+				expect(Control.lockOf(ms[3].c, BACK).index).toBe(1)
+			end)
+		end)
+
+		it("go back when part of a split train can't run", function()
+			isolated(function()
+				local n = lot()
+				local rear = placed(n, 1190)
+				rear.station = nil
+				run(rear, n, nil, 3, 0)
+				local front = train(n, {})
+				front.followers = { rear.followers[1] }
+				rear.followers = { rear.followers[2] }
+				front.followers[1].c.attached = false
+				Control.split(front, rear)
+				run(front, n, nil, 3, 1000)
+				expect(next(front.held)).toBeNil()
+			end)
+		end)
+	end)
+
 	describe("a train lifted off the rails", function()
 		local Routing = require("../routing")
 		local versions = 0
@@ -2061,6 +2820,178 @@ return function(T)
 				Control.poll(T, n, 4)
 				expect(heldIds(T, n)).toBe("1,2")
 				expect(T.error).toBeNil()
+			end)
+		end)
+
+		it("locks a junction ahead of it in the block it stands in", function()
+			alone(function()
+				local n, ms = newNet(), {}
+				for i = 1, 4 do
+					ms[i] = mount(n, (i - 1) * STEP, 0)
+					if i > 1 then
+						link(n, ms[i - 1], ms[i])
+					end
+				end
+				link(n, ms[3], mount(n, 3 * STEP, 300))
+				finish(n)
+				n.cells = setmetatable({}, {
+					__index = function()
+						return n.links
+					end,
+				})
+				local T = car(n, 600)
+				T.station = nil
+				moveTo(T, 600)
+				Control.poll(T, n, 1)
+				-- it came back through the junction, and the lock was let go of behind it
+				Control.release(T, n.blocks[1])
+				Control.hold(T, n.blocks[1], "reserve")
+				expect(Control.lockOf(ms[3].c, FRONT)).toBeNil()
+				for _, F in T.followers do
+					F.dir, F.way = 1, -1
+				end
+				Control.turnAround(T, { occ = occOf(T) }, "test")
+				Control.poll(T, n, 2)
+				expect(Control.lockOf(ms[3].c, FRONT) ~= nil).toBe(true)
+			end)
+		end)
+		-- Sends train T of running(), at speed v, to a Station at mount M, and looks once.
+		local function sentTo(T, n, M, v: number)
+			local found = { status = "found", stop = { mount = M.c, side = FRONT } }
+			Control.router = {
+				current = function()
+					return found
+				end,
+				reroute = function()
+					return "found", found
+				end,
+				forget = function() end,
+				pending = function()
+					return false
+				end,
+			}
+			for _, F in T.followers do
+				F.v = v
+			end
+			T.station = "A"
+			Control.poll(T, n, 2)
+		end
+		it("sent to a Station too near to stop at, keeps the track it is about to enter", function()
+			alone(function()
+				local n, ms = twoWay()
+				local T = running(n, ms)
+				local e = Control.lockOf(ms[5].c, FRONT)
+				expect(e ~= nil).toBe(true)
+				sentTo(T, n, ms[5], 600)
+				expect(T.passing ~= nil).toBe(true)
+				-- the same lock: the track was never let go of and taken again
+				expect(Control.lockOf(ms[5].c, FRONT) == e).toBe(true)
+			end)
+		end)
+		it("sent to a Station it can stop at, lets go of the track past it", function()
+			alone(function()
+				local n, ms = twoWay()
+				local T = running(n, ms)
+				sentTo(T, n, ms[5], 0)
+				expect(heldIds(T, n)).toBe("2")
+			end)
+		end)
+
+		for _, case in
+			{
+				{ "turns around when its own Speed drives it back", -10, 1494, true },
+				{ "waits for half a stud", -10, 1497, false },
+				{ "doesn't turn around when it is pushed", 10, 1494, false },
+			}
+		do
+			it(`gone back less than 3 studs, {case[1]}`, function()
+				alone(function()
+					local n, ms = twoWay()
+					local T = running(n, ms)
+					for _, F in T.followers do
+						Speed.tops[F.c] = nil
+						F.brick = { orientation = Enum.Orientation.Z_Positive_0 }
+						F.c.speed, F.v = case[2], 100
+					end
+					moveTo(T, case[3])
+					Control.poll(T, n, 2)
+					-- the track ahead is let go of
+					expect(Control.holderOf(n.blocks[3]) == nil).toBe(case[4])
+				end)
+			end)
+		end
+
+		it("lets go of a block only some cars were in once it is cut off or passed by", function()
+			alone(function()
+				local n = twoWay()
+				local T =
+					train(n, { { n.links[4], 380 }, { n.links[4], 180 }, { n.links[3], 380 } })
+				for _, F in T.followers do
+					F.way, F.back = 1, 0
+				end
+				Control.occupancy({ T }, n)
+				T.occ = occOf(T)
+				for _, i in { 1, 2 } do
+					Control.hold(T, n.blocks[i], "claim")
+				end
+				-- only the first car was in block 1, and no way ahead comes to it
+				T.been[n.blocks[1]] = { [T.followers[1]] = true }
+				Control.letGoAhead(T, n)
+				expect(heldIds(T, n)).toBe("2")
+			end)
+		end)
+		it("keeps a block some cars rolled back out of", function()
+			alone(function()
+				local n = twoWay()
+				local T = train(n, { { n.links[4], 380, -1 }, { n.links[4], 180, -1 } })
+				for _, F in T.followers do
+					F.way, F.back = 1, 20
+				end
+				Control.occupancy({ T }, n)
+				T.occ = occOf(T)
+				Control.hold(T, n.blocks[2], "claim")
+				Control.hold(T, n.blocks[3], "claim")
+				T.been[n.blocks[3]] = { [T.followers[1]] = true }
+				Control.letGoAhead(T, n)
+				expect(heldIds(T, n)).toBe("2,3")
+			end)
+		end)
+		it("looks for such a block when a car leaves one, and when the track changes", function()
+			alone(function()
+				local n = twoWay()
+				local T = car(n, 1500)
+				T.station = nil
+				Control.hold(T, n.blocks[2], "claim")
+				Control.hold(T, n.blocks[1], "reserve")
+				moveTo(T, 1500)
+				T.been[n.blocks[1]] = { [T.followers[1]] = true }
+				T.occ = { [n.blocks[1]] = true, [n.blocks[2]] = true }
+				Control.poll(T, n, 1)
+				expect(T.held[n.blocks[1]]).toBeNil()
+				Control.hold(T, n.blocks[1], "reserve")
+				T.been[n.blocks[1]] = { [T.followers[1]] = true }
+				Control.poll(T, n, 2)
+				expect(T.held[n.blocks[1]]).toBe(true)
+				Control.replaced(n, { T })
+				Control.poll(T, n, 3)
+				expect(T.held[n.blocks[1]]).toBeNil()
+			end)
+		end)
+
+		it("standing in a block another train holds, plans its way once", function()
+			alone(function()
+				local n = twoWay()
+				local U = train(n, { { n.links[4], 300 } })
+				Control.hold(U, n.blocks[2], "claim")
+				local T = car(n, 1100)
+				T.station = nil
+				moveTo(T, 1100)
+				for i = 1, 5 do
+					Control.poll(T, n, i)
+				end
+				local before = T.version
+				Control.poll(T, n, 6)
+				expect(T.version).toBe(before)
 			end)
 		end)
 

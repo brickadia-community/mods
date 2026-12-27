@@ -14,7 +14,7 @@ rail mount component.
 |---|---|
 | `Trains.junction(mount, side)` | Returns `{ branch, branches, heldBy }`: the branch, how many rails leave that side, and the id of the train that has it reserved, or nil. |
 | `Trains.setBranch(mount, side, index)` | Sets the branch, counted from 0 at the left. An index past the last branch takes the last one, and one below 0 takes the first; on a mount placed so recently that the mod hasn't added it yet, the branches are the rails linked to it. Returns false and the reason when `mount` isn't a rail mount, when a train has the junction reserved, or when the junction's signal has Branch Override set. |
-| `Trains.setRouteHook(fn)` | `fn(trainId, mount, side, branches)` picks a junction's branch when a train reserves it: return an index, or nil to leave it to the train's way. Pass nil to remove it; anything else but a function raises an error. |
+| `Trains.setRouteHook(fn)` | `fn(trainId, mount, side, branches)` picks a junction's branch when a train reserves it: return an index, or nil to leave it to the train's way. It can't wait: one that does counts as nil. Pass nil to remove it; anything else but a function raises an error. |
 
 ```lua
 Trains.setRouteHook(function(trainId, mount, side, branches)
@@ -42,8 +42,9 @@ end)
 An event is `{ train, name, station, mount, time }`: the train's id (as in
 `Trains.trains()`), its Train Controller's Name, the Station's name, the Station's rail
 mount, and the `os.clock()` time it stopped or left. The calls come once a tick, right
-after the Station gates pulse Arrived and Departed. A function that raises is written to
-the server log, and the others are still called.
+after the Station gates pulse Arrived and Departed. Your function may wait, as with
+`task.wait`: the trains and the other functions go on meanwhile. A function that raises is
+written to the server log, and the others are still called.
 
 Call the returned function when your script no longer needs the events, as when it
 reloads, or the calls go on:
@@ -110,7 +111,7 @@ A signal from `Trains.signals()` or `Trains.signalsAfter()` has these fields:
 | `kind` | Its type: `train_signals:rail_signal`, `train_signals:chain_signal`, or the gate of another mod. |
 | `chain` | Whether it is a Chain Signal. |
 | `mount`, `side` | The rail mount and the side its Mount Branch is wired to, or nil. |
-| `block` | The id of the block it guards, or nil. |
+| `block` | The id of the block past it, or nil. |
 | `light` | `"green"`, `"yellow"`, `"red"`, or `"blue"`. |
 | `free` | Whether a train could get its block now: no train is in it or has reserved it, Force Red is off, and the signal has no error. Inside `holds`, a block counts as free when only the train coming up to your signal is in it. |
 | `train` | The id of the train coming up to it, or nil. |

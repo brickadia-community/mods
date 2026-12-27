@@ -379,13 +379,17 @@ and looks for the way to its Station from where it is. Last Station keeps its va
 the train stops at a Station again.
 
 A train that turns around lets go of the track it reserved ahead, reserves track the way
-it now goes, and looks for the way to its Station from there. It turns around once it has
-gone 3 studs back (a fifth of that on micro rails), as when its Speed turns negative or
-something pushes it, so a train rocking as it stops keeps its track. A train standing
-still turns around as soon as its followers' Speed is set to drive it the other way. Going
-back, it still stops before a signal it would pass the wrong way and before track another
-train holds. A train pushed onto track another train holds is stopped there, and its Train
-Controller's Error says so, until the other train leaves that track.
+it now goes, and looks for the way to its Station from there. A train standing still turns
+around as soon as its followers' Speed is set to drive it the other way, and a moving one
+once it has gone half a stud back. When something pushes it back, it turns around after 3
+studs, so a train rocking as it stops keeps its track. Both distances are a fifth of that
+on micro rails. Once it has turned around, it stops before a signal it would pass the
+wrong way, before the end of the track, and before track another train holds. A train
+pushed onto track another train holds is stopped there, and its Train Controller's Error
+says so, until the other train leaves that track.
+
+Where two tracks join, the junction switches to the track the train comes by, so the train
+goes back the same way if you reverse it. Once the train has left, the junction switches back.
 
 The mod slows a train by lowering its followers' Speed (Top Speed on Servo followers).
 The Train Controller keeps their own speed, so a world saved while a train is slowed gives
