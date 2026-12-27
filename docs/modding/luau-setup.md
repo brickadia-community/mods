@@ -77,6 +77,45 @@ VS Code, open the command palette and run **Developer: Reload Window**.
 This is also how your editor learns the types of that mod's functions. See
 [Types from another file](sharing-code.md#types-from-another-file).
 
+## Autocomplete component fields
+
+VS Code can suggest the fields of a [component you define](stages.md) in your server script, and underline
+typos. For that, write the id and the fields directly in the `Define` call:
+
+```luau
+--!strict
+-- define/define.luau
+Content.Component.Define("my_mod:garage_door", {
+    interactable = true,
+    fields = {
+        { name = "Locked", type = "boolean", default = false },
+        { name = "LastUser", type = "Character", visible = false },
+    },
+})
+```
+
+The component also gets a type, derived from the last part of its id: `my_mod:garage_door` becomes
+`GarageDoor`. Use it in your own functions:
+
+```luau
+--!strict
+-- server/server.luau
+local Door = assert(Content.Component.Get("my_mod:garage_door"))
+
+local function use(door: GarageDoor, by: Character?)
+    if not door.Locked then
+        door.LastUser = by
+    end
+end
+
+Door.Interact:Observe(function(ev)
+    use(ev.component, ev.character)
+end)
+```
+
+If the fields come from a variable, a function, or another file, the type is there, but its fields aren't
+suggested. If the id comes from a variable, there is no type.
+
 ## Check a mod from the command line
 
 The language server also checks a whole mod without an editor. Download it from the

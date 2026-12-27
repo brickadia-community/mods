@@ -90,14 +90,14 @@ definition under an id, and the server stage looks it up by that id and attaches
 --!strict
 -- server/server.luau: make the counter from define.luau count
 local Counter = assert(Content.Component.Get("my_mod:counter"))
-local counts: { [any]: number } = setmetatable({}, { __mode = "k" }) :: any
+local counts: { [any]: integer } = setmetatable({}, { __mode = "k" }) :: any
 
 Counter.Execute:Intercept(function(ev)
-    local gate: any = ev.component
+    local gate = ev.component
     if not gate.Exec then
         return
     end
-    counts[gate] = (counts[gate] or 0) + 1
+    counts[gate] = (counts[gate] or 0i) + 1i
     gate.Count = counts[gate]
     gate.ExecOut = true
 end)
@@ -107,6 +107,10 @@ A module can be shared between the stages' files: `server/server.luau` can
 `require("../define/gate_specs")`. Each stage still loads its own copy, so a value changed in one
 stage's copy doesn't show in the other. Keep such modules to constant data, such as a table of
 gate specs that both stages read.
+
+An `integer` field needs whole numbers written with an `i`, such as `0i` and `1i`. A plain `1` is a
+`number`, and your editor underlines it. To get suggestions for the fields of `ev.component`, see
+[Autocomplete component fields](luau-setup.md#autocomplete-component-fields).
 
 For a full working gate, see the [custom gate tutorial](../tutorials/gate.md).
 
