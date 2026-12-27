@@ -3,8 +3,8 @@
 	"id": "6b7c83e1-2266-436b-a797-44849179e298",
 	"modId": "lib_ik",
 	"name": "Inverse Kinematics Library",
-	"version": "0.1.0",
-	"galleryVersion": 1,
+	"version": "0.1.1",
+	"galleryVersion": 2,
 	"tags": [
 		"b6b431c0-96b4-5c2a-9c25-77a063869d0f",
 		"65abde7d-2684-59cd-881d-193b76be2aa0",

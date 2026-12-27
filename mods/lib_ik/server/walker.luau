@@ -70,6 +70,8 @@ local SPREAD, STRIDE, HURRIED = 0.22, 0.35, 0.4
 -- For loose joints: the share of the way to its place that a part goes in a tick, and the most that
 -- it speeds up for that, in units and in radians a second
 local FOLLOW, PULL, WHIRL = 0.3, 900, 14
+-- how many times the usual speed its legs keep up with. Its feet slide along when it is faster
+local BRISK = 3
 
 export type Foot = {
 	at: Vector3,
@@ -706,11 +708,12 @@ function Walker:rhythm(): (number, number, number?)
 	local kind = self.kind :: Shape.Kind
 	local turns, most = self:turnsOf()
 	-- quicker steps for a quick turn
-	local hurry = math.max(self.pace, math.abs(self.spin) / kind.turn * 0.65)
+	local hurry = math.max(math.min(self.pace, BRISK), math.abs(self.spin) / kind.turn * 0.65)
 	local seconds = kind.stepSeconds * self.stride / hurry
 	if most or self.stride > 1 then
 		local _, out = self:fastest()
-		local fast = self.speed:Len() + math.rad(math.abs(self.spin)) * out
+		local fast = math.min(self.speed:Len(), kind.speed * BRISK)
+			+ math.rad(math.abs(self.spin)) * out
 		local reach = (kind.thigh + kind.shin) * (if kind.upright then STRIDE else SPREAD)
 		local longest = reach * 2 / ((turns - 1) * math.max(fast, 1))
 		seconds = math.max(math.min(seconds, longest), kind.stepSeconds * HURRIED)
@@ -890,7 +893,9 @@ function Walker:walk(now: number, dt: number)
 			self.pitch *= math.exp(-dt * LEVEL)
 		end
 	end
-	self.pace = toward(self.pace, if self.sprint then SPRINT * pace else pace, dt * 2)
+	-- a fast one gets to its speed in the same time
+	local quick = math.max(pace, 1)
+	self.pace = toward(self.pace, if self.sprint then SPRINT * pace else pace, dt * 2 * quick)
 	local haste = kind.turnHaste * (if self.ridden then 6 else 1)
 	local go = Vector2(ahead, aside * 0.6) * (kind.speed * self.pace)
 	local spin = turn * kind.turn
@@ -902,13 +907,34 @@ function Walker:walk(now: number, dt: number)
 	end
 	self.spin = toward(self.spin, spin, haste * dt)
 	self.speed = Vector2(
-		toward(self.speed.x, go.x, kind.haste * dt),
-		toward(self.speed.y, go.y, kind.haste * dt)
+		toward(self.speed.x, go.x, kind.haste * quick * dt),
+		toward(self.speed.y, go.y, kind.haste * quick * dt)
 	)
 	local up = self.turned:Up()
 	self.turned = Quat.FromAxisAngle(up, math.rad(self.spin * dt)) * self.turned
 	local own = Vector3(self.speed.x, self.speed.y, 0)
 	local moving = self.turned:Rotate(own)
+	local fast, brisk = own:Len(), kind.speed * BRISK
+	-- the part of the way that its legs walk
+	local walks = moving
+	if fast > brisk then
+		walks = moving * (brisk / fast)
+		-- it slows down for what is ahead, so that it doesn't end up inside
+		local way = moving / fast
+		local wall = Surface.cast(self.at, way, kind.nose + fast * dt * 2)
+		if wall and dt > 0 then
+			local free = (wall.at:Dist(self.at) - kind.nose) / dt
+			moving = way * math.clamp(free, brisk, fast)
+		end
+		local slide = (moving - walks) * dt
+		for _, foot in self.feet do
+			if not foot.held then
+				foot.at += slide
+				foot.from += slide
+				foot.to += slide
+			end
+		end
+	end
 
 	for _, foot in self.feet do
 		if foot.began and now - foot.began >= foot.seconds then
@@ -918,10 +944,11 @@ function Walker:walk(now: number, dt: number)
 			foot.at += (foot.held - foot.at) * (1 - math.exp(-dt * foot.quick))
 		end
 	end
-	self:step(now, moving)
+	self:step(now, walks)
 
 	-- up is away from what is around, and the body leans the way that the feet stand
-	local feel = Surface.feel(self.at, self.turned, own / kind.speed, kind.size, function(way)
+	local going = own / math.max(kind.speed, fast / BRISK)
+	local feel = Surface.feel(self.at, self.turned, going, kind.size, function(way)
 		return room(way, kind)
 	end, self.climbs)
 	local near = if self.climbs then self:hold(feel.near) else nil
@@ -1040,7 +1067,9 @@ function Walker:arc(push: Vector3): (number?, Vector3, Vector3)
 	local from = self.at
 	local rides = kind.ride * (1 - DIP)
 	local step = 1 / 30
-	for i = 1, 240 do
+	-- up and back down, and then 8 more seconds of falling
+	local most = math.ceil((math.max(push.z, 0) * 2 / FALL + 8) / step)
+	for i = 1, most do
 		local t = i * step
 		local at = from + push * t - UP * (FALL * t * t / 2)
 		local v = push - UP * (FALL * t)
@@ -1574,7 +1603,7 @@ function Walker:pull(grid: Grid, middle: Vector3, to: Vector3, dt: number)
 	local before = self.spots[grid] or to
 	self.spots[grid] = to
 	local at = t.position + t.rotation:Rotate(middle)
-	local go = atMost((to - before) / dt, PULL * 2)
+	local go = atMost((to - before) / dt, PULL * 2 + self.moved / dt)
 	local gap = to - go * LAG - at
 	grid.velocity = go + atMost(gap * (FOLLOW / dt), PULL) + Vector3(0, 0, 4)
 end
