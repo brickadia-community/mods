@@ -35,7 +35,7 @@ function RUN.clear_canvas(cv)
 	cv:clear()
 end
 function RUN.present_canvas(cv, c, s)
-	s.presentWanted = true
+	Display.present(s)
 end
 function RUN.get_canvas_size(cv, c, s)
 	return { Width = cv.w, Height = cv.h, Ready = s.L ~= nil and not s.building }

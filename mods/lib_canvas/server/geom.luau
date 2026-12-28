@@ -219,9 +219,8 @@ function Geom.spanBox(L, u0: number, v0: number, u1: number, v1: number)
 end
 
 -- Grid-space center and half size of the sheet brick for pixel rectangle
--- (x, y, w, h), 2 units deep. Brick pixels use two layers: layer 0 against
--- the face and layer 1 in front of it.
-function Geom.rectBox(L, x: number, y: number, w: number, h: number, layer: number?)
+-- (x, y, w, h), 2 units deep, against the face.
+function Geom.rectBox(L, x: number, y: number, w: number, h: number)
 	local fr = L.frame
 	local fa, fs = fr.f[1], fr.f[2]
 	local ua, us = fr.u[1], fr.u[2]
@@ -229,7 +228,7 @@ function Geom.rectBox(L, x: number, y: number, w: number, h: number, layer: numb
 	local p = L.p
 	local center = { 0, 0, 0 }
 	local half = { 0, 0, 0 }
-	center[fa] = L.face + fs * (1 + 2 * (layer or 0))
+	center[fa] = L.face + fs
 	half[fa] = 1
 	local du = L.marginU + x * p + w * p // 2
 	local dv = L.marginV + y * p + h * p // 2
@@ -242,8 +241,9 @@ function Geom.rectBox(L, x: number, y: number, w: number, h: number, layer: numb
 end
 
 -- Inclusive grid-space box of the whole sheet, shrunk by one unit in the
--- plane so bricks that only touch it don't count.
-function Geom.sheetBox(L)
+-- plane so bricks that only touch it don't count. out moves
+-- it that many units away from the face.
+function Geom.sheetBox(L, out: number?)
 	local c, h
 	if L.fractional then
 		local u0, v0, u1, v1 = Geom.pixelSpan(L, 0, 0, L.w, L.h)
@@ -253,12 +253,10 @@ function Geom.sheetBox(L)
 	end
 	local fa = L.frame.f[1]
 	local mn, mx = { 0, 0, 0 }, { 0, 0, 0 }
-	local fs = L.frame.f[2]
 	for i = 1, 3 do
 		if i == fa then
-			-- both brick layers
-			local far = c[i] + (if L.fractional then 0 else 2 * fs)
-			mn[i], mx[i] = math.min(c[i], far), math.max(c[i], far)
+			local at = c[i] + L.frame.f[2] * (out or 0)
+			mn[i], mx[i] = at, at
 		else
 			mn[i], mx[i] = c[i] - h[i] + 1, c[i] + h[i] - 1
 		end
@@ -275,7 +273,7 @@ function Geom.toScreen(L, o, d): (number, number, boolean)
 	local fa, fs = fr.f[1], fr.f[2]
 	local ua, us = fr.u[1], fr.u[2]
 	local va, vs = fr.v[1], fr.v[2]
-	-- the picture's front: text sits on the face, brick pixels one layer out
+	-- the picture's front: text sits on the face, brick pixels are 2 units deep
 	local plane = L.face + (if L.fractional then 0 else 2 * fs)
 	if not (d[fa] * fs < 0) then
 		return 0, 0, false

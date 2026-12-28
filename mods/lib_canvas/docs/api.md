@@ -23,9 +23,9 @@ Both give a handle with the same drawing calls and properties, listed on the
 
 2. Require the API once, at the top of your `server/server.luau` (see
    [Use other mods](https://mods.brickadia.dev/modding/dependencies.html)), attach to a
-   display brick and draw:
+   display brick, and draw:
 
-   ```lua
+   ```luau
    local Canvas = require("@lib_canvas/server/api")
 
    local d, why = Canvas.attach(brick, "my_mod")
@@ -45,7 +45,7 @@ Both give a handle with the same drawing calls and properties, listed on the
 - A tick is a frame. Everything drawn in one tick is one frame. With the display's Auto
   Present on, it shows at the end of the tick, so it is never half drawn. With Auto Present
   off, call `d:present()`.
-- Your drawing state is your own. Styles, transform, clip, save stack, palette and path
+- Your drawing state is your own. Styles, transform, clip, save stack, palette, and path
   belong to your sender name and carry over from frame to frame, like a Canvas 2D context.
   Other mods and the gates drawing on the same display have their own. Use a sender name
   unique to your mod: two mods with the same name share one state.
@@ -98,7 +98,7 @@ Off the picture, `x` and `y` still say where the ray meets the picture's plane; 
 never reaches the plane they are 0. Other arguments raise
 `lib_canvas: worldToScreen takes an origin and a direction Vector3`.
 
-```lua
+```luau
 local x, y, hit = d:worldToScreen(eye, aim)
 if hit then
     d:fillRect(math.floor(x), math.floor(y), 1, 1)
@@ -134,7 +134,7 @@ started, `dt` seconds since the last call (0 the first time) and `frame` counts 
 The first call is at once. An error in `fn` is logged and the loop goes on. It stops by
 itself when the display is deleted; call `stop()` to end it sooner.
 
-```lua
+```luau
 local loop = Canvas.loop(d, 30, function(d, t)
     d:clear()
     d.fillStyle = Canvas.hsv(t * 0.2, 0.8, 1)
@@ -144,18 +144,18 @@ end)
 
 #### `Canvas.rgb(r, g, b, a?): string`
 
-`"#rrggbbaa"` from red, green and blue 0 to 255 and alpha 0 to 1 (default 1).
+`"#rrggbbaa"` from red, green, and blue 0 to 255 and alpha 0 to 1 (default 1).
 
 #### `Canvas.hsv(h, s, v, a?): string`
 
-`"#rrggbbaa"` from hue (0 to 1, wraps), saturation and value (0 to 1), and alpha.
+`"#rrggbbaa"` from hue (0 to 1, wraps), saturation, and value (0 to 1), and alpha.
 
 #### `Canvas.mix(a, b, t): string`
 
-Blends two `"#rgb"`, `"#rgba"`, `"#rrggbb"` or `"#rrggbbaa"` colors; `t` (0 to 1) is clamped.
+Blends two `"#rgb"`, `"#rgba"`, `"#rrggbb"`, or `"#rrggbbaa"` colors; `t` (0 to 1) is clamped.
 Other text raises `lib_canvas: not a #rgb, #rgba, #rrggbb or #rrggbbaa color: <text>`.
 
-```lua
+```luau
 d.fillStyle = Canvas.mix("#f00", "#00f", 0.25)
 ```
 
@@ -163,7 +163,7 @@ d.fillStyle = Canvas.mix("#f00", "#00f", 0.25)
 
 The `lib_canvas:display` component type, for hooking its `Attached` and `Detached` events.
 
-```lua
+```luau
 Canvas.DisplayType.Attached:Observe(function(ev)
     local d = ev.component and ev.component.alive and Canvas.attach(ev.component, "my_mod")
     if d then
@@ -177,7 +177,7 @@ end)
 
 Scripts inside lib_canvas use [`server/display.luau`](../server/display.luau) directly:
 
-```lua
+```luau
 local Display = require("./display")
 ```
 
@@ -209,7 +209,7 @@ Places a display brick and returns its handle, or `nil` when the spot is taken.
 | `transparentBackground` | off | |
 | `flip` | off | Flip Side. |
 
-```lua
+```luau
 local d = Display.Create({ position = Vector3i(0, 0, 200), mode = "bricks", width = 32, height = 18 })
 if d then
     d.fillStyle = "red"
@@ -256,9 +256,9 @@ present
   shows only whole frames. A sender that stops part way through a frame stops holding the
   display back after 2 seconds.
 - Arguments: numbers (`12`, `-3.5`, `1e-3`, finite only), `true`, `false`, `nil`, text as
-  `'` followed by the text with `%XX` escapes for `%`, spaces, control characters and
+  `'` followed by the text with `%XX` escapes for `%`, spaces, control characters, and
   `, = [ ] { }`, colors as `#rrggbb` or `#rrggbbaa`, lists `[a,b,...]` (an empty or `-` item
   is `false`; up to 4096 items), and maps `{key=value,...}` (up to 256 entries). Lists and
   maps don't nest.
-- Lines before the first header, unknown methods, unknown properties and arguments that
+- Lines before the first header, unknown methods, unknown properties, and arguments that
   don't parse each count one error, with the reason in Last Error.

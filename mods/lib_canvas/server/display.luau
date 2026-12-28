@@ -10,10 +10,8 @@ local Ops = require("./ops")
 
 local DisplayType = assert(Content.Component.Get("lib_canvas:display"))
 local PixelTag = assert(Content.Component.Get("lib_canvas:pixel_tag"))
-local CarrierTag = assert(Content.Component.Get("lib_canvas:carrier_tag"))
 local DISPLAY_BRICK = assert(Content.BrickAsset.Get("lib_canvas:display_brick"))
 local PIXEL = assert(Content.BrickAsset.Get("lib_canvas:pixel"))
-local CARRIER = assert(Content.BrickAsset.Get("lib_canvas:carrier"))
 local TextDisplay = Component.TextDisplay
 
 local MAX_HALF = 4000
@@ -215,6 +213,41 @@ local function ensureCanvas(s)
 	return s.canvas
 end
 
+-- What the display shows: the canvas itself, or with Auto Present off a copy of it from the
+-- last Present, so a repair or a rebuild doesn't show a frame that isn't finished.
+local function frameOf(s)
+	return s.frame or s.canvas
+end
+
+-- Makes that copy, or drops it when Auto Present is on again. The canvas must exist.
+local function keepFrame(s)
+	local canvas, frame = s.canvas, s.frame
+	if s.comp.AutoPresent then
+		s.autoShown = true
+		if frame then
+			s.frame = nil
+			canvas:markDirty(0, 0, canvas.w, canvas.h)
+		end
+	elseif not frame or frame.w ~= canvas.w or frame.h ~= canvas.h then
+		s.frame = Raster.new(canvas.w, canvas.h, canvas.background)
+		if s.autoShown then
+			-- it was turned off just now: what shows stays
+			buffer.copy(s.frame.fb, 0, canvas.fb)
+		end
+	end
+	s.autoShown = s.comp.AutoPresent
+end
+
+-- A Present: what was drawn since the last one goes into the copy.
+local function takeFrame(s)
+	s.presentWanted = false
+	local x0, y0, x1, y1 = s.canvas:takeDirty()
+	if x0 then
+		buffer.copy(s.frame.fb, 0, s.canvas.fb)
+		s.frame:markDirty(x0, y0, x1, y1)
+	end
+end
+
 -- Our own deletes, so their Detached events don't start a repair scan.
 local ownDeletes = 0
 
@@ -245,7 +278,6 @@ local function teardown(s)
 	s.meshing = false
 	s.meshCo = nil
 	s.building = false
-	s.layers = nil
 	s.shownColor = nil
 	s.rowX0, s.rowX1 = nil, nil
 	s.plan = nil
@@ -275,11 +307,11 @@ local function applyLook(b, look)
 	end
 end
 
-local function builderFor(s, asset)
+local function builderFor(s)
 	local disp = s.comp.brick
 	local look = s.look or lookOf(disp)
 	local b = Builder()
-	b.asset = asset
+	b.asset = PIXEL
 	b.grid = disp.grid
 	b.ownerId = disp.ownerId
 	b.indestructible = true
@@ -309,8 +341,8 @@ local function restyle(s)
 	end
 end
 
-local function placeBox(s, builder, x, y, w, h, rgb, layer)
-	local c, half = Geom.rectBox(s.L, x, y, w, h, layer)
+local function placeBox(s, builder, x, y, w, h, rgb)
+	local c, half = Geom.rectBox(s.L, x, y, w, h)
 	builder.size = Vector3i(half[1], half[2], half[3])
 	builder.color = rgbColor(rgb)
 	local b = builder:Place(Vector3i(c[1], c[2], c[3]), Enum.Orientation.Z_Positive_0)
@@ -431,7 +463,7 @@ end
 -- a later tick) or "failed" (a carrier couldn't be placed).
 local function buildCarriers(s): string
 	local L = s.L
-	local canvas = s.canvas
+	local canvas = frameOf(s)
 	local plan = s.plan
 	local builder
 	while s.planAt <= #plan do
@@ -448,7 +480,7 @@ local function buildCarriers(s): string
 			return "wait"
 		end
 		if not builder then
-			builder = builderFor(s, CARRIER)
+			builder = builderFor(s)
 			builder.color = rgbColor(canvas.background)
 			builder.visible = false
 		end
@@ -459,7 +491,7 @@ local function buildCarriers(s): string
 			return "failed"
 		end
 		owned[b] = s
-		local td = TextDisplay:Get(b)
+		local td = TextDisplay:Attach(b)
 		configureCarrier(s, td, du, dv)
 		td.text = text
 		spendText(s, #text)
@@ -522,14 +554,24 @@ local function relayout(s)
 	end
 	local canvas = ensureCanvas(s)
 	canvas:setBackground(bgOf(comp))
+	keepFrame(s)
+	local frame = frameOf(s)
+	frame:setBackground(canvas.background)
 	-- the sheet must hold nothing but bricks of ours with no live owner
 	local mn, mx = Geom.sheetBox(L)
 	for _, b in brick.grid:InBox(Vector3i(mn[1], mn[2], mn[3]), Vector3i(mx[1], mx[2], mx[3]), 0) do
-		local ours = PixelTag:Get(b) ~= nil or CarrierTag:Get(b) ~= nil
+		local ours = PixelTag:Get(b) ~= nil
 		if ours and owned[b] == nil then
 			b:Delete()
 		elseif b ~= brick then
 			s.blocked = true
+		end
+	end
+	-- worlds saved with an older version also have pixel bricks in front of the sheet
+	mn, mx = Geom.sheetBox(L, 2)
+	for _, b in brick.grid:InBox(Vector3i(mn[1], mn[2], mn[3]), Vector3i(mx[1], mx[2], mx[3]), 0) do
+		if owned[b] == nil and PixelTag:Get(b) ~= nil then
+			b:Delete()
 		end
 	end
 	if s.blocked then
@@ -545,9 +587,9 @@ local function relayout(s)
 		-- the carriers are built over the next ticks (see present), each showing the canvas
 		-- as it is when it is built; what is drawn later marks their tiles as usual
 		s.plan, s.planAt = tilePlan(L), 1
-		canvas:takeDirty()
+		frame:takeDirty()
 	else
-		canvas:markDirty(0, 0, canvas.w, canvas.h)
+		frame:markDirty(0, 0, frame.w, frame.h)
 	end
 	s.forcePresent = true
 	setOutputs(s)
@@ -561,7 +603,7 @@ end
 -- the rest stay pending for the next tick without being encoded; tiles sent already
 -- aren't encoded again. A tile bigger than the whole budget goes out in a tick of its own.
 local function presentText(s): boolean
-	local canvas = s.canvas
+	local canvas = frameOf(s)
 	local x0, y0, x1, y1 = canvas:takeDirty()
 	if not x0 and not s.textPending then
 		return true
@@ -598,15 +640,14 @@ local function presentText(s): boolean
 	return done
 end
 
--- Apply the diff a mesh pass produced. A diff no bigger than a whole tick's
--- budget waits for a tick with room for all of it and goes out in that tick, so
--- clients get the frame at once: new bricks first, in the sheet layer the bricks
--- they replace aren't in, then recolors, then the deletes, so no pixel is ever
--- without a brick. A bigger diff is spread over ticks the same way, with every
--- placement done before anything is deleted.
+-- Apply the diff a mesh pass produced: recolors, then the new bricks, each after the old
+-- ones in its way are gone. A diff no bigger than a whole tick's budget waits for a tick with
+-- room for all of it and goes out in that tick, so clients get the frame at once. A bigger one
+-- is spread over ticks and replaces the picture from the top down.
 local function applyWork(s)
 	local w = s.work
-	local cost = (#w.place - w.pi + 1) + (#w.recolor - w.ri + 1) + (#w.delete - w.di + 1)
+	local recolor, delete, place = w.recolor, w.delete, w.place
+	local cost = (#place - w.pi + 1) + (#recolor - w.ri + 1) + (#delete - w.di + 1)
 	local room = brickRoom()
 	local budget
 	if cost <= brickLimit then
@@ -621,35 +662,8 @@ local function applyWork(s)
 		return
 	end
 	local used = 0
-	if w.pi <= #w.place then
-		local builder = builderFor(s, PIXEL)
-		local layers, cw = s.layers, s.canvas.w
-		while w.pi <= #w.place and used < budget do
-			local r = w.place[w.pi]
-			w.pi += 1
-			used += 1
-			local layer = 1 - buffer.readu8(w.oldLayers, r[2] * cw + r[1])
-			local b = placeBox(s, builder, r[1], r[2], r[3], r[4], r[5], layer)
-			if b then
-				local key = Mesh.key(r[1], r[2], r[3], r[4])
-				s.bricks[key] = { key = key, rgb = r[5], brick = b, layer = layer }
-				s.count += 1
-				for yy = r[2], r[2] + r[4] - 1 do
-					buffer.fill(layers, yy * cw + r[1], layer, r[3])
-				end
-			else
-				w.failed += 1
-				table.insert(w.failedRects, r)
-			end
-		end
-	end
-	if w.pi <= #w.place then
-		spendBricks(s, used)
-		s.short = true
-		return
-	end
-	while w.ri <= #w.recolor and used < budget do
-		local rc = w.recolor[w.ri]
+	while w.ri <= #recolor and used < budget do
+		local rc = recolor[w.ri]
 		w.ri += 1
 		used += 1
 		local e, rgb = rc[1], rc[2]
@@ -658,35 +672,37 @@ local function applyWork(s)
 			e.brick.color = rgbColor(rgb)
 		end
 	end
-	while w.ri > #w.recolor and w.di <= #w.delete and used < budget do
-		local e = w.delete[w.di]
-		w.di += 1
-		used += 1
-		-- an old brick stays where its replacement couldn't be placed, so the
-		-- picture keeps no hole there
-		local keep = false
-		if #w.failedRects > 0 then
-			local x, y, ew, eh = Mesh.unkey(e.key)
-			for _, r in w.failedRects do
-				if x < r[1] + r[3] and r[1] < x + ew and y < r[2] + r[4] and r[2] < y + eh then
-					keep = true
-					break
-				end
-			end
-		end
-		if not keep then
+	local builder = if w.pi <= #place then builderFor(s) else nil
+	while used < budget do
+		local r = place[w.pi]
+		local e = delete[w.di]
+		if e and (r == nil or e.y < r[2] + r[4]) then
+			w.di += 1
 			if s.bricks[e.key] == e then
 				s.bricks[e.key] = nil
 				s.count -= 1
 			end
 			deleteOwned(e.brick)
+		elseif r then
+			w.pi += 1
+			local b = placeBox(s, builder, r[1], r[2], r[3], r[4], r[5])
+			if b then
+				local key = Mesh.key(r[1], r[2], r[3], r[4])
+				s.bricks[key] = { key = key, y = r[2], rgb = r[5], brick = b }
+				s.count += 1
+			else
+				w.failed += 1
+			end
+		else
+			break
 		end
+		used += 1
 	end
 	spendBricks(s, used)
-	if w.ri > #w.recolor and w.di > #w.delete then
+	if w.ri > #recolor and w.pi > #place and w.di > #delete then
 		s.work = nil
 		s.blocked = w.failed > 0
-		if w.failed > 0 then
+		if s.blocked then
 			-- something is in the way: try the whole picture again later
 			s.retryAt = os.clock() + RETRY
 		end
@@ -706,19 +722,13 @@ local function meshPause()
 end
 
 local function startMesh(s)
-	local canvas = s.canvas
+	local canvas = frameOf(s)
 	canvas:takeDirty()
 	local L = s.L
 	local snap = buffer.create(canvas.w * canvas.h * 4)
 	buffer.copy(snap, 0, canvas.fb)
 	local maxW = math.max(1, (2 * MAX_HALF) // L.p)
 	local gen = s.gen
-	local npx = canvas.w * canvas.h
-	if not s.layers or buffer.len(s.layers) ~= npx then
-		s.layers = buffer.create(npx)
-	end
-	local oldLayers = buffer.create(npx)
-	buffer.copy(oldLayers, 0, s.layers)
 	s.meshing = true
 	-- the tick resumes it in turns (see runMeshing)
 	s.meshCo = coroutine.create(function()
@@ -731,21 +741,11 @@ local function startMesh(s)
 				local x, y, w, h = Mesh.unkey(key)
 				table.insert(keep, { x, y, w, h })
 			end
-			local fresh =
-				Mesh.greedy(snap, canvas.w, canvas.h, maxW, maxW, s.skip, pause, nil, oldLayers)
+			local fresh = Mesh.greedy(snap, canvas.w, canvas.h, maxW, maxW, s.skip, pause)
 			local rects = fresh
 			if #keep > 0 then
-				local sticky = Mesh.greedy(
-					snap,
-					canvas.w,
-					canvas.h,
-					maxW,
-					maxW,
-					s.skip,
-					pause,
-					keep,
-					oldLayers
-				)
+				local sticky =
+					Mesh.greedy(snap, canvas.w, canvas.h, maxW, maxW, s.skip, pause, keep)
 				if #sticky <= #fresh * 1.3 + 16 then
 					rects = sticky
 				end
@@ -759,21 +759,19 @@ local function startMesh(s)
 			end
 			s.work = {
 				recolor = recolor,
-				delete = delete,
+				delete = Mesh.byRow(delete, canvas.h, pause),
 				place = place,
 				di = 1,
 				ri = 1,
 				pi = 1,
 				failed = 0,
-				failedRects = {},
-				oldLayers = oldLayers,
 			}
 		end)
 		if s.gen == gen then
 			s.meshing = false
 			if not ok then
 				-- try the whole picture again shortly
-				s.canvas:markDirty(0, 0, s.canvas.w, s.canvas.h)
+				frameOf(s):markDirty(0, 0, canvas.w, canvas.h)
 				s.retryAt = os.clock() + RETRY
 			end
 		end
@@ -806,7 +804,7 @@ end
 
 -- One brick per pixel: place, recolor or delete the cells that differ.
 local function presentCells(s): boolean
-	local canvas = s.canvas
+	local canvas = frameOf(s)
 	if not s.rowX0 then
 		s.rowX0, s.rowX1, s.rowCount, s.rowAt = {}, {}, 0, 0
 	end
@@ -840,7 +838,7 @@ local function presentCells(s): boolean
 						owned[cell] = nil
 						s.count -= 1
 					end
-					builder = builder or builderFor(s, PIXEL)
+					builder = builder or builderFor(s)
 					local b = placeBox(s, builder, x, y, 1, 1, rgb)
 					s.cells[i] = b
 					s.shownColor[i] = rgb
@@ -904,6 +902,7 @@ local function present(s): boolean
 		return false
 	end
 	s.retryAt = nil
+	local frame = frameOf(s)
 	local done
 	if s.text then
 		s.forcePresent = false
@@ -925,7 +924,7 @@ local function present(s): boolean
 			done = false
 		elseif s.meshing then
 			done = false
-		elseif s.canvas.dx1 > s.canvas.dx0 or s.forcePresent or s.blocked then
+		elseif frame.dx1 > frame.dx0 or s.forcePresent or s.blocked then
 			s.forcePresent = false
 			startMesh(s)
 			done = false
@@ -936,7 +935,7 @@ local function present(s): boolean
 		s.shownColor = s.shownColor or {}
 		if s.forcePresent or s.blocked then
 			s.forcePresent = false
-			s.canvas:markDirty(0, 0, s.canvas.w, s.canvas.h)
+			frame:markDirty(0, 0, frame.w, frame.h)
 		end
 		done = presentCells(s)
 	end
@@ -964,12 +963,9 @@ local function repair()
 					owned[b] = nil
 					s.cells[i] = nil
 					s.count -= 1
-					s.canvas:markDirty(
-						i % s.canvas.w,
-						i // s.canvas.w,
-						i % s.canvas.w + 1,
-						i // s.canvas.w + 1
-					)
+					local frame = frameOf(s)
+					local x, y = i % frame.w, i // frame.w
+					frame:markDirty(x, y, x + 1, y + 1)
 				end
 			end
 			for _, t in s.tiles do
@@ -1226,6 +1222,34 @@ local function betweenFrames(s, now: number): boolean
 	return true
 end
 
+-- A Present, from a script, a gate, the display's input, or its commands: the picture as it is
+-- now, so what is drawn next waits for its own Present, or as it is at the end of the frame
+-- another writer is in the middle of.
+function M.present(s)
+	ensureCanvas(s)
+	keepFrame(s)
+	if s.frame and betweenFrames(s, os.clock()) then
+		takeFrame(s)
+	else
+		s.presentWanted = true
+	end
+end
+
+-- The same from a command in the middle of its batch, when only other senders can be in the
+-- middle of a frame.
+local function presentCommand(s, sender: string)
+	keepFrame(s)
+	local others = false
+	for name in s.open do
+		others = others or name ~= sender
+	end
+	if s.frame and not others then
+		takeFrame(s)
+	else
+		s.presentWanted = true
+	end
+end
+
 -- Run queued commands until the inbox is empty or the shared deadline
 -- passes; the rest waits for the next tick.
 local function drain(s, deadline: number)
@@ -1242,7 +1266,7 @@ local function drain(s, deadline: number)
 			s.pendingLines -= 1
 			local r, err = Ops.runLine(canvas, line)
 			if r == "present" then
-				s.presentWanted = true
+				presentCommand(s, b.sender)
 			elseif not r then
 				noteError(s, b.sender .. ": " .. tostring(err))
 			end
@@ -1292,6 +1316,9 @@ local function step(comp, s, now, checkViewer)
 			local bg = bgOf(comp)
 			if s.canvas and bg ~= s.canvas.background then
 				s.canvas:setBackground(bg)
+				if s.frame then
+					s.frame:setBackground(bg)
+				end
 				if s.skip ~= nil then
 					s.skip = bg
 				end
@@ -1316,27 +1343,22 @@ local function step(comp, s, now, checkViewer)
 			end
 		end
 	end
-	-- AutoPresent shows each finished frame; otherwise only Present does.
-	-- A present that can't finish this tick stays wanted until it does.
-	-- Only a finished frame is ever shown: a merge pass already under way
-	-- works from its own copy, everything else waits for the frame's end.
+	-- AutoPresent shows each finished frame; otherwise only Present does, which copies the
+	-- canvas for the ticks that sending it takes. Only a finished frame is ever shown: a
+	-- merge pass already under way works from its own copy, everything else waits for the
+	-- frame's end.
 	local whole = betweenFrames(s, now)
-	if s.work or s.meshing then
+	if s.canvas then
+		keepFrame(s)
+	end
+	if s.frame and whole and s.presentWanted then
+		takeFrame(s)
+	end
+	if s.work or s.meshing or s.frame then
 		present(s)
-	elseif
-		whole
-		and (
-			comp.AutoPresent
-			or s.presentWanted
-			or s.forcePresent
-			or s.building
-			or s.retryAt
-			or s.blocked
-		)
-	then
-		if present(s) then
-			s.presentWanted = false
-		end
+	elseif whole then
+		s.presentWanted = false
+		present(s)
 	end
 	if s.outputsStale then
 		s.outputsStale = false
@@ -1596,8 +1618,6 @@ local function tick()
 			local ok, err = pcall(present, s)
 			if not ok then
 				log("display error: " .. tostring(err))
-			elseif err then
-				s.presentWanted = false
 			end
 			-- more than a share counts as a turn
 			local textShare, brickShare = shares(s.owner)
@@ -1659,6 +1679,10 @@ function M.start(helpers)
 			end
 		elseif ev.field == "Background" then
 			s.lastPoll = 0
+		elseif ev.field == "AutoPresent" then
+			if s.canvas then
+				keepFrame(s)
+			end
 		elseif not NO_RELAYOUT[ev.field] then
 			s.needsLayout = true
 		end
@@ -1670,7 +1694,7 @@ function M.start(helpers)
 			s.needsLayout = true
 		end
 		if comp.Present then
-			s.presentWanted = true
+			M.present(s)
 		end
 	end)
 	local function onHelperGone()
@@ -1681,7 +1705,6 @@ function M.start(helpers)
 		end
 	end
 	PixelTag.Detached:Observe(onHelperGone)
-	CarrierTag.Detached:Observe(onHelperGone)
 	local function onHelperAdded(ev)
 		local b = ev.brick
 		if b and b.alive and owned[b] == nil then
@@ -1689,7 +1712,6 @@ function M.start(helpers)
 		end
 	end
 	PixelTag.Attached:Observe(onHelperAdded)
-	CarrierTag.Attached:Observe(onHelperAdded)
 	ticker:start()
 end
 
@@ -1734,7 +1756,7 @@ for name in CANVAS_METHODS do
 end
 
 function handleMethods:present()
-	rawget(self, "_s").presentWanted = true
+	M.present(rawget(self, "_s"))
 end
 
 -- Sets the Background setting from any color the drawing calls take.

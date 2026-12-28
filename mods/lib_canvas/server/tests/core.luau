@@ -334,6 +334,62 @@ return function(T)
 	end)
 
 	describe("limits", function()
+		it("a curve after a closed shape begins at its start", function()
+			local function curve(c)
+				c:quadraticCurveTo(2, 40, 40, 40)
+				c:stroke()
+			end
+			local a, b = fresh(), fresh()
+			a:beginPath()
+			a:moveTo(2, 2)
+			a:lineTo(30, 2)
+			a:lineTo(30, 12)
+			a:closePath()
+			curve(a)
+			b:beginPath()
+			b:moveTo(2, 2)
+			b:lineTo(30, 2)
+			b:lineTo(30, 12)
+			b:closePath()
+			b:moveTo(2, 2)
+			curve(b)
+			expect(differ(a, b)).toBe(0)
+		end)
+		it("a thin outline counts the pixels it covers", function()
+			local c = fresh(64, 256)
+			c:beginPath()
+			for i = 0, 299 do
+				c:lineTo(i % 64, if i % 2 == 0 then 0 else 255)
+			end
+			c:stroke()
+			expect(tostring(c.lastError)).toContain("too complex")
+			expect(count(c, WHITE)).toBe(0)
+			c = fresh(256, 256)
+			c:beginPath()
+			for i = 0, 999 do
+				c:lineTo(if i % 2 == 0 then 0 else 255, i % 256)
+			end
+			c:stroke()
+			expect(tostring(c.lastError)).toContain("too complex")
+			expect(count(c, WHITE)).toBe(0)
+			-- a chart that is mostly beside the canvas draws
+			c = fresh(256, 256)
+			c:beginPath()
+			for i = 0, 1999 do
+				c:lineTo(i - 1744, if i % 2 == 0 then 0 else 200)
+			end
+			c:stroke()
+			expect(c.errors).toBe(0)
+			-- lines above the canvas count for one each
+			c = fresh(64, 256)
+			c:beginPath()
+			for i = 0, 1999 do
+				c:lineTo(i % 64, if i % 2 == 0 then -1000 else -20)
+			end
+			c:lineTo(10, 10)
+			c:stroke()
+			expect(c.errors).toBe(0)
+		end)
 		it("a path holds at most 16,384 points", function()
 			local c = Raster.new(64, 48, 0)
 			c:beginPath()

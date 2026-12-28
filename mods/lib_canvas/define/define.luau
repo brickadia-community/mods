@@ -5,6 +5,8 @@ local function text(key: string, source: string)
 end
 
 local MICRO = "base:bricks/procedural/default_micro_brick"
+local CATEGORY = text("category_canvas", "Canvas")
+local SEARCH_TAGS = text("display_tags", "canvas screen display monitor draw pixels picture")
 
 Content.Component.Define("lib_canvas:display", {
 	displayName = text("display", "Canvas Display"),
@@ -14,8 +16,8 @@ Content.Component.Define("lib_canvas:display", {
 			.. "the picture fills the face it points at. Text Mode draws with text and can "
 			.. "be shown to one player or team; Brick Mode builds the picture from bricks."
 	),
-	category = text("category_canvas", "Canvas"),
-	searchTags = text("display_tags", "canvas screen display monitor draw pixels picture"),
+	category = CATEGORY,
+	searchTags = SEARCH_TAGS,
 	icon = "Component_TextDisplay",
 	fields = {
 		{
@@ -261,36 +263,51 @@ Content.Component.Define("lib_canvas:carrier_tag", {
 	fields = {},
 })
 
+-- The brick that Canvas.Create places. The catalog lists a brick derived from the micro brick as
+-- the micro brick's sizes, so players get the Canvas Display prefab instead.
 Content.BrickAsset.Derive(MICRO, "lib_canvas:display_brick", {
+	hideFromCatalog = true,
 	displayName = text("display_brick", "Canvas Display"),
+	category = CATEGORY,
 	summary = text(
 		"display_brick_summary",
 		"A screen for Canvas gates and Lua. Resize it to set the screen's size."
 	),
+	searchTags = SEARCH_TAGS,
 	defaultEditorSize = { x = 128, y = 2, z = 72 },
 	components = { "lib_canvas:display" },
 })
 
--- Older saves hold hidden keeper bricks, which described this mod's bricks
--- when worlds holding them failed to load. The asset stays defined so those
--- keepers load instead of being rejected, and server/keep.luau deletes them.
-Content.BrickAsset.Derive(MICRO, "lib_canvas:keeper", {
-	hideFromCatalog = true,
-	components = { "TextDisplay" },
+Content.Prefab.Define("lib_canvas:prefabs/display", {
+	file = "assets/prefabs/display.brz",
+	displayName = text("prefab_display", "Canvas Display"),
+	section = CATEGORY,
 })
 
--- Pixels and carriers load with the world: a world load that rejects a
--- sized brick gives the wrong sizes to sized bricks saved after it, the
--- display among them. Each display builds its own again, and server/display.luau
--- deletes the loaded ones.
-Content.BrickAsset.Derive(MICRO, "lib_canvas:pixel", {
+-- A brick derived from the micro brick adds two more micro bricks to the catalog, one for each
+-- of its sizes, under the micro brick's own names. hideFromCatalog doesn't hide those, only
+-- unplaceable does, so every brick the mod no longer places is unplaceable.
+
+-- Keepers and carriers are only in older saves. A world load leaves them out, and each
+-- display builds its picture again.
+Content.BrickAsset.Derive(MICRO, "lib_canvas:keeper", {
 	hideFromCatalog = true,
-	components = { "lib_canvas:pixel_tag" },
+	unplaceable = true,
+	components = { "TextDisplay" },
 })
 
 Content.BrickAsset.Derive(MICRO, "lib_canvas:carrier", {
 	hideFromCatalog = true,
+	unplaceable = true,
 	components = { "TextDisplay", "lib_canvas:carrier_tag" },
+})
+
+-- The bricks a display builds its picture from; one with a Text Display shows a tile of
+-- text. They load with the world, and server/display.luau deletes the loaded ones. The tag
+-- has to be the brick's own: a load drops it from any other brick.
+Content.BrickAsset.Derive(MICRO, "lib_canvas:pixel", {
+	hideFromCatalog = true,
+	components = { "lib_canvas:pixel_tag" },
 })
 
 ------------------------------------------------------------------------------

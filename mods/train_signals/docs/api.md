@@ -1,6 +1,6 @@
 # Lua API
 
-```lua
+```luau
 local Trains = require("@train_signals/server/api")
 ```
 
@@ -16,7 +16,7 @@ rail mount component.
 | `Trains.setBranch(mount, side, index)` | Sets the branch, counted from 0 at the left. An index past the last branch takes the last one, and one below 0 takes the first; on a mount placed so recently that the mod hasn't added it yet, the branches are the rails linked to it. Returns false and the reason when `mount` isn't a rail mount, when a train has the junction reserved, or when the junction's signal has Branch Override set. |
 | `Trains.setRouteHook(fn)` | `fn(trainId, mount, side, branches)` picks a junction's branch when a train reserves it: return an index, or nil to leave it to the train's way. It can't wait: one that does counts as nil. Pass nil to remove it; anything else but a function raises an error. |
 
-```lua
+```luau
 Trains.setRouteHook(function(trainId, mount, side, branches)
     if trainId == expressId then
         return 0
@@ -49,7 +49,7 @@ written to the server log, and the others are still called.
 Call the returned function when your script no longer needs the events, as when it
 reloads, or the calls go on:
 
-```lua
+```luau
 local visits = {}
 local stopped = Trains.onArrived(function(event)
     visits[event.station] = (visits[event.station] or 0) + 1
@@ -127,7 +127,7 @@ In the define stage, define the gate with the ports every signal has. `ports(col
 them, and `colorTip` is the tooltip of the Color output. Add ports of your own to the end of
 the list:
 
-```lua
+```luau
 local Gates = require("@lib_helpers/define/gates")
 local ports = require("@train_signals/define/signal_ports")
 
@@ -147,7 +147,7 @@ Gates.define("my_signals", {
 
 Then add it as a signal from `server.luau`:
 
-```lua
+```luau
 local Trains = require("@train_signals/server/api")
 
 Trains.addSignalKind("my_signals:night_signal", {

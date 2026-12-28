@@ -110,6 +110,29 @@ local THIN = {
 	[3] = Vector3i(16, 12, 2),
 }
 
+-- Waits until something holds, or for some seconds: a busy server takes longer.
+local function settle(holds)
+	local stop = os.clock() + 8
+	while not holds() and os.clock() < stop do
+		task.wait()
+	end
+end
+
+-- Whether the picture of a case shows: its red pixel, or its first tile of text.
+local function drawn(c): boolean
+	local s = Display.debugState(c.d)
+	if c.mode ~= "bricks" then
+		local tile = s.tiles[1]
+		return tile ~= nil and tile.brick.alive
+	end
+	for _, e in s.bricks do
+		if e.rgb == RED and e.brick.alive then
+			return true
+		end
+	end
+	return false
+end
+
 return function(T)
 	local describe, it, expect, check = T.describe, T.it, T.expect, T.check
 
@@ -189,7 +212,14 @@ return function(T)
 				c.d:waitReady(10)
 			end
 		end
-		task.wait(0.2)
+		settle(function()
+			for _, c in cases do
+				if c.d and c.d.ready and not drawn(c) then
+					return false
+				end
+			end
+			return true
+		end)
 		local bad = {}
 		local textBad = {}
 		for _, c in cases do
@@ -361,7 +391,9 @@ return function(T)
 		gate.Origin = target + Vector3(-3, 20, 4)
 		gate.Direction = Vector3(3, -20, -4)
 		pulse:Exec()
-		task.wait(0.3)
+		settle(function()
+			return gate.Hit == true
+		end)
 		check(
 			"the World to Screen gate",
 			near(gate.X, 6.5) and near(gate.Y, 0.75) and gate.Hit == true and gate.Failed == false,
@@ -372,7 +404,9 @@ return function(T)
 		)
 		gate.Direction = Vector3(0, 1, 0)
 		pulse:Exec()
-		task.wait(0.3)
+		settle(function()
+			return gate.Hit == false
+		end)
 		check(
 			"the gate: a ray pointing away",
 			gate.Hit == false and gate.X == 0,

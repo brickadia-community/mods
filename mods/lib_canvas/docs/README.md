@@ -5,7 +5,7 @@ View [In-Game](steam://run/2199420//?galleryMod=k91-f19-71r) or in the [Gallery]
 
 A resizable display component, the **Canvas Display**, that shows a picture drawn by logic gates
 or by Lua. Drawing works like a web page's Canvas 2D context: set a fill color, fill rectangles,
-circles, paths and text, move and rotate the origin, clip. The display shows the picture
+circles, paths, and text, move and rotate the origin, and clip. The display shows the picture
 either as text (a few Text Display tiles of colored blocks, which can be shown to one player
 or team) or as bricks. Other mods draw on it through the Lua API lib_canvas hands to the
 mods that depend on it.
@@ -14,9 +14,9 @@ mods that depend on it.
 
 With logic gates:
 
-1. Place a **Canvas Display** brick (in the Canvas category) and resize it. The picture
-   fills one of its two largest faces.
-2. Place a **Clear Canvas**, a **Set Fill Color** and a **Fill Circle** gate. Wire the
+1. Search the catalog for "canvas", place the **Canvas Display** prefab, and resize its brick.
+   The picture fills one of the brick's two largest faces.
+2. Place a **Clear Canvas**, a **Set Fill Color**, and a **Fill Circle** gate. Wire the
    display's **Canvas** output into the **Canvas** input of all three.
 3. Chain them: Clear Canvas **Exec Out** into Set Fill Color **Exec**, and Set Fill Color
    **Exec Out** into Fill Circle **Exec**.
@@ -27,7 +27,7 @@ From another mod's Lua, with `lib_canvas` in your `bundle.json` dependencies
 (`"type": "Required", "order": "After"`; see
 [Use other mods](https://mods.brickadia.dev/modding/dependencies.html)):
 
-```lua
+```luau
 local Canvas = require("@lib_canvas/server/api")
 
 local d = assert(Canvas.attach(displayBrick, "my_mod"))
@@ -41,7 +41,7 @@ d:fillText("Hello", 2, 2)
 - [Lua API](api.md): the API for other mods, the handle inside this mod, and the
   command format.
 - [Drawing](drawing.md): every drawing call and property, and how coordinates, colors,
-  paths and text behave.
+  paths, and text behave.
 
 ## The Canvas Display
 
@@ -72,7 +72,7 @@ Ports:
 
 | Port | Type | | What it does |
 |---|---|---|---|
-| Viewer | Object | in | Text Mode only: a player, team or character that sees the picture. Empty shows it to everyone. |
+| Viewer | Object | in | Text Mode only: a player, team, or character that sees the picture. Empty shows it to everyone. |
 | Present | exec | in | Shows everything drawn since the last present. |
 | Rebuild | exec | in | Places the display's pixel or text bricks again, at most once a second. |
 | Ready | boolean | out | Whether the display is built and shows the picture. |
@@ -83,7 +83,7 @@ Ports:
 | Errors | integer | out | Drawing commands that failed since the display was built. |
 | Canvas | Component | out | Plugs into the Canvas input of Canvas gates, which draw on this display. |
 
-The pixel and text bricks it places look like the display brick: same material, opacity and
+The pixel and text bricks it places look like the display brick: same material, opacity, and
 collision. Players can't keep them changed: recolored or deleted ones are put back.
 
 ## Gates
@@ -119,9 +119,9 @@ down; vector inputs use X and Y and ignore Z. Colors are the game's linear color
 | | Y | number out | Pixels from the canvas's top edge to where the ray meets the picture, not rounded. |
 | | Hit | boolean out | Whether the ray meets the picture from the front. False when it misses the picture (X and Y then say where it meets the picture's plane), points away from it, comes from behind, or the display isn't built (X and Y are then 0). |
 | | | | Works on displays on moving and turned vehicles, and in both Text Mode and Brick Mode. |
-| Save Drawing State | | | Stores the current colors, line settings, font, transform and clip. Up to 64 can be stored. |
+| Save Drawing State | | | Stores the current colors, line settings, font, transform, and clip. Up to 64 can be stored. |
 | Restore Drawing State | | | Brings back the state stored by the last Save Drawing State. Does nothing when none is stored. |
-| Reset Drawing State | | | Sets every color, line setting, the font, transform and clip back to their defaults, and empties the path. |
+| Reset Drawing State | | | Sets every color, line setting, the font, transform, and clip back to their defaults, and empties the path. |
 | Set Clip Rectangle | Position | Vector3 in | Top-left corner. Default 0, 0. |
 | | Size | Vector3 in | Width and height. Default 8, 8. |
 | | | | Limits later drawing to the rectangle, inside any earlier clip. |
@@ -131,7 +131,7 @@ down; vector inputs use X and Y and ignore Z. Colors are the game's linear color
 
 | Gate | Port | Type | What it does |
 |---|---|---|---|
-| Set Fill Color | Color | Color in | The color later shapes, paths and text fill with. Default white. Alpha 0 makes fills invisible. |
+| Set Fill Color | Color | Color in | The color later shapes, paths, and text fill with. Default white. Alpha 0 makes fills invisible. |
 | Set Outline Color | Color | Color in | The color later outlines and lines draw with. Default white. |
 | Set Line Width | Width | number in | Thickness of later outlines and lines, in pixels, up to 1024. Default 1. 0 or less leaves the width as it was. |
 | Set Line Ends | Cap | integer in | 0 Butt ends at the point; 1 Round and 2 Square reach past it by half the width. Default 0. |
@@ -142,7 +142,7 @@ down; vector inputs use X and Y and ignore Z. Colors are the game's linear color
 | Set Shadow | Shadow Color | Color in | Linear shadow color. Default black at alpha 0.5. Alpha 0 turns shadows off. |
 | | Shadow Offset | Vector3 in | How far the shadow sits from the shape, in pixels. Default 1, 1. |
 | | Blur | number in | Shadow softness in pixels, 0 to 8. 0 is a hard shadow. Default 0. |
-| | | | Draws a shadow under later shapes, lines and text. |
+| | | | Draws a shadow under later shapes, lines, and text. |
 
 ### Canvas - Shapes
 
@@ -153,7 +153,7 @@ default 8, 8; 0 or less draws nothing). Circles and ellipses take **Center** (de
 |---|---|---|---|
 | Fill Rectangle | Position, Size | Vector3 in | Fills a rectangle with the fill color. |
 | Outline Rectangle | Position, Size | Vector3 in | Draws a rectangle's outline in the outline color, inside its edges. |
-| Clear Rectangle | Position, Size | Vector3 in | Fills a rectangle with the display's Background color, ignoring opacity, blend mode and shadow. |
+| Clear Rectangle | Position, Size | Vector3 in | Fills a rectangle with the display's Background color, ignoring opacity, blend mode, and shadow. |
 | Fill Circle | Center | Vector3 in | |
 | | Radius | number in | In pixels. Default 4. 0 or less draws nothing. |
 | | | | Fills a circle with the fill color. |
@@ -187,7 +187,7 @@ the middle of the chain.
 
 ### Canvas - Transforms
 
-The transform moves, turns and stretches everything drawn after it. Each gate combines with
+The transform moves, turns, and stretches everything drawn after it. Each gate combines with
 the transform already there, until Reset Transform.
 
 | Gate | Port | Type | What it does |
@@ -195,12 +195,12 @@ the transform already there, until Reset Transform.
 | Move Origin | Offset | Vector3 in | How far to shift later drawing, in pixels. Default 0, 0. |
 | Rotate Drawing | Angle | number in | Turns later drawing around the origin, clockwise, in degrees. Default 0. |
 | Scale Drawing | Scale | Vector3 in | Stretches later drawing from the origin, across and down. Default 1, 1. 2 doubles sizes, -1 mirrors. |
-| Set Transform | A, B, C, D, E, F | number in | Replaces the transform with the matrix of a canvas `setTransform(a, b, c, d, e, f)` call: A horizontal scale (default 1), B vertical skew, C horizontal skew, D vertical scale (default 1), E and F horizontal and vertical move in pixels. |
-| Reset Transform | | | Removes every move, rotation and scale. |
+| Set Transform | A, B, C, D, E, F | number in | Replaces the transform with the matrix of a canvas `setTransform(a, b, c, d, e, f)` call: A horizontal scale (default 1), B vertical skew, C horizontal skew, D vertical scale (default 1), and E and F horizontal and vertical move in pixels. |
+| Reset Transform | | | Removes every move, rotation, and scale. |
 
 ### Canvas - Paths
 
-A path is a shape built point by point: Start Path, then Line To, curves and arcs, then Fill
+A path is a shape built point by point: Start Path, then Line To, curves, and arcs, then Fill
 Path or Outline Path. The path stays after Fill Path, so Outline Path can draw it too. A
 path of hundreds of thin stripes is too complex to fill (see [Drawing](drawing.md#paths)):
 the display's Last Error says so, and it draws nothing.
@@ -244,10 +244,10 @@ Text uses built-in pixel fonts. Characters outside printable ASCII draw as `?`.
 | | Font Size | number in | Glyph height in pixels, rounded down to a whole multiple of the font's height. 0 uses the font's own height. Default 0. |
 | | | | Sets the font later text uses. |
 | Draw Text | Text | string in | One line of text. Characters the font lacks draw as `?`. Default `Text`. |
-| | Position | Vector3 in | The top of the text, at its left edge, middle or right edge (see Justification). Default 0, 0. |
-| | Justification | DisplayTextJustification in | Left, Center or Right. Default Left. |
+| | Position | Vector3 in | The top of the text, at its left edge, middle, or right edge (see Justification). Default 0, 0. |
+| | Justification | DisplayTextJustification in | Left, Center, or Right. Default Left. |
 | | Width | integer out | How many pixels wide the text was, before the transform. |
-| | | | Draws the text in the fill color. The transform moves, scales and rotates it. |
+| | | | Draws the text in the fill color. The transform moves, scales, and rotates it. |
 | Measure Text | Text | string in | One line of text. |
 | | Width | integer out | Width in pixels in the current font. |
 | | Height | integer out | Height in pixels. |
@@ -266,7 +266,7 @@ Text uses built-in pixel fonts. Characters outside printable ASCII draw as `?`.
 - The space in front of the picture must be empty. Any other brick there blocks the
   display until it is moved.
 - Viewer works in Text Mode only. Brick Mode pixels are real bricks everyone sees.
-- All displays share these budgets each server tick: 1000 brick places, deletes and
+- All displays share these budgets each server tick: 1000 brick places, deletes, and
   recolors; 65,536 bytes of text tile updates; 4 ms of running other mods' drawing
   commands, drawn from lib_helpers' time pool for all mods. Busy displays take turns by
   owner: the owner whose displays had a turn longest ago goes first, and within each owner
@@ -274,7 +274,8 @@ Text uses built-in pixel fonts. Characters outside printable ASCII draw as `?`.
   use a whole budget, the others a share (split between the busy owners, and each owner's
   part between its busy displays), and what is left goes round again. So one owner's many
   displays hold another owner's display back by a tick at most. A frame that doesn't fit
-  finishes over the next ticks, and only finished frames are shown.
+  finishes over the next ticks, and only finished frames are shown. In Brick Mode, a frame
+  that takes several ticks replaces the old picture from the top down.
 - Merge Bricks displays share 2 ms of meshing a tick, drawn from lib_helpers' time pool,
   and each one meshes for up to 1 ms in its turn, so many busy merged displays show new
   frames less often instead of slowing the server. The same 2 ms pays for putting back
@@ -292,16 +293,16 @@ Text uses built-in pixel fonts. Characters outside printable ASCII draw as `?`.
   frames. Past 10,000 waiting gates, more set Failed.
 - Drawing has no anti-aliasing, a save stack of 64, paths of up to 4096 shapes and 16,384
   points, fills and outlines of up to 32,768 edge rows (64 full-height bars), outlines of
-  up to 65,536 points in their sides, joins and caps (off the canvas too), text of up to
-  1024 bytes per call and image calls of up to 65,536 pixels. See [Drawing](drawing.md).
+  up to 65,536 points in their sides, joins, and caps (off the canvas too), text of up to
+  1024 bytes per call, and image calls of up to 65,536 pixels. See [Drawing](drawing.md).
 - A display keeps the drawing state of up to 32 writers (each Lua mod and the gates); the
   one unused longest loses its state. It holds up to 200,000 queued command
   lines; past that the oldest batches are dropped and counted as errors.
 - Displays and gates save with the world and load back with their settings and
   wires. The picture itself isn't saved: after a load it is blank until something draws
   again. Worlds saved by older versions of this mod also hold hidden keeper bricks, which
-  described each display and gate; they are deleted when the world loads
-  ([`server/keep.luau`](../server/keep.luau)), so the next save has none.
+  described each display and gate; they are left out when the world loads, so the next save
+  has none.
 
 ### Change the limits
 
@@ -314,7 +315,7 @@ defaults apply. A change takes effect within half a second.
 | Gate Time Per Tick | 4 ms | Drawing time of each tick all Canvas gates together may use. |
 | Command Time Per Tick | 4 ms | Time of each tick all displays together may spend running other mods' drawing commands. |
 | Merge Time Per Tick | 2 ms | Time of each tick for meshing Merge Bricks displays and putting back what players changed on displays' bricks. |
-| Brick Changes Per Tick | 1,000 | Brick places, deletes and recolors all displays together may send each tick. |
+| Brick Changes Per Tick | 1,000 | Brick places, deletes, and recolors all displays together may send each tick. |
 | Text Per Tick | 65,536 bytes | Bytes of text tile updates all displays together may send each tick. |
 
 ## Tests

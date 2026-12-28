@@ -3,5 +3,6 @@
 return function(T)
 	require("@self/core")(T)
 	require("@self/frame")(T)
+	require("@self/present")(T)
 	require("@self/rule")(T)
 end

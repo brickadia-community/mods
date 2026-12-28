@@ -156,6 +156,10 @@ function M.make(P)
 		end
 		local pts = sp.pts
 		local dx, dy = pts[#pts - 1], pts[#pts]
+		if sp.closed then
+			-- after a closed shape, drawing goes on from its start
+			dx, dy = pts[1], pts[2]
+		end
 		local s = self.state
 		local det = s.a * s.d - s.b * s.c
 		if det == 0 then
@@ -686,6 +690,29 @@ function M.make(P)
 		local st = self.state
 		local width = st.lineWidth * self:scaleFactor()
 		if width <= 1 then
+			-- the pixels its lines step through on the canvas, at least one a line, before any
+			-- is drawn. A wide line has two edges, so a thin one may take twice the rows.
+			local steps, most = 0, 2 * (maxRows or MAX_EDGE_ROWS)
+			local right, bottom = self.w - 1, self.h - 1
+			for _, sp in self.path do
+				local pts = sp.pts
+				local n = #pts // 2
+				for i = 1, if sp.closed then n else n - 1 do
+					local j = i % n
+					local ax, ay, bx, by =
+						pts[2 * i - 1], pts[2 * i], pts[2 * j + 1], pts[2 * j + 2]
+					local w = min(max(ax, bx), right) - max(min(ax, bx), 0)
+					local h = min(max(ay, by), bottom) - max(min(ay, by), 0)
+					steps += if w >= 0 and h >= 0 then max(w, h) + 1 else 1
+				end
+			end
+			if steps > most then
+				self:fail(
+					"stroke: the path is too complex to draw: its lines cover more than "
+						.. `{most} pixels in all (twice maxEdgeRows)`
+				)
+				return
+			end
 			for _, sp in self.path do
 				local pts = sp.pts
 				local n = #pts // 2

@@ -34,7 +34,7 @@ Anywhere a color goes (`fillStyle`, `strokeStyle`, `shadowColor`, `clear`, `putP
 | A packed number | `0xff8800` |
 | A `Color` | the game's linear color, converted to sRGB; its alpha is used |
 | A `ByteColor`, or a table | `{ r = 255, g = 136, b = 0, a = 128 }`, channels 0 to 255 |
-| Nothing | `"none"`, `"transparent"` or `""`: the fill or outline draws nothing |
+| Nothing | `"none"`, `"transparent"`, or `""`: the fill or outline draws nothing |
 
 A value that isn't a color also draws nothing: it doesn't raise an error.
 
@@ -46,11 +46,11 @@ valid are ignored and the old value stays, except colors (see above).
 
 | Property | Default | Values |
 |---|---|---|
-| `fillStyle` | `"#ffffff"` | The color shapes, paths, points and text fill with. |
+| `fillStyle` | `"#ffffff"` | The color shapes, paths, points, and text fill with. |
 | `strokeStyle` | `"#ffffff"` | The color outlines and lines draw with. |
 | `lineWidth` | 1 | Above 0, up to 1024 pixels. 0 or less leaves it as it was. |
-| `lineCap` | `"butt"` | `"butt"`, `"round"` or `"square"`. |
-| `lineJoin` | `"miter"` | `"miter"`, `"round"` or `"bevel"`. |
+| `lineCap` | `"butt"` | `"butt"`, `"round"`, or `"square"`. |
+| `lineJoin` | `"miter"` | `"miter"`, `"round"`, or `"bevel"`. |
 | `miterLimit` | 10 | Above 0, in line widths. |
 | `globalAlpha` | 1 | 0 to 1, multiplies every color's alpha. |
 | `globalCompositeOperation` | `"normal"` | `"normal"` (also `"source-over"`), `"replace"` (`"copy"`), `"add"` (`"lighter"`), `"multiply"`. `blendMode` is the same property. |
@@ -72,10 +72,10 @@ Blend modes:
 
 | Call | What it does |
 |---|---|
-| `clear(color?)` | Fills the whole canvas with `color`, or the display's Background. Ignores the clip, alpha and blend mode. |
-| `save()` | Pushes the drawing state: properties, transform and clip (not the path). Up to 64; more count an error. |
+| `clear(color?)` | Fills the whole canvas with `color`, or the display's Background. Ignores the clip, alpha, and blend mode. |
+| `save()` | Pushes the drawing state: properties, transform, and clip (not the path). Up to 64; more count an error. |
 | `restore()` | Pops the last saved state. Does nothing when none is saved. |
-| `resetState()` | Default properties, no transform or clip, empty path and save stack. The pixels stay. |
+| `resetState()` | Default properties, no transform or clip, and an empty path and save stack. The pixels stay. |
 | `reset()` | `resetState()`, then `clear()`. |
 
 ## Transforms
@@ -110,7 +110,7 @@ Clips are rectangles only. `save` and `restore` keep them.
 |---|---|
 | `fillRect(x, y, w, h)` | Fills a rectangle. Negative `w` or `h` extend left or up. |
 | `strokeRect(x, y, w, h)` | Outlines a rectangle `lineWidth` thick, inside its edges. |
-| `clearRect(x, y, w, h)` | Fills with the Background color, ignoring alpha, blend mode and shadow. |
+| `clearRect(x, y, w, h)` | Fills with the Background color, ignoring alpha, blend mode, and shadow. |
 
 ## Circles, ellipses, rounded rectangles
 
@@ -210,7 +210,7 @@ plus the pixels it paints.
   valid UTF-8 counts an error and draws nothing.
 - Shadows apply to text.
 
-```lua
+```luau
 d.font = "2x Normal"
 d.textAlign = "center"
 d.textBaseline = "middle"
@@ -236,10 +236,10 @@ d:fillText("GAME OVER", d.width / 2, d.height / 2)
 The transform places only the corner: (x, y) goes through the whole transform (so a
 `scale` or `rotate` moves where the image starts) and is rounded to a whole pixel. The image
 itself is never scaled or rotated: each image pixel is one canvas pixel, in rows going right
-and down the canvas. Each pixel is drawn with alpha, blend mode and shadow like a shape. Up
+and down the canvas. Each pixel is drawn with alpha, blend mode, and shadow like a shape. Up
 to 65,536 pixels.
 
-```lua
+```luau
 d:putPixels(10, 4, 5, ".###." .. "#...#" .. "#.#.#" .. "#...#" .. ".###.", { ["#"] = "#ffcc00" })
 ```
 
@@ -247,8 +247,8 @@ d:putPixels(10, 4, 5, ".###." .. "#...#" .. "#.#.#" .. "#...#" .. ".###.", { ["#
 (`A-Z a-z 0-9 - _`, no padding). `setPalette` takes up to 256 colors as red, green, blue
 bytes; the palette belongs to your drawing state, like `fillStyle`. `putIndexed` takes
 `w * h` index bytes (at most 65,536), row by row, and writes them at (x, y) in canvas
-pixels: no transform, alpha, blend mode or shadow, cut to the clip and the canvas. Only rows
-that changed are marked for the next present. Bad text, no palette or a size out of range
+pixels: no transform, alpha, blend mode, or shadow, cut to the clip and the canvas. Only rows
+that changed are marked for the next present. Bad text, no palette, or a size out of range
 counts an error and draws nothing.
 
 ## Read pixels
@@ -261,10 +261,10 @@ off the canvas.
 - No anti-aliasing, and pixels are opaque.
 - Two pixel fonts only.
 - Clips are rectangles (`clipRect`), not paths.
-- No gradients, patterns, images from files, `strokeText`, `getImageData` or `isPointInPath`.
+- No gradients, patterns, images from files, `strokeText`, `getImageData`, or `isPointInPath`.
 - `putPixels` (the `putImageData` here) moves its corner by the transform, where
   `putImageData` ignores the transform.
 - Added: `clear`, `point`, `line`, `fillTriangle`, `fillCircle`, `strokeCircle`,
   `fillEllipse`, `strokeEllipse`, `fillRoundRect`, `strokeRoundRect`, `clipRect`,
-  `putPixels`, `setPalette`, `putIndexed`, the `replace`, `add` and `multiply` blend modes.
+  `putPixels`, `setPalette`, `putIndexed`, the `replace`, `add`, and `multiply` blend modes.
 - `fill` and `stroke` take no `Path2D`; they take an `options` table instead (`maxEdgeRows`).

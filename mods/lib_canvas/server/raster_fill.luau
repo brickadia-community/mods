@@ -146,7 +146,8 @@ function M.make(P)
 	local WIN_W, WIN_H = 0, 0
 
 	local function span(y: number, x0: number, x1: number)
-		if y < 0 or y >= WIN_H then
+		-- also false for a NaN
+		if not (y >= 0 and y < WIN_H) then
 			return
 		end
 		if x0 < 0 then

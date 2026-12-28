@@ -23,12 +23,10 @@ end
 -- same image always gives the same rectangles. skip is a color that gets
 -- no rectangle (transparent background), or nil. maxW/maxH cap a
 -- rectangle's size in pixels. pause, if given, is called after each row
--- and may yield. keep lists rectangles { x, y, w, h } (non-overlapping) to
--- reuse wherever they are still one color, so a small change to the image
--- only reshapes the rectangles it touches. layers, if given, holds a byte
--- per pixel; a new rectangle never spans two different values, so it can be
--- placed in one layer of the sheet while the bricks it replaces are still in
--- the other.
+-- and may yield. keep lists rectangles { x, y, w, h } to reuse wherever they
+-- are still one color, so a small change to the image only reshapes the
+-- rectangles it touches; of two that overlap, one is reused. The rectangles that aren't
+-- reused come after those that are, in order of their top row.
 function Mesh.greedy(
 	fb: buffer,
 	w: number,
@@ -37,8 +35,7 @@ function Mesh.greedy(
 	maxH: number,
 	skip: number?,
 	pause: (() -> ())?,
-	keep: { { number } }?,
-	layers: buffer?
+	keep: { { number } }?
 )
 	local used = buffer.create(w * h)
 	local out = {}
@@ -54,7 +51,8 @@ function Mesh.greedy(
 					end
 					local base = yy * w + x0
 					for k = 0, rw - 1 do
-						if readu32(fb, (base + k) * 4) ~= c then
+						-- bricks can overlap after one was in the way of the display
+						if readu32(fb, (base + k) * 4) ~= c or readu8(used, base + k) ~= 0 then
 							same = false
 							break
 						end
@@ -87,14 +85,12 @@ function Mesh.greedy(
 				if c == skip then
 					x += 1
 				else
-					local lay = if layers then readu8(layers, i) else 0
 					local rw = 1
 					while
 						x + rw < w
 						and rw < maxW
 						and readu8(used, i + rw) == 0
 						and readu32(fb, (i + rw) * 4) == c
-						and (layers == nil or readu8(layers, i + rw) == lay)
 					do
 						rw += 1
 					end
@@ -103,11 +99,7 @@ function Mesh.greedy(
 						local base = (y + rh) * w + x
 						local ok = true
 						for k = 0, rw - 1 do
-							if
-								readu8(used, base + k) ~= 0
-								or readu32(fb, (base + k) * 4) ~= c
-								or (layers ~= nil and readu8(layers, base + k) ~= lay)
-							then
+							if readu8(used, base + k) ~= 0 or readu32(fb, (base + k) * 4) ~= c then
 								ok = false
 								break
 							end
@@ -135,7 +127,7 @@ function Mesh.greedy(
 	return out
 end
 
--- old: { [key] = { rgb = number, brick = any } }. Returns
+-- old: { [key] = { rgb = number, y = number, brick = any } }. Returns
 --   keep: the rectangles of rects that need no change (old entries, as is)
 --   recolor: { { entry, rgb } } same rectangle, new color
 --   delete: { entry } old entries not in rects
@@ -170,6 +162,33 @@ function Mesh.diff(old, rects, pause: (() -> ())?)
 		end
 	end
 	return recolor, delete, place, kept
+end
+
+-- The entries of old bricks in order of their top row, y, of a picture h rows tall.
+function Mesh.byRow(entries, h: number, pause: (() -> ())?)
+	local rows = {}
+	for n, e in entries do
+		local row = rows[e.y]
+		if not row then
+			row = {}
+			rows[e.y] = row
+		end
+		table.insert(row, e)
+		if pause and n % 1024 == 0 then
+			pause()
+		end
+	end
+	local out = {}
+	for y = 0, h - 1 do
+		local row = rows[y]
+		if row then
+			table.move(row, 1, #row, #out + 1, out)
+			if pause then
+				pause()
+			end
+		end
+	end
+	return out
 end
 
 return Mesh
