@@ -69,7 +69,9 @@ def send(sock, kind, message):
     sock.sendall(struct.pack("<I", len(body)) + body)
 
 
-port, key_file, verb, text = sys.argv[1:5]
+port, key_file, verb, *words = sys.argv[1:]
+text = " ".join(words)
+sys.stdout.reconfigure(encoding="utf-8")
 with open(key_file, encoding="utf-8") as file:
     key = file.read().strip().encode()
 
@@ -83,22 +85,24 @@ with socket.create_connection((HOST, int(port)), timeout=10) as sock:
     if not verdict["accepted"]:
         sys.exit("wrong key")
 
+    sock.settimeout(60)  # a busy game takes longer to answer
     send(sock, b"R", {"request": 1, "verb": verb, "text": text})
     while True:
         kind, message = receive(sock)
-        if kind == b"L":
-            print(f"{message['category']}: {message['message']}")
+        if kind == b"L" and verb == "exec":
+            print(message["message"])
         elif kind == b"A":
             print(message["value"])
             sys.exit(message["status"])
 ```
 
-Give it the port, the key file, what to do, and the text for that:
+Give it the port, the key file, what to do, and the text for that. Run it in the folder that has `Saved` in
+it, or give the full path of the key file:
 
 ```sh
 python remote.py 7785 Saved/RemoteConsole/key.txt eval "return #Game.Players()"
 python remote.py 7785 Saved/RemoteConsole/key.txt exec "br.Content.Reload"
-python remote.py 7785 Saved/RemoteConsole/key.txt info ""
+python remote.py 7785 Saved/RemoteConsole/key.txt info
 ```
 
 | What to do | What happens |
@@ -109,6 +113,8 @@ python remote.py 7785 Saved/RemoteConsole/key.txt info ""
 | `screenshot` | Saves a picture of the game and shows where it is. A dedicated server can't. |
 | `quit` | Closes the game. |
 
+- Inside the Luau for `eval`, use single quotes, as in `eval "return require('@my_lib/server/api')"`. Windows
+  PowerShell drops double quotes there.
 - What you send with `exec` ends up in the log, so don't put anything secret in it.
 - A global that you set with `eval` is still there the next time, until another world loads. See
   [Try things in the console](sharing-code.md#try-things-in-the-console).
@@ -118,6 +124,28 @@ python remote.py 7785 Saved/RemoteConsole/key.txt info ""
   seconds. Split long work into short pieces with `task.wait()`.
 - `br.World.Load` answers before the world is there. Wait a few seconds, then check with `info` that it's
   the world you wanted. If it isn't, the log says why.
+
+## Connect to the game you play in
+
+The console of your own game works in the same way. On Windows, its files are in
+`%LOCALAPPDATA%\Brickadia\Saved`: the port is in `Logs\Brickadia.log`, and the key in
+`RemoteConsole\key.txt`.
+
+While you're on a server, it answers for your game only:
+
+- `eval` doesn't work, and says `This world runs no scripts.` The scripts run on the server, so send your Luau
+  to the server's own console.
+- `info` has `'netmode': 'client'`, and `None` for the world. That's how you can tell that you're
+  connected to your game and not to the server.
+- `exec` works. A name that the game doesn't know gives `Command not recognized.`
+
+To find out what a command does without running it, put a `?` after its name. For a setting, that shows its
+value too, and the name alone shows only the value:
+
+```sh
+python remote.py 7785 Saved/RemoteConsole/key.txt exec "br.Content.Reload ?"
+python remote.py 7785 Saved/RemoteConsole/key.txt exec "br.DrawDebug.Colliders"
+```
 
 ## Keep it safe
 
