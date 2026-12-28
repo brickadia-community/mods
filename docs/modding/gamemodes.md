@@ -218,8 +218,9 @@ end
   team, or cancel the damage between them.
 - `SetTeam` respawns the player. Pass `false` after the team to leave them where they are.
 - Bots without a team are unaffiliated too. Give them one with `bot:SetTeam(team)`.
-- `"TeamSwitchPolicy": "NotAllowed"` in `settings.json` stops players from changing teams, except those with
-  the permission to always switch. `Player.TeamChanged` tells you when someone moved.
+- `BRGameModeRule_AutoSort` in `rules/gamemode.json` puts players on teams. With `"TeamSwitchPolicy": "NotAllowed"`
+  in its `Properties`, they can't change teams themselves, except those with the permission to always switch.
+  The same line in `settings.json` does nothing. `Player.TeamChanged` tells you when someone moved.
 
 To choose for yourself who can hurt whom, cancel the damage:
 
@@ -295,7 +296,6 @@ not into the ground:
 ```json
 {
     "GameModeName": "My Mode",
-    "TeamSwitchPolicy": "NotAllowed",
     "DestructionPreset": "Custom",
     "Destruction": {
         "bExplosionsCarveBricks": true,
@@ -307,6 +307,8 @@ not into the ground:
 }
 ```
 
+- `"FloatingGroups": "BreakOffAsGrids"` lets a cut-off piece of a build fall as a whole. It needs
+  `"DestroyedBricks": "Deleted"`, so broken bricks don't come back in the next round.
 - `bWorldGridDestructible` set to `false` keeps everything that stands in the world whole, and only
   vehicles and other loose grids break.
 - In a world with terrain, leaving it on also lets blasts break the trees that grow there, each into a
