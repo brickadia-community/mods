@@ -7,23 +7,30 @@ local Report = require("./report")
 
 local ArmGates = {}
 
+local ZERO = Rotator(0, 0, 0)
 local ARM = assert(Content.Component.Get("lib_ik:arm"))
 
 -- how often a gate looks again at what is wired to it, and how long after an error it starts again,
 -- in seconds
 local LOOK, AFTER_ERROR = 0.5, 10
+-- how long it waits for joints to be at rest, and how long a gate that was loaded or placed may
+-- look for joints that are bent, in seconds
+local WAIT, FRESH = 0.1, 2
 -- the most arms that gates run at once
 local MOST = 64
 
 -- The fields of a gate that remember how each part sits on its joint, from the shoulder on, and
--- whether that is known.
+-- whether that is known, and the outputs that turn them.
 local RESTS = { "ShoulderRest", "ElbowRest", "WristRest" }
+local OUTPUTS = { "Shoulder", "Elbow", "Wrist" }
 local KNOWN = { "Measured", "Measured", "WristMeasured" }
 
 type Entry = {
 	gate: any,
 	arm: any?,
 	lookAt: number,
+	-- since when it is there, until it kept its joints the way they were
+	since: number?,
 	-- which way of the base was the front
 	yaw: number?,
 	-- when its arm stopped because of an error
@@ -75,15 +82,8 @@ local function joined(gate: any): ({ any }?, string)
 	return nil, "Put the elbow joint on the half\nthat the shoulder joint holds."
 end
 
--- Notes how the parts from one to another sit on their joints when those aren't turned. Returns
--- false while the joints still move there.
-local function measure(
-	gate: any,
-	joints: { any },
-	first: number,
-	last: number,
-	now: number
-): boolean
+-- The joints from one to another, for measuring how the parts sit on them when those aren't turned.
+local function held(joints: { any }, first: number, last: number): { Joints.Held }
 	local list = {}
 	for i = first, last do
 		table.insert(list, {
@@ -93,7 +93,25 @@ local function measure(
 			known = KNOWN[i],
 		})
 	end
-	return Joints.measure(gate, list, now)
+	return list
+end
+
+-- Keeps the arm of a gate that was loaded or placed the way it is, so that it doesn't fall until it
+-- is measured.
+local function keep(entry: Entry, now: number)
+	local gate = entry.gate
+	local joints = joined(gate)
+	if joints then
+		local known = if not gate.Measured then 0 elseif gate.WristMeasured then #joints else 2
+		for i, turn in Joints.keep(gate, held(joints, 1, known), now) do
+			Report.set(gate, OUTPUTS[i], turn)
+		end
+		Joints.watch(gate, held(joints, known + 1, #joints), now)
+		entry.lookAt = now + WAIT
+	end
+	if joints or now - entry.since > FRESH then
+		entry.since = nil
+	end
 end
 
 -- Lets go of a gate's arm.
@@ -144,16 +162,22 @@ local function look(entry: Entry, now: number): string
 	if not gate.Enabled then
 		drop(entry)
 	end
-	if not measure(gate, joints, 1, 2, now) then
+	if not Joints.measure(gate, held(joints, 1, 2), now) then
 		drop(entry)
+		entry.lookAt = now + WAIT
 		return wrong
 	end
 	if not joints[3] then
 		Joints.forget(gate, now, RESTS[3])
-	elseif not measure(gate, joints, 3, 3, now) then
+	elseif not Joints.measure(gate, held(joints, 3, 3), now) then
 		joints[3] = nil
+		entry.lookAt = now + WAIT
 	end
+	Joints.free(gate, joints)
 	if not gate.Enabled then
+		for _, output in OUTPUTS do
+			Report.set(gate, output, ZERO)
+		end
 		return wrong
 	end
 	local yaw = Joints.sideways(gate.brick)
@@ -200,6 +224,9 @@ local function tickGate(entry: Entry, now: number, dt: number)
 		end
 		entry.lookAt = now
 	end
+	if entry.since then
+		keep(entry, now)
+	end
 	if now >= entry.lookAt then
 		entry.lookAt = now + LOOK
 		Report.label(entry.gate)
@@ -244,7 +271,8 @@ function ArmGates.start()
 		local gate = ev.component
 		if gate and not entries[gate] then
 			-- its wires come a little later
-			entries[gate] = { gate = gate, lookAt = os.clock() + 0.1 }
+			local now = os.clock()
+			entries[gate] = { gate = gate, lookAt = now + 0.1, since = now }
 		end
 	end)
 end

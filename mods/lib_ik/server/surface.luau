@@ -3,7 +3,10 @@
 
 local Surface = {}
 
-export type Spot = { at: Vector3, normal: Vector3 }
+-- side is set on ground that is narrower than the robot stands: the way around the legs on the
+-- other side, for a foot that steps there. along is the way that it keeps from those, on the
+-- ground.
+export type Spot = { at: Vector3, normal: Vector3, side: Vector3?, along: Vector3? }
 
 -- how far around its body a robot of size 1 feels for surfaces
 local REACH = 210
@@ -85,8 +88,7 @@ function Surface.feel(
 end
 
 -- Where a foot can stand when it should be off to a side of the body: on what is in the way there,
--- on what is below, on the side of an edge that is behind it, or under it. Nil when all of that is
--- out of reach.
+-- or on what is below. Nil when both are out of reach.
 function Surface.place(at: Vector3, up: Vector3, off: Vector3, ride: number, size: number): Spot?
 	local far = off:Len()
 	if far < 1 then
@@ -97,11 +99,16 @@ function Surface.place(at: Vector3, up: Vector3, off: Vector3, ride: number, siz
 	if wall then
 		return wall
 	end
-	local over = at + off
-	local floor = Surface.cast(over, -up, ride + 70 * size)
-	if floor then
-		return floor
+	return Surface.cast(at + off, -up, ride + 70 * size)
+end
+
+-- Where it can stand when there is nothing: on the side of an edge that is behind it, or under it.
+function Surface.edge(at: Vector3, up: Vector3, off: Vector3, ride: number, size: number): Spot?
+	local far = off:Len()
+	if far < 1 then
+		return nil
 	end
+	local out, over = off / far, at + off
 	for _, deep in { ride + 14 * size, ride + 55 * size } do
 		local side = Surface.cast(over - up * deep, -out, far)
 		if side then
@@ -112,8 +119,15 @@ function Surface.place(at: Vector3, up: Vector3, off: Vector3, ride: number, siz
 end
 
 -- The same for a robot that can't climb, from where its body is now to where the foot should be: on
--- the ground there, or before the wall that is in the way.
-function Surface.ground(from: Vector3, to: Vector3, ride: number, size: number): Spot?
+-- the ground there, or before the wall that is in the way. shares are the parts of the way there
+-- that it looks at.
+function Surface.ground(
+	from: Vector3,
+	to: Vector3,
+	ride: number,
+	size: number,
+	shares: { number }
+): Spot?
 	local way = to - from
 	local far = way:Len()
 	if far < 1 then
@@ -125,13 +139,56 @@ function Surface.ground(from: Vector3, to: Vector3, ride: number, size: number):
 		return wall
 	end
 	local free = if wall then math.max(wall.at:Dist(from) - 12 * size, 0) else far
-	for _, share in { 1, 0.75, 0.5, 0.25 } do
+	for _, share in shares do
 		local floor = Surface.cast(from + out * (free * share), Vector3(0, 0, -1), ride + 70 * size)
 		if floor and floor.normal.z >= Surface.GENTLE then
 			return floor
 		end
 	end
 	return nil
+end
+
+-- Where a foot can stand on ground that is narrower than the robot stands, like a beam or a rope.
+-- line is the point above the middle line of the body, level with that, and aside is how far from
+-- there the foot would be. level is how far below that the other feet are. Feet from both sides
+-- keep this far apart along the ground: this one goes the way of along.
+function Surface.inward(
+	line: Vector3,
+	up: Vector3,
+	aside: Vector3,
+	along: Vector3,
+	level: number,
+	apart: number,
+	ride: number,
+	size: number
+): Spot?
+	local wide = aside:Len()
+	if wide < 1 then
+		return nil
+	end
+	local far, out = ride + 70 * size, aside / wide
+	local under = Surface.cast(line, -up, far)
+	if under then
+		level = (line - under.at):Dot(up)
+	end
+	-- the edge on its side, and a little farther in
+	local edge = Surface.cast(line + aside - up * (level + 2 * size), -out, wide * 2)
+	local at, inside = if under then 0 else nil, 0
+	if edge then
+		inside = (edge.at - line):Dot(out)
+		at = if under then math.max(inside - 5 * size, 0) else inside - 5 * size
+	end
+	if not at then
+		return nil
+	end
+	local on = math.sqrt(math.max(apart * apart - 4 * math.max(at, 0) ^ 2, 0)) / 2
+	local spot = Surface.cast(line + out * at + along * on, -up, far)
+		or under
+		or Surface.cast(line + out * (inside - size), -up, far)
+	if spot then
+		spot.side, spot.along = out * apart, along
+	end
+	return spot
 end
 
 -- How steeply a leg reaches up a wall that is close, from the least to the most.

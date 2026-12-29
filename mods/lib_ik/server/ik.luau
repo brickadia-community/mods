@@ -47,11 +47,13 @@ end
 
 -- The same for a leg that stands under its hip with its knee pointing ahead, like a person's: how
 -- the hip is turned, how far the knee bends, and how far the end of the leg is from the point.
-function Ik.under(to: Vector3, thigh: number, shin: number): (Quat, number, number)
+-- front is another way for the knee to point.
+function Ik.under(to: Vector3, thigh: number, shin: number, front: Vector3?): (Quat, number, number)
 	local far = to:Len()
 	local way = if far > 0.01 then to / far else Vector3(0, 0, -1)
 	-- the knee is on this side of the line from the hip to the foot
-	local ahead = Vector3(1, 0, 0) - way * way.x
+	local pole = front or Vector3(1, 0, 0)
+	local ahead = pole - way * way:Dot(pole)
 	-- a foot straight ahead has its knee above
 	ahead = if ahead:Len() > 0.05 then ahead:Normalized() else Vector3(0, 0, 1)
 	local d = math.clamp(far, math.abs(thigh - shin) + 0.5, thigh + shin - 0.5)

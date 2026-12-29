@@ -67,6 +67,8 @@ local GRAB, BELLY = 0.3, 0.35
 local DIP = 0.2
 -- the fastest that a hip turns to the side, in degrees a second
 local SWING = 700
+-- how quickly a leg starts and stops to curve inward, in times a second
+local CURVE = 6
 -- how hard the carrier is kept from turning
 local STILL = 1000
 -- how far a foot may be from where it rests while the body passes over it, as a share of the leg,
@@ -82,6 +84,12 @@ local LONGEST, STROLL, DEEP, EARLY = 10, 0.15, 0.12, 0.85
 local RUSH, WHIRL = 1800, 14
 -- how many times the usual speed its legs keep up with. Its feet slide along when it is faster
 local BRISK = 3
+-- The parts of the way to its place where a foot looks for ground when it can't climb: right there,
+-- and closer to the body. How far feet on something narrow keep apart, as a share of a leg.
+local HERE, NEARER = { 1 }, { 0.75, 0.5, 0.25 }
+local APART = 0.12
+-- how quickly its body gets above the middle of something narrow, in times a second
+local STEADIES = 4
 
 export type Foot = {
 	at: Vector3,
@@ -106,6 +114,10 @@ export type Foot = {
 	aim: Vector3?,
 	-- whether it came down since the last tick, from a step or a jump
 	landed: boolean?,
+	-- the way around the other legs when it steps on something narrow
+	side: Vector3?,
+	-- the way that it keeps from them on the ground
+	along: Vector3?,
 	-- set by its gate: how high it steps, 1 is usual, and how far it stays above the ground
 	high: number?,
 	over: number?,
@@ -286,6 +298,8 @@ function Walker.build(parts: Parts, kind: Shape.Kind, home: Vector3, yaw: number
 		homes = {} :: { number },
 		-- how far each is turned now
 		turns = {} :: { number },
+		-- how much each curves inward for something narrow, from 0 to 1
+		curves = {} :: { number },
 		extras = parts.extras or {},
 		seat = parts.seat or part(parts.body, Component.Seat),
 		home = home,
@@ -507,15 +521,143 @@ function Walker:place(i: number, at: Vector3, turned: Quat): (Surface.Spot, bool
 		local below = Surface.cast(at + off * 0.3, -up, ride * 3)
 		return braced, false, if below then below.at else at - up * ride
 	end
-	local spot = if self.climbs
-		then Surface.place(at, up, off, ride, self.kind.size)
-		else Surface.ground(
-			if self.leaping then at else self.at,
-			at + off,
-			ride,
-			self.kind.size
-		)
+	local size, climbs = self.kind.size, self.climbs
+	local from = if self.leaping then at else self.at
+	local spot = if climbs
+		then Surface.place(at, up, off, ride, size)
+		else Surface.ground(from, at + off, ride, size, HERE)
+	if spot and math.abs(rest.x) < 1 and self:crowded(i) then
+		spot = self:across(i, at + off, turned) or spot
+	end
+	if not spot then
+		-- with nothing on the other side too, it stands on something narrow
+		local aside = turned:Rotate(Vector3(0, rest.y, 0))
+		local other = Surface.cast(at + off - aside * 2, -up, ride + 70 * size)
+		if not other then
+			spot = self:inward(i, at + off - aside, turned)
+		end
+		spot = spot or self:across(i, at + off, turned)
+		if not spot and climbs then
+			spot = Surface.edge(at, up, off, ride, size)
+		elseif not spot then
+			spot = Surface.ground(from, at + off, ride, size, NEARER)
+		end
+		if not spot and other then
+			spot = self:inward(i, at + off - aside, turned)
+		end
+		spot = spot or self:across(i, at + off, turned, true)
+	end
 	return spot or { at = at + off * 0.7 - up * self.kind.ride, normal = up }, spot == nil
+end
+
+-- Where a foot can stand farther in, toward the middle line of the body. line is the point on that.
+function Walker:inward(i: number, line: Vector3, turned: Quat): Surface.Spot?
+	local kind = self.kind :: Shape.Kind
+	local up, y = turned:Up(), kind.legs[i].rest.y
+	local aside = turned:Rotate(Vector3(0, y, 0))
+	-- the left feet go a little ahead, and the right ones stay behind
+	local front = turned:Forward() * (if y < 0 then 1 else -1)
+	local level = (line - self:middle()):Dot(up)
+	local apart = (kind.thigh + kind.shin) * APART
+	local spot = Surface.inward(line, up, aside, front, level, apart, kind.ride, kind.size)
+	return if spot and (self.climbs or spot.normal.z >= Surface.GENTLE) then spot else nil
+end
+
+-- The same on something narrow that goes from one side of the body to the other, ahead of where the
+-- foot rests or behind that. Nil when the ground there is wider, unless any will do.
+function Walker:across(i: number, rests: Vector3, turned: Quat, any: boolean?): Surface.Spot?
+	local kind = self.kind :: Shape.Kind
+	local up, front, rest = turned:Up(), turned:Forward(), kind.legs[i].rest
+	local far = kind.ride + 70 * kind.size
+	local out = turned:Rotate(Vector3(0, if rest.y < 0 then -1 else 1, 0))
+	local apart = (kind.thigh + kind.shin) * APART
+	local middle = math.abs(rest.x) < 1
+	local long, close = self:long()
+	local line = rests - front * rest.x
+	if not middle then
+		line += out * (apart / 2)
+	elseif close then
+		-- closer than the others, whose feet would end up on its leg
+		line -= out * math.max(math.abs(rest.y) - close + apart * 2.25, 0)
+	end
+	local level = (line - self:middle()):Dot(up)
+	local ahead = front * (if middle then long else rest.x)
+	local wide = not any
+		and (
+			Surface.cast(line - ahead, -up, far)
+			or (middle and Surface.cast(line + ahead, -up, far))
+		)
+	if wide then
+		return nil
+	end
+	-- the front feet go a little farther out, and the rear ones stay closer
+	local along = if middle then Vector3(0, 0, 0) elseif rest.x > 0 then out else -out
+	local spot = Surface.inward(line, up, ahead, along, level, apart, kind.ride, kind.size)
+	if not spot or not (self.climbs or spot.normal.z >= Surface.GENTLE) then
+		return nil
+	end
+	if middle then
+		-- no other foot is in its way
+		spot.side, spot.along = front, nil
+	end
+	return spot
+end
+
+-- How far ahead of the middle its front feet rest, and how far to the side the closest of the front
+-- and rear ones do. Without any it is how far to the side the others rest, and nil.
+function Walker:long(): (number, number?)
+	local x, y, close = 0, 0, nil
+	for _, leg in self.kind.legs do
+		x, y = math.max(x, math.abs(leg.rest.x)), math.max(y, math.abs(leg.rest.y))
+		if math.abs(leg.rest.x) >= 1 then
+			close = math.min(close or math.huge, math.abs(leg.rest.y))
+		end
+	end
+	return if x < 1 then y else x, close
+end
+
+-- Whether the foot before or behind this one stands on something narrow that goes to the side.
+function Walker:crowded(i: number): boolean
+	local front, y = self.turned:Forward(), self.kind.legs[i].rest.y
+	for j, foot in self.feet do
+		if
+			j ~= i
+			and foot.side
+			and foot.along
+			and not foot.gone
+			and self.kind.legs[j].rest.y * y > 0
+			and math.abs(foot.side:Dot(front)) > foot.side:Len() * 0.7
+		then
+			return true
+		end
+	end
+	return false
+end
+
+-- Keeps a foot that steps on something narrow away from the ones that stand there: it goes ahead
+-- of them, or stays behind, whichever its place is.
+function Walker:beside(i: number, spot: Surface.Spot): Surface.Spot
+	if not spot.side or not spot.along then
+		return spot
+	end
+	local kind = self.kind :: Shape.Kind
+	local up, along = self.turned:Up(), spot.along
+	local space = spot.side:Len() * 0.5
+	for j, other in self.feet do
+		if j == i or other.gone or other.held or other.hangs then
+			continue
+		end
+		local off = spot.at - (if other.began then other.to else other.at)
+		if off:Len() < space then
+			local at = spot.at + along * (space - off:Dot(along))
+			local there = Surface.cast(at + up * kind.lift, -up, kind.lift * 2)
+			if there then
+				there.side, there.along = spot.side, along
+				return there
+			end
+		end
+	end
+	return spot
 end
 
 -- Follows an order of its own, but backs off and goes around when that gets it nowhere.
@@ -693,6 +835,54 @@ function Walker:hold(felt: Vector3?): Vector3?
 		self.near = felt
 	end
 	return self.near
+end
+
+-- How far to its side the middle of the feet is when all of them stand on something narrow, so that
+-- it stays on that, or else nil. When that goes from one side of the body to the other, how far
+-- ahead it is, and true.
+function Walker:balance(): (Vector3?, boolean)
+	local front = self.turned:Forward()
+	local across = nil
+	for _, foot in self.feet do
+		if not foot.gone and foot.side then
+			across = math.abs(foot.side:Dot(front)) > foot.side:Len() * 0.7
+			break
+		end
+	end
+	if across == nil then
+		return nil, false
+	end
+	for i, foot in self.feet do
+		if foot.gone then
+			continue
+		elseif foot.hangs then
+			return nil, false
+		elseif not foot.side then
+			-- one that rests beside the body may stand there anyway
+			if not across or math.abs(self.kind.legs[i].rest.x) >= 1 then
+				return nil, false
+			end
+		elseif (math.abs(foot.side:Dot(front)) > foot.side:Len() * 0.7) ~= across then
+			return nil, false
+		end
+	end
+	local way = if across then front else self.turned:Rotate(Vector3(0, 1, 0))
+	return way * (self:middle() - self.at):Dot(way), across
+end
+
+-- Whether it gets on something narrow, or off it: some of its feet are there, and the others stand
+-- on ground that isn't steep.
+function Walker:boards(): boolean
+	local some = false
+	for _, foot in self.feet do
+		if foot.gone then
+			continue
+		elseif foot.hangs or foot.normal.z < Surface.GENTLE then
+			return false
+		end
+		some = some or foot.side ~= nil
+	end
+	return some
 end
 
 -- The way out of the plane that the feet stand in, which is how a body on rough ground leans.
@@ -908,11 +1098,13 @@ function Walker:follow(now: number, moving: Vector3)
 		local aim = self:rest(i, at, turned)
 		if foot.aim and aim:Dist(foot.aim) > kind.stepAt * 0.25 then
 			local spot, hangs, base = self:place(i, at, turned)
+			spot = self:beside(i, spot)
 			-- it goes on from where it is
 			local s = t * t * (3 - 2 * t)
 			foot.from = (foot.from * (1 - s) + (foot.to - spot.at) * s) / (1 - s)
 			foot.to, foot.next, foot.hangs, foot.base = spot.at, spot.normal, hangs, base
-			foot.aim = aim
+			foot.aim, foot.side = aim, spot.side
+			foot.along = spot.along
 		end
 	end
 end
@@ -965,10 +1157,11 @@ function Walker:stepFew(
 	end
 	for i = 1, math.min(free, #late) do
 		local one = late[i]
-		local foot, spot = one.foot, one.spot
+		local foot, spot = one.foot, self:beside(one.leg, one.spot)
 		foot.hangs, foot.base, foot.seconds = one.hangs, one.base, seconds
 		foot.from, foot.to, foot.next, foot.began = foot.at, spot.at, spot.normal, now
-		foot.aim = self:rest(one.leg, at, turned)
+		foot.aim, foot.side = self:rest(one.leg, at, turned), spot.side
+		foot.along = spot.along
 	end
 end
 
@@ -1024,9 +1217,11 @@ function Walker:step(now: number, moving: Vector3)
 		then
 			local foot = self.feet[i]
 			local spot, hangs, base = self:place(i, at, turned)
+			spot = self:beside(i, spot)
 			foot.hangs, foot.base, foot.seconds = hangs, base, seconds
 			foot.from, foot.to, foot.next, foot.began = foot.at, spot.at, spot.normal, now
-			foot.aim = self:rest(i, at, turned)
+			foot.aim, foot.side = self:rest(i, at, turned), spot.side
+			foot.along = spot.along
 		end
 	end
 end
@@ -1046,7 +1241,9 @@ local function footAt(foot: Foot, now: number, kind: Shape.Kind): Vector3
 	if foot.normal:Dot(foot.next) < 0.7 then
 		lift += way:Len() * 0.25
 	end
-	return foot.from + way * s + out * (math.sin(t * math.pi) * lift * (foot.high or 1))
+	local swing = math.sin(t * math.pi)
+	local at = foot.from + way * s + out * (swing * lift * (foot.high or 1))
+	return if foot.side then at + foot.side * swing * swing else at
 end
 
 -- how low its body hangs when its legs can't carry it any more
@@ -1174,6 +1371,11 @@ function Walker:walk(now: number, dt: number)
 		return room(way, kind, self.low)
 	end, self.climbs)
 	local near = if self.climbs then self:hold(feel.near) else nil
+	local balance, across = self:balance()
+	if up.z >= Surface.GENTLE and (balance or self:boards()) then
+		-- what it feels at the sides of a beam, or behind it, would tip it over
+		feel.up, near = UP, nil
+	end
 	local lean = self:stance()
 		+ (if self.grounded then UP * 4 else (feel.up or (if self.climbs then up else UP)) * 1.5)
 	if self.grounded and self.sidle and self.face then
@@ -1220,6 +1422,9 @@ function Walker:walk(now: number, dt: number)
 		self.under, self.shove = height, feel.push
 	end
 	local rise = up * (height + kind.ride * (1 - low))
+	if balance and (if across then ahead else aside) == 0 then
+		moving += balance * STEADIES
+	end
 	self.at += (moving + self.kick) * dt + rise * ease + feel.push * (1 - math.exp(-dt * 14))
 	if near and near:Dist(self.at) > kind.hold then
 		self.at = near + (self.at - near):Normalized() * kind.hold
@@ -1477,6 +1682,53 @@ function Walker:slump(fell: number)
 		self.carrier.angularDamping = 1
 		self.own = self.carrier.transform.rotation:Inverse() * self.turned
 	end
+end
+
+-- Goes on where its body and its feet are now, when enough of them touch something. Returns whether
+-- they do.
+function Walker:stand(): boolean
+	local kind = self.kind :: Shape.Kind
+	local at = self:where()
+	local turned = (self.carrier.transform.rotation * self.front):Normalized()
+	local up = turned:Up()
+	if self.neck or self.carrier.frozen then
+		return false
+	end
+	local spots, touch, high = {}, 0, 0
+	for i, leg in self.legs do
+		-- from the knee on, a little farther than the leg goes
+		local knee = leg.knee.brick.jointTransform.position
+		local way = self:tip(i) - knee
+		local long = way:Len()
+		local spot = Surface.cast(knee, way / long, long + kind.lift * 1.5)
+		if spot then
+			spots[i] = spot
+			touch += 1
+			high += (at - spot.at):Dot(up)
+		end
+	end
+	-- more than half of the feet may be up in a step, but not on a wall
+	if touch < #self.legs / 2 then
+		local floor = self:below(kind.ride * 1.2)
+		if touch == 0 or not floor or up.z < Surface.GENTLE then
+			return false
+		end
+	end
+	local low = 1 - high / touch / kind.ride
+	if low > 1 - LOWEST * 0.7 or low < -0.4 then
+		return false
+	end
+	self.at, self.home, self.turned, self.low = at, at, turned, math.max(low, 0)
+	for i, foot in self.feet do
+		local spot, hangs, base = spots[i], false, nil
+		if not spot then
+			spot, hangs, base = self:place(i, at, turned)
+		end
+		foot.at, foot.normal, foot.hangs, foot.base = spot.at, spot.normal, hangs, base
+		foot.began, foot.held = nil, nil
+	end
+	self.sureFor, self.heldFor = -0.4, -0.4
+	return true
 end
 
 -- What is below it, or below a point beside it. One that lies on its belly is a little inside of
@@ -1901,6 +2153,17 @@ function Walker:pose(now: number, dt: number, before: Vector3)
 			yaw, lift, knee = Ik.leg(to, kind.thigh, kind.shin, self.homes[i])
 			self.turns[i] = toward(self.turns[i] or yaw, yaw, SWING * dt)
 			hip = Rotator(lift, self.turns[i], 0):Quat()
+			local curve =
+				toward(self.curves[i] or 0, if self.feet[i].side then 1 else 0, CURVE * dt)
+			self.curves[i] = curve
+			if curve > 0 then
+				-- its foot is below the body, or even on the other side, and the knee stays outside
+				local home = math.rad(self.homes[i])
+				local out = Vector3(math.cos(home), math.sin(home), 0)
+				local inward, bend = Ik.under(to, kind.thigh, kind.shin, out)
+				hip = hip:Slerp(inward, curve):Normalized()
+				knee += (bend - knee) * curve
+			end
 		end
 		local bend = Rotator(knee, 0, 0)
 		if not joints.gate then

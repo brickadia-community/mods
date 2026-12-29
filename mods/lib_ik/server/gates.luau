@@ -11,8 +11,11 @@ local Gates = {}
 local WALKER = assert(Content.Component.Get("lib_ik:walker"))
 local LEG = assert(Content.Component.Get("lib_ik:leg"))
 
--- how often a gate looks again at what is wired to it, in seconds
-local LOOK = 0.5
+-- how often a gate looks again at what is wired to it, and while it waits for joints to be at rest,
+-- in seconds
+local LOOK, WAIT = 0.5, 0.1
+-- how long a gate that was loaded or placed may look for joints that are bent, in seconds
+local FRESH = 2
 
 export type Entry = {
 	gate: any,
@@ -20,6 +23,11 @@ export type Entry = {
 	lookAt: number,
 	-- whether the robot has to be made again
 	again: boolean?,
+	-- since when it is there, until it kept its joints the way they were, and on which legs it did
+	since: number?,
+	kept: { [any]: boolean },
+	-- whether its robot goes on where it stood
+	stands: boolean?,
 	-- which way of the body was the front
 	yaw: number?,
 	-- whether Fix Leg Collision was on a tick ago, and when it last ran
@@ -109,13 +117,60 @@ local function joined(gate: any, body: any): (any?, any?, string?)
 	return nil, nil, "Put the knee joint on the half\nthat the hip joint holds."
 end
 
--- Notes how the parts of a leg sit on their joints when those aren't turned. Returns false while
--- the joints still move there.
-local function measure(gate: any, hip: any, knee: any, now: number): boolean
-	return Joints.measure(gate, {
+-- The joints of a leg, for measuring how its parts sit on them when those aren't turned.
+local function held(hip: any, knee: any): { Joints.Held }
+	return {
 		{ joint = hip, grid = hip.brick.jointTarget, rest = "HipRest", known = "Measured" },
 		{ joint = knee, grid = knee.brick.jointTarget, rest = "KneeRest", known = "Measured" },
-	}, now)
+	}
+end
+
+-- Tells the joints of a leg how to turn.
+local function tell(gate: any, hip: Rotator, knee: Rotator)
+	Report.set(gate, "Hip", hip)
+	Report.set(gate, "Knee", knee)
+end
+
+-- Keeps the legs of a gate that was loaded or placed the way they are, so that they don't fold
+-- until it has its robot.
+local function keep(entry: Entry, now: number)
+	local gate, kept = entry.gate, entry.kept
+	local missing = false
+	for _, g in legsOf(gate) do
+		if kept[g] then
+			continue
+		end
+		local hip, knee = joined(g, gate.brick.grid)
+		if not (hip and knee) then
+			missing = true
+			continue
+		end
+		if next(kept) == nil then
+			entry.lookAt = now + WAIT
+		end
+		kept[g] = true
+		if g.Measured then
+			entry.stands = true
+			local turns = Joints.keep(g, held(hip, knee), now)
+			tell(g, turns[1], turns[2])
+		else
+			Joints.watch(g, held(hip, knee), now)
+		end
+	end
+	if next(kept) and not missing or now - entry.since > FRESH then
+		entry.since, entry.kept = nil, {}
+	end
+end
+
+-- Lets go of legs that were kept, but don't get a robot.
+local function unkeep(entry: Entry)
+	if not entry.stands then
+		return
+	end
+	entry.stands = false
+	for _, g in legsOf(entry.gate) do
+		tell(g, ZERO, ZERO)
+	end
 end
 
 -- All that is to know about the leg of a Leg gate that is measured. front turns the ways of the
@@ -421,10 +476,15 @@ local function look(entry: Entry, now: number, add: (any, any) -> ())
 		Report.say(g, wrong or "")
 		if not (hip and knee) then
 			Joints.forget(g, now)
-		elseif measure(g, hip, knee, now) then
+		elseif Joints.measure(g, held(hip, knee), now) then
 			table.insert(ready, { gate = g, hip = hip, knee = knee })
 		else
 			waits = true
+		end
+	end
+	if not waits then
+		for _, g in legs do
+			Joints.free(g)
 		end
 	end
 	local chair = chairOf(gate)
@@ -449,9 +509,15 @@ local function look(entry: Entry, now: number, add: (any, any) -> ())
 	elseif gate.Enabled then
 		wrong = taken(entry, body) or ""
 	end
+	if waits then
+		entry.lookAt = now + WAIT
+	end
 	if wrong ~= "" or not gate.Enabled or waits then
 		if not (waits and walks) then
 			drop(entry)
+		end
+		if not waits then
+			unkeep(entry)
 		end
 		Report.say(gate, wrong)
 		return
@@ -472,10 +538,13 @@ local function look(entry: Entry, now: number, add: (any, any) -> ())
 	local ahead = (t.rotation * parts.front):Forward()
 	local home = t.position + t.rotation:Rotate(parts.middle)
 	local new = Walker.build(parts, kind, home, math.deg(math.atan2(ahead.y, ahead.x)))
-	-- it hangs until it finds the ground
-	new:slump(0)
-	-- one that was placed on a wall holds on to it
-	new.handled = true
+	-- one that was loaded goes on, and any other one hangs until it finds the ground
+	if not (entry.stands and new:stand()) then
+		new:slump(0)
+		-- one that was placed on a wall holds on to it
+		new.handled = true
+	end
+	entry.stands = false
 	entry.robot = new
 	add(new, parts.body)
 end
@@ -493,6 +562,16 @@ local function tickGate(entry: Entry, now: number, add: (any, any) -> ())
 		entry.fixed, entry.fixedAt = true, now
 		gate.FixCollision = false
 		fix(entry)
+	end
+	if entry.since then
+		keep(entry, now)
+	end
+	if entry.stands then
+		-- nothing holds the body up yet
+		gate.brick.grid.velocity = Vector3(0, 0, 0)
+		for _, g in legsOf(gate) do
+			Joints.halt(g)
+		end
 	end
 	if now >= entry.lookAt then
 		entry.lookAt = now + LOOK
@@ -527,7 +606,8 @@ function Gates.start()
 		local gate = ev.component
 		if gate and not entries[gate] then
 			-- its wires come a little later
-			entries[gate] = { gate = gate, lookAt = os.clock() + 0.1 }
+			local now = os.clock()
+			entries[gate] = { gate = gate, lookAt = now + 0.1, since = now, kept = {} }
 		end
 	end)
 end

@@ -45,6 +45,9 @@ Hold Space longer for a higher jump. Hold a direction while you jump to leap tha
 To climb, walk into a wall. Walkers also go around edges, such as over the top of a wall and down the other side. A
 jump goes away from the surface: outward from a wall, and down from a ceiling.
 
+Walkers can also cross beams and ropes that are narrower than they stand. They put their feet close together on the
+beam, and you steer to stay on it.
+
 To put a walker on a wall or ceiling, hold it close with the Manipulator and let go. It grabs the surface its belly
 faces, or the closest one.
 
