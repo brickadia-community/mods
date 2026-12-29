@@ -1,4 +1,4 @@
-// Writes the prefabs of the robots. Sizes are half sizes in grid units: 10 is a stud, 4 a plate.
+// Writes the prefabs of the robots and arms. Sizes are half sizes in grid units: 10 is a stud, 4 a plate.
 // Usage: node gen_assets.mjs <brs-js folder> <assets/prefabs folder>
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
@@ -11,12 +11,15 @@ if (!libDir || !outDir) {
 }
 const { World, brdb } = await import(pathToFileURL(resolve(libDir, 'dist/dist.mjs')).href);
 // The gates of this mod. Their inputs are all at their defaults, so the file has no data for them.
-const [WALKER, LEG] = ['lib_ik-walker', 'lib_ik-leg'];
-for (const type of [WALKER, LEG]) brdb.COMPONENT_TYPE_STRUCTS.set(type, 'None');
+const [WALKER, LEG, ARM] = ['lib_ik-walker', 'lib_ik-leg', 'lib_ik-arm'];
+for (const type of [WALKER, LEG, ARM]) brdb.COMPONENT_TYPE_STRUCTS.set(type, 'None');
 const SEAT = 'Component_Internal_Seat';
 const KEYS = 'Component_Internal_InputSplitter';
 const SPIN = 'BrickComponentType_Exec_Entity_SetAngularVelocity';
-// The two kinds of joints that the legs can have.
+const CLOCK = 'BrickComponentType_Clock';
+const PLACE = 'BrickComponentType_Exec_GetOwnTransform';
+const ROTATE = 'BrickComponentType_Expr_RotateVector';
+// The two kinds of joints that legs and arms can have.
 const SERVO = {
   asset: 'B_Joint_Ball_Servo',
   type: 'BrickComponentType_Internal_Joint_Ball_Servo',
@@ -36,8 +39,9 @@ const CUBE = 5;
 const AHEAD = { direction: 0, way: [1, 0, 0], turn: { X: -HALF, Y: 0, Z: -HALF, W: 0 } };
 const RIGHT = { direction: 2, way: [0, 1, 0], turn: { X: -0.5, Y: -0.5, Z: -0.5, W: 0.5 } };
 const LEFT = { direction: 3, way: [0, -1, 0], turn: { X: 0.5, Y: -0.5, Z: 0.5, W: 0.5 } };
+const ABOVE = { direction: 4, way: [0, 0, 1], turn: { X: 0, Y: 0, Z: 0, W: 1 } };
 mkdirSync(outDir, { recursive: true });
-// What keeps a robot from walking, in red over its gate. server/gates.luau puts the same on other gates.
+// What is wrong with a robot or an arm, in red over its gate. server/gates.luau puts the same on other gates.
 const FONTS = [{ type: 'BrickFontDescriptor', name: 'RobotoMono' }];
 const ERRORS = {
   type: 'Component_TextDisplay',
@@ -87,7 +91,7 @@ const less = (b, a) => {
   };
 };
 
-class Robot {
+class Parts {
   constructor(material) {
     this.material = material;
     this.w = new World();
@@ -146,6 +150,12 @@ class Robot {
       collision: { player: false, weapon: false, interaction: false, physics: true },
     });
   }
+  wire(from, type, port, to, toType, toPort) {
+    this.w.addWire(
+      { brick: from, component_type: type, port },
+      { brick: to, component_type: toType, port: toPort }
+    );
+  }
   // A ball joint that faces a way, with its ball at a point of a grid, and the new grid that it holds, which starts
   // at the ball with a cube with studs on all sides, for a Socket or anything else to go on. The game takes the Sockets
   // themselves away once a joint is attached. turned is how that stands in the world, and turn is how it stands on the first grid.
@@ -175,8 +185,8 @@ class Robot {
 // moved up by raise.
 const TOP = 36;
 const raise = ride => (ride - TOP) / 2;
-const bounds = ([x, y], ride) => {
-  const pivot = { center: { x: 0, y: 0, z: 0 }, halfExtent: { x, y, z: (TOP + ride) / 2 } };
+const bounds = (x, y, z) => {
+  const pivot = { center: { x: 0, y: 0, z: 0 }, halfExtent: { x, y, z } };
   return {
     pivots: {
       bottomStudsPivot: pivot,
@@ -195,8 +205,8 @@ const bounds = ([x, y], ride) => {
     bIsMicrochipPrefab: false,
   };
 };
-const save = (robot, prefab, file, name) => {
-  const bytes = robot.w.toBrz({ bundle: { name }, prefab, externalAssets: FONTS });
+const save = (parts, prefab, file, name) => {
+  const bytes = parts.w.toBrz({ bundle: { name }, prefab, externalAssets: FONTS });
   writeFileSync(join(outDir, file), bytes);
   console.log(`${file} ${bytes.length}`);
 };
@@ -209,12 +219,7 @@ const TUBE = 4;
 // where it starts, after the cube
 const START = 2 * CUBE;
 const build = ({ half, seat, thigh, shin, hips, gates, front, ride, upright }, kind, file, name) => {
-  const p = new Robot('BMC_Plastic');
-  const wire = (from, type, port, to, toType, toPort) =>
-    p.w.addWire(
-      { brick: from, component_type: type, port },
-      { brick: to, component_type: toType, port: toPort }
-    );
+  const p = new Parts('BMC_Plastic');
   const gate = (at, size, asset, types, rotation = 0) =>
     p.box(body, [...at, 16], [...size, 2], GRAY, {
       asset,
@@ -234,8 +239,8 @@ const build = ({ half, seat, thigh, shin, hips, gates, front, ride, upright }, k
   // side by side before the chair, the wires going to the right
   const pressed = gate([front, -5], [5, 5], 'B_1x1_Gate_SeatControlSplitter', [KEYS]);
   const walker = gate([front, 5], [8, 5], 'lib_ik:walker_gate', [WALKER, SPIN, ERRORS]);
-  wire(walker, WALKER, 'Error', walker, ERRORS.type, 'Text');
-  wire(chair, SEAT, 'SittingCharacter', pressed, KEYS, 'Character');
+  p.wire(walker, WALKER, 'Error', walker, ERRORS.type, 'Text');
+  p.wire(chair, SEAT, 'SittingCharacter', pressed, KEYS, 'Character');
   for (const [from, to] of [
     ['InputForward', 'Forward'],
     ['InputRoll', 'Strafe'],
@@ -245,7 +250,7 @@ const build = ({ half, seat, thigh, shin, hips, gates, front, ride, upright }, k
     ['InputUp', 'Up'],
     ['bPressedC', 'Sprint'],
   ])
-    wire(pressed, KEYS, from, walker, WALKER, to);
+    p.wire(pressed, KEYS, from, walker, WALKER, to);
   const wide = [0, 1].map(k => Math.max(...hips.map(hip => Math.abs(hip[k]))));
   hips.forEach(([x, y], i) => {
     // away from the body, the way that its foot is when it stands
@@ -271,11 +276,11 @@ const build = ({ half, seat, thigh, shin, hips, gates, front, ride, upright }, k
     p.roll(lower, 'x', [(shin + START) / 2, 0, 0], TUBE, (shin - START) / 2, GRAY);
     // its outputs face out
     const leg = gate(gates[i], [5, 5], 'lib_ik:leg_gate', [LEG], y > 0 ? 0 : 2);
-    wire(walker, WALKER, 'Legs', leg, LEG, 'Walker');
-    wire(leg, LEG, 'Hip', hip, kind.type, 'TargetRotation');
-    wire(leg, LEG, 'Knee', knee, kind.type, 'TargetRotation');
+    p.wire(walker, WALKER, 'Legs', leg, LEG, 'Walker');
+    p.wire(leg, LEG, 'Hip', hip, kind.type, 'TargetRotation');
+    p.wire(leg, LEG, 'Knee', knee, kind.type, 'TargetRotation');
   });
-  save(p, bounds(half, ride), file, name);
+  save(p, bounds(...half, (TOP + ride) / 2), file, name);
 };
 const plain = (shape, file, name) => {
   build(shape, SERVO, `${file}.brz`, name);
@@ -324,3 +329,68 @@ plain(
   'biped',
   'IK Walker - 2 Legs'
 );
+
+// A plain gray arm on a base that doesn't move, for others to build on, and a loose block that its hand goes to: a clock
+// asks a gate on the block where that is and how it is turned. The arm is built from the front of its base to the back,
+// with its shoulder on a post and the gates behind that.
+const REACH = { upper: 60, lower: 50, hand: 20 };
+// half of what the arm and its base take from the ground to the shoulder, which the prefab is placed by
+const RAISED = 24;
+// how far up each part points as it was attached, in degrees
+const BENT = { upper: 65, lower: -15, hand: -60 };
+const BLOCK = 80;
+const arm = (kind, file, name) => {
+  const p = new Parts('BMC_Plastic');
+  const solid = { player: true, weapon: true, interaction: true, physics: true };
+  const gate = (grid, at, asset, types) =>
+    p.box(grid, at, [5, 5, 2], GRAY, {
+      asset,
+      collision: solid,
+      components: types.map(type => (typeof type === 'string' ? { type, data: {} } : type)),
+    });
+  p.box(undefined, [0, 0, 6 - RAISED], [20, 15, 6], GRAY, { asset: 'PB_DefaultBrick', collision: solid });
+  const top = 14 - RAISED;
+  p.roll(undefined, 'z', [0, 0, 26 - RAISED], TUBE, 14, GRAY);
+  // side by side, the wires going to the right
+  const clock = gate(undefined, [-15, -10, top], 'B_1x1_Gate_Clock', [
+    { type: CLOCK, data: { bEnabled: true, IntervalSeconds: 0.05 } },
+  ]);
+  const rotate = gate(undefined, [-15, 0, top], 'B_1x1_Gate_Expr_RotateVector', [
+    { type: ROTATE, data: { Vector: { X: 0, Y: 0, Z: 1 } } },
+  ]);
+  const ik = gate(undefined, [-15, 10, top], 'lib_ik:arm_gate', [ARM, ERRORS]);
+  p.wire(ik, ARM, 'Error', ik, ERRORS.type, 'Text');
+
+  const turns = Object.fromEntries(Object.entries(BENT).map(([k, up]) => [k, both(0, (-up * Math.PI) / 180)]));
+  const on = (at, part) => {
+    const up = (BENT[part] * Math.PI) / 180;
+    return [at[0] + REACH[part] * Math.cos(up), 0, at[2] + REACH[part] * Math.sin(up)];
+  };
+  const bend = (from, to) => both(0, ((BENT[from] - BENT[to]) * Math.PI) / 180);
+  const tube = (grid, end) => p.roll(grid, 'x', [(end + START) / 2, 0, 0], TUBE, (end - START) / 2, GRAY);
+  const shoulderAt = [0, 0, 46 - RAISED];
+  const upper = p.hold(undefined, kind, ABOVE, shoulderAt, shoulderAt, turns.upper, turns.upper, solid);
+  const shoulder = p.joint;
+  tube(upper, REACH.upper - BALL - 4);
+  const elbowAt = on(shoulderAt, 'upper');
+  const lower = p.hold(upper, kind, AHEAD, [REACH.upper, 0, 0], elbowAt, turns.lower, bend('upper', 'lower'), LIMB);
+  const elbow = p.joint;
+  tube(lower, REACH.lower - BALL - 4);
+  const wristAt = on(elbowAt, 'lower');
+  const hand = p.hold(lower, kind, AHEAD, [REACH.lower, 0, 0], wristAt, turns.hand, bend('lower', 'hand'), LIMB);
+  const wrist = p.joint;
+  tube(hand, REACH.hand);
+  for (const [port, joint] of [['Shoulder', shoulder], ['Elbow', elbow], ['Wrist', wrist]])
+    p.wire(ik, ARM, port, joint, kind.type, 'TargetRotation');
+
+  const block = p.w.addBrickGrid({ location: { X: BLOCK, Y: 0, Z: 6 - RAISED } });
+  p.box(block, [0, 0, 0], [10, 10, 6], GRAY, { asset: 'PB_DefaultBrick', collision: solid });
+  const place = gate(block, [0, 0, 8], 'B_1x1_Gate_Exec_GetOwnTransform', [PLACE]);
+  p.wire(clock, CLOCK, 'Pulse', place, PLACE, 'Exec');
+  p.wire(place, PLACE, 'Location', ik, ARM, 'Goal');
+  p.wire(place, PLACE, 'Rotation', rotate, ROTATE, 'Rotation');
+  p.wire(rotate, ROTATE, 'Output', ik, ARM, 'GoalNormal');
+  save(p, bounds(20, 15, RAISED), file, name);
+};
+arm(SERVO, 'arm.brz', 'IK Arm');
+arm(RIGID, 'arm_rigid.brz', 'IK Arm (Rigid)');

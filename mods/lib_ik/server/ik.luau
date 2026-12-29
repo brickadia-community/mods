@@ -1,5 +1,5 @@
 --!nonstrict
--- The angles that put the end of a leg at a point.
+-- The angles that put the end of a leg, or the hand of an arm, at a point.
 
 local Ik = {}
 
@@ -37,6 +37,14 @@ function Ik.leg(
 	return home + math.deg(turn), math.deg(way + lift), math.deg(knee) - 180, off
 end
 
+-- The turn that points X along a direction and Z over it. The two are square to each other.
+function Ik.aim(along: Vector3, over: Vector3): Quat
+	local turn = Quat.FromTo(Vector3(1, 0, 0), along)
+	local up = turn:Rotate(Vector3(0, 0, 1))
+	local roll = math.atan2(over:Dot(along:Cross(up)), over:Dot(up))
+	return (Quat.FromAxisAngle(along, roll) * turn):Normalized()
+end
+
 -- The same for a leg that stands under its hip with its knee pointing ahead, like a person's: how
 -- the hip is turned, how far the knee bends, and how far the end of the leg is from the point.
 function Ik.under(to: Vector3, thigh: number, shin: number): (Quat, number, number)
@@ -51,11 +59,55 @@ function Ik.under(to: Vector3, thigh: number, shin: number): (Quat, number, numb
 	local knee = math.acos((thigh * thigh + shin * shin - d * d) / (2 * thigh * shin))
 	local along = way * math.cos(lift) + ahead * math.sin(lift)
 	local over = ahead * math.cos(lift) - way * math.sin(lift)
-	local turn = Quat.FromTo(Vector3(1, 0, 0), along)
-	local up = turn:Rotate(Vector3(0, 0, 1))
-	local roll = math.atan2(over:Dot(along:Cross(up)), over:Dot(up))
-	turn = (Quat.FromAxisAngle(along, roll) * turn):Normalized()
-	return turn, math.deg(knee) - 180, math.abs(far - d)
+	return Ik.aim(along, over), math.deg(knee) - 180, math.abs(far - d)
+end
+
+-- Tilts the hand of an arm just as far as it has to, so that the arm can get to its wrist. to is
+-- where the hand goes from the shoulder, hand which way it should point, long how long it is, and
+-- near and far how close to the shoulder and how far from it the wrist can be. over breaks the tie
+-- when the hand points straight at the shoulder or away from it.
+function Ik.tilt(
+	to: Vector3,
+	hand: Vector3,
+	long: number,
+	near: number,
+	far: number,
+	over: Vector3
+): Vector3
+	local d = to:Len()
+	if d < 0.01 or long < 0.01 then
+		return hand
+	end
+	local way = to / d
+	local is = hand:Dot(way)
+	-- how much of the hand has to go the same way as the line to the goal
+	local least = (d * d + long * long - far * far) / (2 * d * long)
+	local most = (d * d + long * long - near * near) / (2 * d * long)
+	local should = math.clamp(math.clamp(is, math.min(least, most), most), -1, 1)
+	if should == is then
+		return hand
+	end
+	local aside = hand - way * is
+	if aside:Len() < 1e-4 then
+		aside = over - way * over:Dot(way)
+	end
+	if aside:Len() < 1e-4 then
+		aside = way:Cross(Vector3(way.y, way.z, -way.x))
+	end
+	return way * should + aside:Normalized() * math.sqrt(1 - should * should)
+end
+
+-- Whether two legs cross each other, seen from above, from the places of their hips and feet.
+function Ik.cross(hip: Vector3, foot: Vector2, hip2: Vector3, foot2: Vector2): boolean
+	local function side(ax: number, ay: number, bx: number, by: number, x: number, y: number)
+		return (bx - ax) * (y - ay) - (by - ay) * (x - ax)
+	end
+	return side(hip.x, hip.y, foot.x, foot.y, hip2.x, hip2.y)
+				* side(hip.x, hip.y, foot.x, foot.y, foot2.x, foot2.y)
+			< 0
+		and side(hip2.x, hip2.y, foot2.x, foot2.y, hip.x, hip.y)
+				* side(hip2.x, hip2.y, foot2.x, foot2.y, foot.x, foot.y)
+			< 0
 end
 
 return Ik

@@ -9,6 +9,8 @@
 -- hidden brick, and all of its joints are rigid.
 
 local Ik = require("./ik")
+local Joints = require("./joints")
+local Report = require("./report")
 local Shape = require("./shape")
 local Surface = require("./surface")
 
@@ -30,6 +32,10 @@ local TILT, SPRINT = 25, 1.6
 -- for whoever drives: how many degrees a second the mouse tilts it, how much faster the mouse and
 -- the keys turn it than it turns on its own, and how far down it crouches
 local AIM, QUICK, STEER, DUCK = 110, 2.6, 1.6, 0.4
+-- how low it can crouch, as a share of its height, and the same for one that stands upright. How
+-- far its bricks then stay off the ground, in units, and how high its knees do, as a share of the
+-- leg
+local LOWEST, SQUAT, CLEAR, KNEES = 0.3, 0.5, 5, 0.25
 -- how quickly the nose goes back to level when it isn't kept, and how quickly the body shifts
 local LEVEL, SHIFT = 3, 6
 -- how much of a leg's length its gate may use
@@ -67,9 +73,13 @@ local STILL = 1000
 -- and the same for one that stands upright, and how quick a step can be, as a share of what is
 -- usual
 local SPREAD, STRIDE, HURRIED = 0.22, 0.35, 0.4
--- For loose joints: the share of the way to its place that a part goes in a tick, and the most that
--- it speeds up for that, in units and in radians a second
-local FOLLOW, PULL, WHIRL = 0.3, 900, 14
+-- the longest steps that can be set. From twice the usual on they go as far as the legs reach: from
+-- which share of its speed on it takes them, how far one that stands upright goes down for them,
+-- and which share of the way a foot goes before it steps
+local LONGEST, STROLL, DEEP, EARLY = 10, 0.15, 0.12, 0.85
+-- how fast a part goes at most on its way, in units a second, and how fast the body turns, in
+-- radians a second
+local RUSH, WHIRL = 1800, 14
 -- how many times the usual speed its legs keep up with. Its feet slide along when it is faster
 local BRISK = 3
 
@@ -92,6 +102,10 @@ export type Foot = {
 	quick: number,
 	-- whether the robot lost that leg
 	gone: boolean?,
+	-- where a long step would end on flat ground
+	aim: Vector3?,
+	-- whether it came down since the last tick, from a step or a jump
+	landed: boolean?,
 	-- set by its gate: how high it steps, 1 is usual, and how far it stays above the ground
 	high: number?,
 	over: number?,
@@ -111,6 +125,8 @@ export type Leap = {
 	yaw: number,
 	-- how it is turned when it lands
 	want: Quat?,
+	-- whether it only gets up, or grabs what it was held against
+	rises: boolean?,
 	-- how low it is when it lands, and how fast it goes on then
 	dip: number,
 	speed: Vector2,
@@ -290,6 +306,8 @@ function Walker.build(parts: Parts, kind: Shape.Kind, home: Vector3, yaw: number
 		side = 1,
 		-- the group of legs that stepped last
 		last = 2,
+		-- set by a script: what is called with the number of a leg when its foot comes down
+		stepped = nil :: ((number) -> ())?,
 		-- set by a script to drive it: forward, to the right, and turning right, each from -1 to 1
 		order = nil :: { ahead: number, aside: number, turn: number }?,
 		-- set by a script to send it somewhere: it goes as near as the surface that it is on lets
@@ -306,11 +324,13 @@ function Walker.build(parts: Parts, kind: Shape.Kind, home: Vector3, yaw: number
 		grounded = false,
 		-- set by a script, unless a gate runs it: whether it goes up walls and along ceilings
 		climbs = true,
-		-- set by a script to crouch: the share of its height that it goes down by, 0.4 at most, or
-		-- below 0 to stand taller
+		-- set by a script to crouch: the share of its height that it goes down by, or below 0 to
+		-- stand taller
 		crouch = 0,
 		-- how far down it is now
 		low = 0,
+		-- how far down it goes for long steps
+		deep = 0,
 		leaping = nil :: Leap?,
 		-- set by a script, unless a gate runs it: how long its steps are, 1 is usual, and the most
 		-- legs that step at once, or 0 for half of them
@@ -517,6 +537,32 @@ function Walker:way(now: number, ahead: number, turn: number): (number, number, 
 	return ahead, 0, turn
 end
 
+-- A setting between two numbers, or the usual one when it isn't a number.
+local function within(value: number, least: number, most: number, usual: number): number
+	return if value == value then math.clamp(value, least, most) else usual
+end
+
+-- How low it can crouch without touching the ground, as a share of its height.
+function Walker:lowest(): number
+	local kind = self.kind :: Shape.Kind
+	local bounds, up = self.carrier.localBounds, self.front:Rotate(UP)
+	local e = bounds.extent
+	local under = (self.core - bounds.center):Dot(up)
+		+ math.abs(e.x * up.x)
+		+ math.abs(e.y * up.y)
+		+ math.abs(e.z * up.z)
+	local least = math.max((under + CLEAR) / kind.ride, if kind.upright then SQUAT else LOWEST)
+	if kind.upright then
+		-- how high its hips have to be for that, since the knee is where the two halves meet
+		local knees = KNEES * (kind.thigh + kind.shin)
+		local square = knees ^ 2 + kind.thigh ^ 2 - kind.shin ^ 2
+		if square > 0 then
+			least = math.max(least, (knees + math.sqrt(square) - kind.legs[1].hip.z) / kind.ride)
+		end
+	end
+	return math.min(least, 1 - DUCK)
+end
+
 -- Follows its Walker gate.
 function Walker:drive(gate: any, dt: number): (number, number, number)
 	-- the mouse only tells how fast it moves, so the nose stays where it was left
@@ -529,7 +575,9 @@ function Walker:drive(gate: any, dt: number): (number, number, number)
 	if not gate.CanJump then
 		self.charge = 0
 	end
-	self.crouch = if gate.Up < -0.5 and gate.CanCrouch then DUCK else self.charge * DUCK
+	self.crouch = if gate.Up < -0.5 and gate.CanCrouch
+		then 1 - within(gate.CrouchHeight, self:lowest(), 1, 1 - DUCK)
+		else self.charge * DUCK
 	if gate.Up > 0.5 and gate.CanJump then
 		-- the longer it is held, the lower it crouches, and the higher it jumps
 		self.charge = math.min(self.charge + dt / CHARGE, 1)
@@ -702,31 +750,184 @@ function Walker:fastest(): (number, number)
 	return reach * 2 / ((turns - 1) * kind.stepSeconds * HURRIED), out
 end
 
--- How long a step takes now, how far ahead of the body it goes, in seconds, and the most feet that
--- go at once when that is less than half of them.
-function Walker:rhythm(): (number, number, number?)
+-- How long its steps are now. One that stands still has no use for very long ones.
+function Walker:strides(): number
+	if self.stride <= 2 then
+		return self.stride
+	end
+	local kind = self.kind :: Shape.Kind
+	local going = math.max(self.speed:Len() / kind.speed, math.abs(self.spin) / kind.turn)
+	return 2 + (math.min(self.stride, LONGEST) - 2) * math.min(going / STROLL, 1)
+end
+
+-- How far down it is now, as a share of its height.
+function Walker:down(): number
+	return self.low + self.deep * math.clamp(1 - self.low / DUCK, 0, 1)
+end
+
+-- How long its feet can stay where they are while the body goes on, from the middle of that time in
+-- seconds, before a leg is straight or crosses another one. Also how fast the fastest foot goes
+-- below it.
+function Walker:stretch(): (number, number)
+	local kind = self.kind :: Shape.Kind
+	local long = (kind.thigh + kind.shin) * STRAIGHT
+	local spin = math.rad(self.spin)
+	local longest, fastest = math.huge, 0
+	local ways: { [number]: Vector2 } = {}
+	for i, leg in kind.legs do
+		if self.feet[i].gone or self.feet[i].held then
+			continue
+		end
+		local way = self.speed + Vector2(-leg.rest.y, leg.rest.x) * spin
+		local out = leg.rest - Vector2(leg.hip.x, leg.hip.y)
+		local high = kind.ride * (1 - self:down()) + leg.hip.z - (self.feet[i].over or 0)
+		local a, b = math.max(way:Dot(way), 1), math.abs(out:Dot(way))
+		local c = math.min(out:Dot(out) - (long * long - high * high), 0)
+		longest = math.min(longest, (math.sqrt(b * b - a * c) - b) / a)
+		fastest = math.max(fastest, way:Len())
+		ways[i] = way
+	end
+	for i, way in ways do
+		for k, other in ways do
+			local one, two = kind.legs[i], kind.legs[k]
+			if i == k or one.group == two.group then
+				continue
+			end
+			-- one is as far ahead as it gets while the other one is as far behind
+			for _ = 1, 6 do
+				local room = longest * 1.1
+				if
+					not Ik.cross(one.hip, one.rest + way * room, two.hip, two.rest - other * room)
+				then
+					break
+				end
+				longest *= 0.88
+			end
+		end
+	end
+	return longest, fastest
+end
+
+-- How long the feet that stand can wait, in seconds, when no more than most step at once after the
+-- ones that are lifted now.
+function Walker:spare(most: number?, lifted: { [Foot]: boolean }): number
+	local kind = self.kind :: Shape.Kind
+	local longest = self:stretch()
+	local spin = math.rad(self.spin)
+	local left: { number } = {}
+	for i, leg in kind.legs do
+		local foot = self.feet[i]
+		if foot.began or foot.held or foot.gone or lifted[foot] then
+			continue
+		end
+		local way = self.speed + Vector2(-leg.rest.y, leg.rest.x) * spin
+		local own = self.turned:Unrotate(foot.at - self.at)
+		local off = Vector2(own.x, own.y) - leg.rest
+		table.insert(left, off:Dot(way) / math.max(way:Dot(way), 1) + longest)
+	end
+	table.sort(left)
+	local least = math.huge
+	for i, one in left do
+		least = math.min(least, one / math.ceil(i / (most or #left)))
+	end
+	return least
+end
+
+-- How long a step takes now, in seconds, how far ahead of the body it goes, as a share of that, how
+-- far a foot is from its place before it takes one, and the most feet that go at once when that is
+-- less than half of them.
+function Walker:rhythm(): (number, number, number, number?)
 	local kind = self.kind :: Shape.Kind
 	local turns, most = self:turnsOf()
 	-- quicker steps for a quick turn
 	local hurry = math.max(math.min(self.pace, BRISK), math.abs(self.spin) / kind.turn * 0.65)
-	local seconds = kind.stepSeconds * self.stride / hurry
-	if most or self.stride > 1 then
+	local stride = self:strides()
+	local seconds = kind.stepSeconds * stride / hurry
+	local stepAt = kind.stepAt * stride
+	if most or stride > 1 then
 		local _, out = self:fastest()
 		local fast = math.min(self.speed:Len(), kind.speed * BRISK)
 			+ math.rad(math.abs(self.spin)) * out
 		local reach = (kind.thigh + kind.shin) * (if kind.upright then STRIDE else SPREAD)
 		local longest = reach * 2 / ((turns - 1) * math.max(fast, 1))
+		if stride > 2 then
+			-- as far as the legs really get
+			local stretch, foot = self:stretch()
+			local far = math.max(stretch * 2 / (turns - 1), longest)
+			longest += (far - longest) * math.min(self.stride - 2, 1)
+			stepAt = math.max(
+				math.min(stepAt, longest * (turns - 1) / 2 * foot * EARLY),
+				kind.stepAt * 2 * EARLY
+			)
+		end
 		seconds = math.max(math.min(seconds, longest), kind.stepSeconds * HURRIED)
 	end
 	-- where the body will be in the middle of the time that the foot stands there
-	return seconds, seconds * (turns + 1) / 2, most
+	return seconds, (turns + 1) / 2, stepAt, most
+end
+
+-- A step that takes no longer than the feet that stand can wait.
+function Walker:hasten(seconds: number, most: number?, lifted: { [Foot]: boolean }): number
+	local least = self.kind.stepSeconds * HURRIED
+	return math.max(math.min(seconds, self:spare(most, lifted)), least)
+end
+
+-- Where the body will be in some seconds, and how it will be turned.
+function Walker:soon(moving: Vector3, seconds: number): (Vector3, Quat)
+	local turn = Quat.FromAxisAngle(self.turned:Up(), math.rad(self.spin * seconds))
+	return self.at + moving * seconds, turn * self.turned
+end
+
+-- Where a foot would rest under a body, level with it.
+function Walker:rest(i: number, at: Vector3, turned: Quat): Vector3
+	local rest = (self.kind :: Shape.Kind).legs[i].rest
+	return at + turned:Rotate(Vector3(rest.x, rest.y, 0))
+end
+
+-- Keeps the long steps that are under way with a body that got faster or slower since they began.
+function Walker:follow(now: number, moving: Vector3)
+	if self.stride <= 2 then
+		return
+	end
+	local kind = self.kind :: Shape.Kind
+	local usual, ahead, _, most = self:rhythm()
+	local spare = self:spare(most, {})
+	for i, foot in self.feet do
+		if not foot.began or foot.held or foot.gone then
+			continue
+		end
+		local t = math.clamp((now - foot.began) / foot.seconds, 0, 1)
+		if t > 0.8 then
+			continue
+		end
+		local seconds = math.max(math.min(usual, spare / (1 - t)), kind.stepSeconds * HURRIED)
+		if seconds < foot.seconds then
+			foot.seconds, foot.began = seconds, now - t * seconds
+		end
+		local at, turned = self:soon(moving, (ahead - t) * foot.seconds)
+		local aim = self:rest(i, at, turned)
+		if foot.aim and aim:Dist(foot.aim) > kind.stepAt * 0.25 then
+			local spot, hangs, base = self:place(i, at, turned)
+			-- it goes on from where it is
+			local s = t * t * (3 - 2 * t)
+			foot.from = (foot.from * (1 - s) + (foot.to - spot.at) * s) / (1 - s)
+			foot.to, foot.next, foot.hangs, foot.base = spot.at, spot.normal, hangs, base
+			foot.aim = aim
+		end
+	end
 end
 
 -- Starts steps for the feet that are the farthest behind, so that no more than most go at once.
-function Walker:stepFew(now: number, moving: Vector3, seconds: number, ahead: number, most: number)
+function Walker:stepFew(
+	now: number,
+	moving: Vector3,
+	seconds: number,
+	ahead: number,
+	stepAt: number,
+	most: number
+)
 	local up = self.turned:Up()
-	local at = self.at + moving * ahead
-	local turned = Quat.FromAxisAngle(up, math.rad(self.spin * ahead)) * self.turned
+	local at, turned = self:soon(moving, seconds * ahead)
 	local free = most
 	for _, foot in self.feet do
 		if foot.began then
@@ -745,32 +946,39 @@ function Walker:stepFew(now: number, moving: Vector3, seconds: number, ahead: nu
 		local spot, hangs, base = self:place(i, at, turned)
 		local off = spot.at - foot.at
 		off -= up * (off:Dot(up) * 0.7)
-		if off:Len() >= self.kind.stepAt * self.stride then
+		if off:Len() >= stepAt then
 			table.insert(
 				late,
-				{ foot = foot, off = off:Len(), spot = spot, hangs = hangs, base = base }
+				{ leg = i, foot = foot, off = off:Len(), spot = spot, hangs = hangs, base = base }
 			)
 		end
 	end
 	table.sort(late, function(a, b)
 		return a.off > b.off
 	end)
+	if self.stride > 2 then
+		local lifted = {}
+		for i = 1, math.min(free, #late) do
+			lifted[late[i].foot] = true
+		end
+		seconds = self:hasten(seconds, most, lifted)
+	end
 	for i = 1, math.min(free, #late) do
 		local one = late[i]
 		local foot, spot = one.foot, one.spot
 		foot.hangs, foot.base, foot.seconds = one.hangs, one.base, seconds
 		foot.from, foot.to, foot.next, foot.began = foot.at, spot.at, spot.normal, now
+		foot.aim = self:rest(one.leg, at, turned)
 	end
 end
 
 -- Starts a step for the group of legs that is the farthest from where it should stand.
 function Walker:step(now: number, moving: Vector3)
-	local seconds, ahead, most = self:rhythm()
+	local seconds, ahead, stepAt, most = self:rhythm()
 	if most then
-		self:stepFew(now, moving, seconds, ahead, most)
+		self:stepFew(now, moving, seconds, ahead, stepAt, most)
 		return
 	end
-	local stepAt = self.kind.stepAt * self.stride
 	for _, foot in self.feet do
 		if foot.began then
 			return
@@ -799,8 +1007,14 @@ function Walker:step(now: number, moving: Vector3)
 	self.last = group
 	-- with nothing else to stand on, they step one at a time
 	local only = if standing[3 - group] == 0 then worst[group] else nil
-	local at = self.at + moving * ahead
-	local turned = Quat.FromAxisAngle(up, math.rad(self.spin * ahead)) * self.turned
+	if self.stride > 2 and not only then
+		local lifted = {}
+		for i, leg in self.kind.legs do
+			lifted[self.feet[i]] = leg.group == group
+		end
+		seconds = self:hasten(seconds, nil, lifted)
+	end
+	local at, turned = self:soon(moving, seconds * ahead)
 	for i, leg in self.kind.legs do
 		if
 			leg.group == group
@@ -812,6 +1026,7 @@ function Walker:step(now: number, moving: Vector3)
 			local spot, hangs, base = self:place(i, at, turned)
 			foot.hangs, foot.base, foot.seconds = hangs, base, seconds
 			foot.from, foot.to, foot.next, foot.began = foot.at, spot.at, spot.normal, now
+			foot.aim = self:rest(i, at, turned)
 		end
 	end
 end
@@ -837,9 +1052,15 @@ end
 -- how low its body hangs when its legs can't carry it any more
 local DRAGS = 0.3
 
--- How close a surface may get to the body in one of its own directions.
-local function room(way: Vector3, kind: Shape.Kind): number
-	return kind.belly + math.abs(way.x) * (kind.nose - kind.belly)
+-- How close a surface may get to the body in one of its own directions, when it is this far down.
+-- Lower than it lands, the ground may be as close as that takes.
+local function room(way: Vector3, kind: Shape.Kind, low: number): number
+	local usual = kind.belly + math.abs(way.x) * (kind.nose - kind.belly)
+	local share = math.clamp((low - LANDED) / 0.08, 0, 1)
+	if share == 0 or way.z > -0.1 then
+		return usual
+	end
+	return usual + (math.min(usual, kind.ride * (1 - low) * 0.97 / -way.z) - usual) * share
 end
 
 -- How badly the legs that are left carry it, from 0 to 1, and which side has more of them: 1 is
@@ -885,7 +1106,7 @@ function Walker:walk(now: number, dt: number)
 	end
 	local pace = 1
 	if self.gate then
-		pace, self.stride = self.gate.Speed, math.clamp(self.gate.StepLength, 0.5, 2)
+		pace, self.stride = self.gate.Speed, within(self.gate.StepLength, 0.5, LONGEST, 1)
 		self.together = integer.tonumber(self.gate.LegsAtOnce)
 		self.climbs = self.gate.CanClimb
 		self:lean(1 - math.exp(-dt * SHIFT))
@@ -938,18 +1159,19 @@ function Walker:walk(now: number, dt: number)
 
 	for _, foot in self.feet do
 		if foot.began and now - foot.began >= foot.seconds then
-			foot.at, foot.normal, foot.began = foot.to, foot.next, nil
+			foot.at, foot.normal, foot.began, foot.landed = foot.to, foot.next, nil, true
 		end
 		if foot.held then
 			foot.at += (foot.held - foot.at) * (1 - math.exp(-dt * foot.quick))
 		end
 	end
+	self:follow(now, walks)
 	self:step(now, walks)
 
 	-- up is away from what is around, and the body leans the way that the feet stand
 	local going = own / math.max(kind.speed, fast / BRISK)
 	local feel = Surface.feel(self.at, self.turned, going, kind.size, function(way)
-		return room(way, kind)
+		return room(way, kind, self.low)
 	end, self.climbs)
 	local near = if self.climbs then self:hold(feel.near) else nil
 	local lean = self:stance()
@@ -980,7 +1202,10 @@ function Walker:walk(now: number, dt: number)
 	-- the body goes along at its height above the feet, and keeps off everything
 	local ease = 1 - math.exp(-dt * 7)
 	self.kick *= math.exp(-dt * 5)
-	local low = self.low + (DRAGS - self.low) * sag
+	local deep = if kind.upright then DEEP * math.clamp(self:strides() - 2, 0, 1) else 0
+	self.deep = toward(self.deep, deep, dt * 0.3)
+	local low = self:down()
+	low += (DRAGS - low) * sag
 	local height = (self:middle() - self.at):Dot(up)
 	local below = if sag > 0 then Surface.cast(self.at, -up, kind.ride * 4) else nil
 	if below then
@@ -1234,6 +1459,7 @@ function Walker:fly(now: number, dt: number, leap: Leap)
 	for i, foot in self.feet do
 		local spot, hangs, base = self:place(i, self.at, self.turned)
 		foot.at, foot.normal, foot.hangs, foot.base = spot.at, spot.normal, hangs, base
+		foot.landed = not leap.rises
 	end
 end
 
@@ -1360,6 +1586,7 @@ function Walker:grab(): boolean
 		began = os.clock(),
 		up = 0,
 		seconds = GRAB,
+		rises = true,
 		yaw = 0,
 		dip = DIP,
 		speed = Vector2(0, 0),
@@ -1403,6 +1630,7 @@ function Walker:land(): boolean
 		began = os.clock(),
 		up = rise,
 		seconds = 0,
+		rises = true,
 		yaw = math.atan2(front.y, front.x),
 		dip = LANDED,
 		speed = Vector2(0, 0),
@@ -1571,11 +1799,6 @@ function Walker:whirl(spin: Vector3)
 	gate:Exec()
 end
 
-local function atMost(v: Vector3, most: number): Vector3
-	local long = v:Len()
-	return if long > most then v * (most / long) else v
-end
-
 -- Turns the body the way it should face.
 function Walker:turnTo(want: Quat, dt: number)
 	local spin = Vector3(0, 0, 0)
@@ -1589,23 +1812,39 @@ function Walker:turnTo(want: Quat, dt: number)
 			spin += turn:Axis() * (angle * share / dt)
 		end
 	end
-	add(self.body.transform.rotation * self.front, want, FOLLOW)
+	add(self.body.transform.rotation * self.front, want, Joints.FOLLOW)
 	if self.facing then
 		add(self.facing, want, 1)
 	end
 	self.facing = want
-	self:whirl(atMost(spin, WHIRL))
+	self:whirl(Joints.atMost(spin, WHIRL))
 end
 
 -- Pushes a half of a leg toward where its middle should be. to is where that is a little later.
 function Walker:pull(grid: Grid, middle: Vector3, to: Vector3, dt: number)
-	local t = grid.transform
 	local before = self.spots[grid] or to
 	self.spots[grid] = to
-	local at = t.position + t.rotation:Rotate(middle)
-	local go = atMost((to - before) / dt, PULL * 2 + self.moved / dt)
-	local gap = to - go * LAG - at
-	grid.velocity = go + atMost(gap * (FOLLOW / dt), PULL) + Vector3(0, 0, 4)
+	local go = Joints.atMost((to - before) / dt, RUSH + self.moved / dt)
+	Joints.pull(grid, middle, to - go * LAG, go, dt)
+end
+
+-- Tells the gate of a leg, and a script, whether its foot stands, and when it came down.
+function Walker:tread(i: number)
+	local foot, gate = self.feet[i], self.legs[i].gate
+	local flies = self.leaping and self.leaping.from
+	local stands = not (self.limp or flies or foot.hangs or foot.held)
+		-- one that comes down and goes on at once stands for a tick
+		and (not foot.began or foot.landed == true)
+	Report.set(gate, "Standing", stands)
+	if foot.landed and stands then
+		if gate then
+			gate.JustStepped = true
+		end
+		if self.stepped then
+			task.spawn(self.stepped, i)
+		end
+	end
+	foot.landed = nil
 end
 
 -- Puts the body and the legs where they should be.
@@ -1650,9 +1889,7 @@ function Walker:pose(now: number, dt: number, before: Vector3)
 		if self.feet[i].gone then
 			continue
 		end
-		if joints.gate then
-			joints.gate.Standing = not self.limp and not self.leaping and not self.feet[i].hangs
-		end
+		self:tread(i)
 		local foot = footAt(self.feet[i], now + LAG, kind)
 			+ self.turned:Up() * (self.feet[i].over or 0)
 		local to = turned:Unrotate(foot - body) - leg.hip
@@ -1670,8 +1907,8 @@ function Walker:pose(now: number, dt: number, before: Vector3)
 			joints.hip.targetRotation, joints.knee.targetRotation = hip:Rotator(), bend
 			continue
 		end
-		joints.gate.Hip = (joints.hipIn * hip * joints.hipOut):Rotator()
-		joints.gate.Knee = (joints.kneeIn * bend:Quat() * joints.kneeOut):Rotator()
+		Report.set(joints.gate, "Hip", (joints.hipIn * hip * joints.hipOut):Rotator())
+		Report.set(joints.gate, "Knee", (joints.kneeIn * bend:Quat() * joints.kneeOut):Rotator())
 		if joints.soft and not self.limp and dt > 0 then
 			local upper = turned * hip
 			local lower = upper * bend:Quat()

@@ -1,6 +1,8 @@
 --!nonstrict
 -- Finds what is wired to the Walker gates, and makes robots of it.
 
+local Joints = require("./joints")
+local Report = require("./report")
 local Shape = require("./shape")
 local Walker = require("./walker")
 
@@ -35,25 +37,6 @@ local AGAIN = 1
 -- every Walker gate in the world
 local entries: { [any]: Entry } = {}
 
-local X = Vector3(1, 0, 0)
-
--- What each Leg gate was measured with, and when its joints are at rest, so that it can be.
-type Known = { hip: any?, knee: any?, thigh: any?, shin: any?, restAt: number }
-local known: { [any]: Known } = {}
-
--- how long joints take to get to rest, in seconds
-local REST = 0.6
--- how far off a hip or a knee may be from what a gate remembers, in radians, before it measures
--- again
-local OFF = math.rad(30)
--- how strong a new joint is, and how strong it has to be
-local NEW = { power = 100, activeDamping = 30, smoothTime = 0.25 }
-local STRONG = { power = 5000, activeDamping = 100, smoothTime = 0.05 }
-
-local function isJoint(c: any): boolean
-	return c.type == Component.JointBallServo or c.type == Component.JointBallRigid
-end
-
 -- The Leg gates that a Walker gate is wired to.
 local function legsOf(gate: any): { any }
 	local legs = {}
@@ -64,18 +47,6 @@ local function legsOf(gate: any): { any }
 		end
 	end
 	return legs
-end
-
--- The joints that an output of a Leg gate goes to.
-local function jointsOf(gate: any, output: any): { any }
-	local list = {}
-	for _, wire in gate.outputWires do
-		local to = wire.target
-		if to and wire.output == output and isJoint(to) then
-			table.insert(list, to)
-		end
-	end
-	return list
 end
 
 -- The chair whose keys are wired to a Walker gate, straight or by way of another gate.
@@ -94,58 +65,21 @@ local function chairOf(gate: any): any?
 	return nil
 end
 
--- How far a brick is turned to the side on its grid, in degrees.
-local function sideways(brick: Brick): number
-	return tonumber(string.match(tostring(brick.orientation), "Z_Positive_(%d+)")) or 0
-end
-
 -- Which way of the body is the front, in degrees: where whoever drives looks, or without a chair
 -- on it, straight ahead when the inputs of the gate are on the left and its outputs on the right.
 local function frontOf(gate: any, chair: any?): number
 	if chair and chair.brick.grid == gate.brick.grid then
-		return (sideways(chair.brick) + 90) % 360
+		return (Joints.sideways(chair.brick) + 90) % 360
 	end
-	return sideways(gate.brick)
-end
-
-local function middle(grid: Grid): Vector3
-	local b = grid.localBounds
-	return Vector3(b.min.x + b.max.x, b.min.y + b.max.y, b.min.z + b.max.z) / 2
-end
-
--- What a joint holds, relative to the joint, when the joint is not turned.
-local function rest(joint: any, held: Grid): Quat
-	local now = joint.brick.jointTransform.rotation:Inverse() * held.transform.rotation
-	return joint.targetRotation:Quat():Inverse() * now
-end
-
--- How far apart two turns are, in radians.
-local function apart(a: Quat, b: Quat): number
-	local angle = (a:Inverse() * b):Normalized():Angle()
-	return math.min(angle, 2 * math.pi - angle)
+	return Joints.sideways(gate.brick)
 end
 
 local ZERO = Rotator(0, 0, 0)
 
--- Makes the joints of a leg strong enough, unless somebody set them. Returns whether it did.
-local function strengthen(joint: any): boolean
-	if joint.type == Component.JointBallServo then
-		if joint.power ~= NEW.power or joint.activeDamping ~= NEW.activeDamping then
-			return false
-		end
-		joint.power, joint.activeDamping = STRONG.power, STRONG.activeDamping
-	elseif joint.smoothTime ~= NEW.smoothTime then
-		return false
-	else
-		joint.smoothTime = STRONG.smoothTime
-	end
-	return true
-end
-
 -- The hip and the knee of a Leg gate, and what they hold, or what is missing. The knee is on what
 -- the hip holds.
 local function joined(gate: any, body: any): (any?, any?, string?)
-	local hips, knees = jointsOf(gate, LEG.Hip), jointsOf(gate, LEG.Knee)
+	local hips, knees = Joints.of(gate, LEG.Hip), Joints.of(gate, LEG.Knee)
 	if #hips == 0 or #knees == 0 then
 		return nil, nil, "Wire Hip and Knee into\nthe two Ball Joints of the leg."
 	end
@@ -178,43 +112,10 @@ end
 -- Notes how the parts of a leg sit on their joints when those aren't turned. Returns false while
 -- the joints still move there.
 local function measure(gate: any, hip: any, knee: any, now: number): boolean
-	local thigh, shin = hip.brick.jointTarget, knee.brick.jointTarget
-	local was = known[gate]
-	if not was then
-		was = { restAt = now }
-		known[gate] = was
-		if gate.Measured then
-			-- one that was copied from another leg remembers how that one sat
-			if apart(rest(hip, thigh), gate.HipRest:Quat()) < OFF then
-				was.hip, was.thigh = hip, thigh
-			end
-			if apart(rest(knee, shin), gate.KneeRest:Quat()) < OFF then
-				was.knee, was.shin = knee, shin
-			end
-		end
-	end
-	local newHip = was.hip ~= hip or was.thigh ~= thigh
-	local newKnee = was.knee ~= knee or was.shin ~= shin
-	if not (newHip or newKnee) then
-		return true
-	end
-	local stronger = strengthen(hip)
-	if strengthen(knee) or stronger then
-		was.restAt = now + REST
-	end
-	if now < was.restAt then
-		return false
-	end
-	if newHip then
-		gate.HipRest = rest(hip, thigh):Rotator()
-		was.hip, was.thigh = hip, thigh
-	end
-	if newKnee then
-		gate.KneeRest = rest(knee, shin):Rotator()
-		was.knee, was.shin = knee, shin
-	end
-	gate.Measured = true
-	return true
+	return Joints.measure(gate, {
+		{ joint = hip, grid = hip.brick.jointTarget, rest = "HipRest", known = "Measured" },
+		{ joint = knee, grid = knee.brick.jointTarget, rest = "KneeRest", known = "Measured" },
+	}, now)
 end
 
 -- All that is to know about the leg of a Leg gate that is measured. front turns the ways of the
@@ -224,71 +125,27 @@ local function leg(gate: any, hip: any, knee: any, front: Quat): Walker.Leg
 	local body = hip.brick.grid :: Grid
 	local hipAt = hip.brick.jointTransform
 	local kneeAt = knee.brick.jointTransform
-	local top, bend = thigh:ToLocal(hipAt.position), thigh:ToLocal(kneeAt.position)
-	local start, far = shin:ToLocal(kneeAt.position), middle(shin)
-	local along = Quat.FromTo(X, (bend - top):Normalized())
-	local down = Quat.FromTo(X, (far - start):Normalized())
-	local bounds = shin.localBounds
-	local long = 0
-	for _, x in { bounds.min.x, bounds.max.x } do
-		for _, y in { bounds.min.y, bounds.max.y } do
-			for _, z in { bounds.min.z, bounds.max.z } do
-				long = math.max(long, down:Unrotate(Vector3(x, y, z) - start).x)
-			end
-		end
-	end
+	local upper = Joints.between(thigh, hipAt.position, kneeAt.position)
+	local lower = Joints.last(shin, kneeAt.position)
 	return {
 		hip = hip,
 		knee = knee,
 		thigh = thigh,
 		shin = shin,
 		gate = gate,
-		soft = hip.type == Component.JointBallServo or knee.type == Component.JointBallServo,
+		soft = Joints.soft(hip) or Joints.soft(knee),
 		at = body:ToLocal(hipAt.position),
-		long = { (bend - top):Len(), long },
+		long = { upper.long, lower.long },
 		hipIn = hipAt.rotation:Inverse() * body.transform.rotation * front,
-		hipOut = (gate.HipRest:Quat() * along):Inverse(),
-		kneeIn = (thigh.transform.rotation:Inverse() * kneeAt.rotation):Inverse() * along,
-		kneeOut = (gate.KneeRest:Quat() * down):Inverse(),
-		thighAt = middle(thigh),
-		shinAt = far,
-		thighMid = along:Unrotate(middle(thigh) - top),
-		shinMid = down:Unrotate(far - start),
-		tip = start + down:Rotate(X * long),
+		hipOut = (gate.HipRest:Quat() * upper.along):Inverse(),
+		kneeIn = (thigh.transform.rotation:Inverse() * kneeAt.rotation):Inverse() * upper.along,
+		kneeOut = (gate.KneeRest:Quat() * lower.along):Inverse(),
+		thighAt = upper.at,
+		shinAt = lower.at,
+		thighMid = upper.mid,
+		shinMid = lower.mid,
+		tip = Joints.tip(lower),
 	}
-end
-
--- Puts a red text on a gate that shows its Error output.
-local function label(gate: any)
-	if Component.TextDisplay:Get(gate.brick) then
-		return
-	end
-	local show = Component.TextDisplay:Attach(gate.brick)
-	if not show then
-		return
-	end
-	show.text = gate.Error
-	show.font = Content.Font.Get("RobotoMono")
-	show.color = ByteColor(255, 40, 40)
-	show.outlineColor = ByteColor(0, 0, 0)
-	show.outlineWidth = 4
-	show.lineHeight = 6
-	show.anchor, show.offset = Vector2(0.5, 1), Vector3(0, 48, 0)
-	show.billboard = Enum.TextFacing.Full
-	show.material = Enum.TextMaterial.Unlit
-	gate:Connect(gate.type.Error, show, Component.TextDisplay.text)
-end
-
--- Tells what is wrong with a gate, or that nothing is with "".
-local function say(gate: any, wrong: string)
-	if gate.Error == wrong then
-		return
-	end
-	gate.Error = wrong
-	if not gate.Labeled then
-		gate.Labeled = true
-		label(gate)
-	end
 end
 
 -- What an IK Controller walks, and its measures. ready is its legs.
@@ -381,9 +238,9 @@ end
 -- Keeps a leg from bumping into the ground.
 local function clearLeg(gate: any, hip: any, knee: any)
 	local thigh, shin = hip.brick.jointTarget, knee.brick.jointTarget
-	clear(thigh, thigh:ToLocal(hip.brick.jointTransform.position), middle(thigh))
+	clear(thigh, thigh:ToLocal(hip.brick.jointTransform.position), Joints.middle(thigh))
 	local start = shin:ToLocal(knee.brick.jointTransform.position)
-	clear(shin, start, middle(shin))
+	clear(shin, start, Joints.middle(shin))
 	gate.Cleared = false
 end
 
@@ -422,13 +279,11 @@ end
 
 -- Lets go of a leg: its joints go back to how they were attached, and nothing else moves it.
 local function release(parts: Walker.Leg)
-	for _, joint in { parts.hip, parts.knee } do
-		if joint.alive then
-			joint.targetRotation = ZERO
-		end
-	end
+	Joints.relax({ parts.hip, parts.knee })
 	if parts.gate.alive then
-		parts.gate.Hip, parts.gate.Knee, parts.gate.Standing = ZERO, ZERO, false
+		for output, value in { Hip = ZERO, Knee = ZERO, Standing = false } :: { [string]: any } do
+			Report.set(parts.gate, output, value)
+		end
 	end
 	for _, grid in { parts.thigh, parts.shin } do
 		if grid.alive then
@@ -440,33 +295,25 @@ local function release(parts: Walker.Leg)
 	end
 end
 
--- Whether a joint still holds what it held.
-local function holds(joint: any, grid: Grid): boolean
-	return joint.alive and grid.alive and joint.brick.jointTarget == grid
-end
-
 -- Takes legs that came off their joints away from the robot, right when that happens.
 local function shed(robot: any, now: number)
 	for i, parts in robot.legs do
 		if robot.feet[i].gone then
 			continue
 		end
-		local hip, knee = holds(parts.hip, parts.thigh), holds(parts.knee, parts.shin)
+		local hip = Joints.holds(parts.hip, parts.thigh)
+		local knee = Joints.holds(parts.knee, parts.shin)
 		if hip and knee then
 			continue
 		end
 		robot:lose(i)
 		parts.off = true
 		release(parts)
-		local was = known[parts.gate]
-		if was then
-			was.restAt = now + REST
-			if not hip then
-				was.hip = nil
-			end
-			if not knee then
-				was.knee = nil
-			end
+		if not hip then
+			Joints.forget(parts.gate, now, "HipRest")
+		end
+		if not knee then
+			Joints.forget(parts.gate, now, "KneeRest")
 		end
 	end
 end
@@ -527,32 +374,17 @@ end
 -- how long after an error a gate makes a new robot, in seconds
 local AFTER_ERROR = 10
 
--- when an error was last printed, by its text
-local printed: { [string]: number } = {}
-
--- Prints an error, at most once a minute.
-function Gates.complain(what: string, e: any)
-	local text, now = tostring(e), os.clock()
-	if now - (printed[text] or -math.huge) > 60 then
-		printed[text] = now
-		print(`lib_ik: {what}: {text}`)
-	end
-end
-
 -- Finds out what a gate has to walk on, and makes its robot, or a new one when that changed. add
 -- gets a new one.
 local function look(entry: Entry, now: number, add: (any, any) -> ())
 	local gate = entry.gate
 	local body = gate.brick.grid
-	if not gate.Labeled then
-		gate.Labeled = true
-		label(gate)
-	end
+	Report.label(gate)
 	-- a wire has to carry something
-	gate.Legs = gate
+	Report.set(gate, "Legs", gate)
 	if body == Game.globalGrid then
 		drop(entry)
-		say(gate, "Put this gate on a physics object.")
+		Report.say(gate, "Put this gate on a physics object.")
 		return
 	end
 	local robot = entry.robot
@@ -563,7 +395,10 @@ local function look(entry: Entry, now: number, add: (any, any) -> ())
 	end
 	if entry.failedAt then
 		if gate.Enabled and now - entry.failedAt < AFTER_ERROR then
-			say(gate, "The walker ran into a problem and stopped.\nIt starts again in a moment.")
+			Report.say(
+				gate,
+				"The walker ran into a problem and stopped.\nIt starts again in a moment."
+			)
 			return
 		end
 		entry.failedAt = nil
@@ -583,13 +418,9 @@ local function look(entry: Entry, now: number, add: (any, any) -> ())
 			continue
 		end
 		local hip, knee, wrong = joined(g, body)
-		say(g, wrong or "")
+		Report.say(g, wrong or "")
 		if not (hip and knee) then
-			local was = known[g]
-			if was then
-				-- whatever goes on it next may sit differently
-				known[g] = { restAt = now + REST }
-			end
+			Joints.forget(g, now)
 		elseif measure(g, hip, knee, now) then
 			table.insert(ready, { gate = g, hip = hip, knee = knee })
 		else
@@ -607,7 +438,7 @@ local function look(entry: Entry, now: number, add: (any, any) -> ())
 		and entry.yaw == yaw
 		and same(robot, ready)
 	then
-		say(gate, "")
+		Report.say(gate, "")
 		return
 	end
 	local wrong = ""
@@ -622,7 +453,7 @@ local function look(entry: Entry, now: number, add: (any, any) -> ())
 		if not (waits and walks) then
 			drop(entry)
 		end
-		say(gate, wrong)
+		Report.say(gate, wrong)
 		return
 	end
 	for _, one in ready do
@@ -632,7 +463,7 @@ local function look(entry: Entry, now: number, add: (any, any) -> ())
 	end
 	local parts, kind = read(gate, ready, yaw, chair)
 	drop(entry, if parts then parts.legs else nil)
-	say(gate, if parts then "" else kind)
+	Report.say(gate, if parts then "" else kind)
 	if not parts then
 		return
 	end
@@ -678,14 +509,9 @@ function Gates.tick(now: number, add: (any, any) -> ())
 		end
 		local ok, e = pcall(tickGate, entry, now, add)
 		if not ok then
-			Gates.complain("an IK Controller failed", e)
+			Report.complain("an IK Controller failed", e)
 			entry.failedAt = now
 			pcall(drop, entry)
-		end
-	end
-	for gate in known do
-		if not gate.alive then
-			known[gate] = nil
 		end
 	end
 end

@@ -42,14 +42,15 @@ Set these fields at any time:
 | `grounded` | `true` keeps its body upright and off walls. In a narrow place it puts its feet on the walls instead. |
 | `order` | Drives it directly: `{ ahead = 1, aside = 0, turn = 0 }`, each from -1 to 1. `aside` and `turn` go right. Replaces `goal` until you set it to nil. |
 | `sprint` | `true` makes it 1.6 times as fast. |
-| `crouch` | How far it crouches, up to 0.4. Below 0 it stands taller. |
+| `crouch` | How far it crouches, as a share of its height. 0.4 is the usual crouch, and `1 - walker:lowest()` is the most that keeps it off the ground. Below 0 it stands taller. |
 | `pitch` | How far its nose points up, in degrees, between `minPitch` and `maxPitch` (-25 and 25 by default). |
 | `climbs` | `false` keeps it on the ground and slopes. |
-| `stride` | Multiplies the length of its steps, from 0.5 to 2. |
+| `stride` | Multiplies the length of its steps, from 0.5 to 10. Above 2, the steps grow up to the reach of the legs. |
 | `together` | The most legs that step at the same time. 0 uses half of them. |
+| `stepped` | A function to call each time a foot comes down from a step or a jump. It gets the number of the leg. |
 
 On a walker with an IK Controller, the gate's settings set `climbs` (**Can Climb**), `stride` (**Step Length**), and
-`together` (**Legs at Once**).
+`together` (**Legs at Once**). While a player crouches, **Crouch Height** sets `crouch`.
 
 These functions do one move:
 
@@ -88,6 +89,42 @@ joint. Its prefab needs these physics objects, in this order:
 3. The upper and lower half of each leg, attached so that they point to the front of the walker.
 4. Anything else attached to the body, such as a turret. `walker.extras[1].joint` is the joint of the first one, and
    `walker.extras[1].grid` is its bricks. Turn it with the joint's `targetRotation`.
+
+## Arms
+
+`Pack.addArm(point, yaw, prefab)` spawns an arm at `point`, facing `yaw` degrees. The default prefab is the IK Arm, and
+`"lib_ik:prefabs/arm_rigid"` is the rigid one. Its base doesn't move until you set `arm.base.frozen` to `false`. The
+function returns nil if that didn't work. It waits a moment for the arm's gate, so call it from a task.
+
+```luau
+local arm = Pack.addArm(Vector3(0, 0, 200), 0)
+if arm then
+    arm.goal = Vector3(60, 20, 180)
+    arm.normal = Vector3(0, 0, 1)
+end
+```
+
+- `Pack.arms()` returns a list of every arm, including the ones players built.
+- `Pack.arm(joints)` runs an arm that has no gate. `joints` is a list of its ball joint components: the shoulder, the
+  elbow, and the wrist if it has one. Call it while the joints aren't turned.
+- `arm:alive()` returns whether the arm is still in one piece.
+- `arm:delete()` deletes the parts that its joints hold, or the whole prefab if `Pack.addArm` made it.
+- `arm:hand()` returns where the end of the hand is, and which way it points.
+- `arm.gate` is its IK Arm gate, or nil.
+
+These fields replace the setting of the gate until you set them to nil:
+
+| Field | What it does |
+|---|---|
+| `goal` | Where the hand goes. |
+| `normal` | The direction that the surface at the goal faces. |
+| `relative` | `true` measures `goal` and `normal` from the shoulder. |
+| `elbow` | Which way the elbow points. |
+| `gap` | How far from the goal the hand stops, in units. |
+| `threshold` | How close to the goal counts as reached, in units. |
+| `speed` | Multiplies how fast the hand moves. |
+
+`arm.reached` is `true` while the hand is at the goal, and `arm.away` is how far it still has to go.
 
 ## Terrain
 

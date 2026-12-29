@@ -1,7 +1,11 @@
 --!nonstrict
--- All of the robots in the world.
+-- All of the robots and arms in the world.
 
+local Arm = require("./arm")
+local ArmGates = require("./arm_gates")
 local Gates = require("./gates")
+local Joints = require("./joints")
+local Report = require("./report")
 local Shape = require("./shape")
 local Walker = require("./walker")
 
@@ -11,6 +15,9 @@ local Pack = {}
 Pack.MOST = 24
 
 local walkers = {}
+
+-- the arms that scripts made of joints
+local arms = {}
 
 -- the last robot that was made of each physics object
 local made: { [any]: any } = {}
@@ -28,15 +35,15 @@ local function keep(w: any, body: any)
 	end
 end
 
--- Calls one of a robot's functions. After an error in it, the robot isn't moved any more, and the
--- others are.
+-- Calls one of the functions of a robot or an arm. After an error in it, that isn't moved any more,
+-- and the others are.
 local function try(w: any, name: string, ...)
 	local ok, e = pcall(w[name], w, ...)
 	if ok then
 		return
 	end
 	w.dropped, w.failed = true, true
-	Gates.complain("a walker stopped", e)
+	Report.complain("a walker or an arm stopped", e)
 end
 
 -- A list of them. It is a copy, since what another mod gets from here can't change any more.
@@ -86,8 +93,52 @@ function Pack.clear()
 	walkers = {}
 end
 
+-- Puts an arm at a point, facing a way in degrees, or returns nil when it didn't work. Its prefab
+-- has an IK Arm gate, which runs it a moment later, and this waits for that. The base holds still.
+function Pack.addArm(at: Vector3, yaw: number, prefab: string?)
+	local from = assert(Content.Prefab.Get(prefab or "lib_ik:prefabs/arm"))
+	local turned = Quat.FromAxisAngle(Vector3(0, 0, 1), math.rad(yaw))
+	local spawned = from:Spawn(Transform(at, turned))
+	if not spawned then
+		return nil
+	end
+	local by = os.clock() + 2
+	while os.clock() < by do
+		task.wait()
+		for _, arm in ArmGates.all() do
+			if table.find(spawned.entities, arm.base) then
+				arm.base.frozen = true
+				arm.spawned = spawned
+				return arm
+			end
+		end
+	end
+	spawned:Delete()
+	return nil
+end
+
+-- Makes an arm of ball joints that hold its parts: the shoulder, the elbow, and the wrist if it
+-- has a hand. They have to be at rest, the way that the parts were attached.
+function Pack.arm(joints: { any })
+	local rests = {}
+	for i, joint in joints do
+		rests[i] = Joints.rest(joint, joint.brick.jointTarget)
+	end
+	local arm = Arm.new({ joints = joints, rests = rests, front = Quat.identity })
+	table.insert(arms, arm)
+	return arm
+end
+
+-- A list of the arms, also those of gates.
+function Pack.arms()
+	local list = ArmGates.all()
+	table.move(arms, 1, #arms, #list + 1, list)
+	return list
+end
+
 function Pack.start()
 	Gates.start()
+	ArmGates.start()
 	Explosion.Detonate:Observe(function(e)
 		-- one without damage is only for looks
 		if e.damageMultiplier <= 0 then
@@ -105,6 +156,7 @@ function Pack.start()
 		local dt = math.clamp(now - last, 0, 0.1)
 		last = now
 		Gates.tick(now, keep)
+		Joints.sweep()
 		for body in made do
 			if not body.alive then
 				made[body] = nil
@@ -121,6 +173,15 @@ function Pack.start()
 				try(w, "tick", now, dt)
 			else
 				table.remove(walkers, i)
+			end
+		end
+		ArmGates.tick(now, dt)
+		for i = #arms, 1, -1 do
+			local arm = arms[i]
+			if not arm.dropped and arm:alive() then
+				try(arm, "tick", dt)
+			else
+				table.remove(arms, i)
 			end
 		end
 	end)
