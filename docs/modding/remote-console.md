@@ -61,11 +61,11 @@ def read_exact(sock, count):
 def receive(sock):
     size = struct.unpack("<I", read_exact(sock, 4))[0]
     frame = read_exact(sock, size)
-    return frame[:1], msgpack.unpackb(frame[1:])
+    return frame[:1], msgpack.unpackb(frame[1:], raw=False)
 
 
 def send(sock, kind, message):
-    body = kind + msgpack.packb(message)
+    body = kind + msgpack.packb(message, use_bin_type=True)
     sock.sendall(struct.pack("<I", len(body)) + body)
 
 
