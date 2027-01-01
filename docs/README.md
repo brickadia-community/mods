@@ -2,6 +2,7 @@
 
 Luau mods and modding guides for Brickadia.
 
+- [Start the game](starting.md) covers Steam, servers with or without omegga, and launch options.
 - To use the mods, [Install mods](installing.md) gets them into your server or client, and
   [Mods](mods/README.md) lists every mod with its reference pages and examples.
 - To write your own, [Write mods](modding/README.md#your-first-mod) has the three steps to a first

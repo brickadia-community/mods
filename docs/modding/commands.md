@@ -51,4 +51,4 @@ unpacks mods outside the game.
 | `Mod configuration error while loading world: ...` | a `Blocked` mod is active, or an `Optional` one is active with a version outside the range |
 
 The two `World requires` lines end with `Pass -AllowMissingMods to force load without them.`:
-that launch option loads the world anyway, without those mods.
+that [launch option](../starting.md#launch-options) loads the world anyway, without those mods.
