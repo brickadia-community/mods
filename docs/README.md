@@ -2,7 +2,6 @@
 
 Luau mods and modding guides for Brickadia.
 
-- [Start the game](starting.md) covers Steam, servers with or without omegga, and launch options.
 - To use the mods, [Install mods](installing.md) gets them into your server or client, and
   [Mods](mods/README.md) lists every mod with its reference pages and examples.
 - To write your own, [Write mods](modding/README.md#your-first-mod) has the three steps to a first
@@ -11,6 +10,7 @@ Luau mods and modding guides for Brickadia.
 - [Unpack a mod](unpack.md) shows how to get an editable copy of a packed `.brz` mod in the game,
   and opens one in your browser to list its files and download it as a `.zip`.
   [Tools](tools.md) has scripts to install mods into the game and to unpack a mod from a terminal.
+- [Start the game](starting.md) covers Steam, servers with or without omegga, and launch options.
 - To add a mod to this repo, see [Contributing](contributing.md).
 
 The source is at [github.com/brickadia-community/mods](https://github.com/brickadia-community/mods),

@@ -2,7 +2,6 @@
 
 [Brickadia Community Mods](README.md)
 
-- [Start the game](starting.md)
 - [Install mods](installing.md)
 - [Write mods](modding/README.md)
   - [Set up Luau](modding/luau-setup.md)
@@ -56,4 +55,5 @@
   - [Make a weapon](tutorials/teleport-gun.md)
 - [Tools](tools.md)
   - [Unpack a mod](unpack.md)
+- [Start the game](starting.md)
 - [Contributing](contributing.md)
